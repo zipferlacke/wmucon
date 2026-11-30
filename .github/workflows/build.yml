@@ -1,0 +1,254 @@
+# Baut WMucon für Windows (x64 + ARM64), macOS (universal), Linux (RPM, deb,
+# AppImage, Flatpak — je x86_64 und aarch64) und die Web-Version (WebAssembly).
+#
+# wuefl-libs kommt dabei von GitHub (siehe .github/actions/wuefl-libs).
+#
+# Start: von Hand unter „Actions" (workflow_dispatch) oder durch einen Tag
+# wie `v0.1.0`. Bei einem Tag wird daraus ein Release: Titel und Text kommen
+# aus der Tag-Beschreibung, alle gebauten Dateien hängen dran.
+
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Systembibliotheken
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --release
+
+  desktop:
+    name: ${{ matrix.name }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows-x64
+            os: windows-latest
+            args: --bundles nsis,msi
+            targets: ''
+            output: |
+              target/release/bundle/nsis/*.exe
+              target/release/bundle/msi/*.msi
+          - name: Windows-ARM64
+            os: windows-latest
+            # MSI kann Tauri für ARM64 nicht, deshalb nur der NSIS-Installer
+            args: --target aarch64-pc-windows-msvc --bundles nsis
+            targets: aarch64-pc-windows-msvc
+            output: target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
+          - name: macOS
+            os: macos-latest
+            # Eine .dmg für Apple Silicon und Intel zugleich
+            args: --target universal-apple-darwin --bundles dmg
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            output: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/wuefl-libs
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Version aus dem Tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          node -e "const f='src-tauri/tauri.conf.json',fs=require('fs');const c=JSON.parse(fs.readFileSync(f));c.version='$V';fs.writeFileSync(f,JSON.stringify(c,null,2))"
+
+      - name: Bauen
+        run: |
+          npm ci
+          npm run tauri -- build ${{ matrix.args }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wmucon-${{ matrix.name }}
+          path: ${{ matrix.output }}
+
+  # RPM, deb und AppImage. Gebaut auf Ubuntu 22.04: Das AppImage läuft nur auf
+  # Systemen mit mindestens der glibc, gegen die es gebaut wurde — die ältere
+  # hält es breit nutzbar. Feste Dateinamen, damit die Webseite über
+  # releases/latest/download/… direkt darauf zeigen kann.
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/wuefl-libs
+
+      # xdg-utils: Tauri legt xdg-open ins AppImage; auf dem ARM-Runner fehlt es.
+      - name: Systembibliotheken
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf file xdg-utils
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-${{ matrix.arch }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Version aus dem Tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          node -e "const f='src-tauri/tauri.conf.json',fs=require('fs');const c=JSON.parse(fs.readFileSync(f));c.version='$V';fs.writeFileSync(f,JSON.stringify(c,null,2))"
+
+      - name: Bauen
+        env:
+          # linuxdeploy ist selbst ein AppImage; ohne FUSE muss es sich entpacken.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          npm ci
+          npm run tauri -- build --bundles rpm,deb,appimage
+
+      - name: Feste Dateinamen
+        run: |
+          B=target/release/bundle
+          cp $B/rpm/*.rpm wmucon-${{ matrix.arch }}.rpm
+          cp $B/deb/*.deb wmucon-${{ matrix.arch }}.deb
+          cp $B/appimage/*.AppImage wmucon-${{ matrix.arch }}.AppImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wmucon-Linux-${{ matrix.arch }}
+          path: |
+            wmucon-${{ matrix.arch }}.rpm
+            wmucon-${{ matrix.arch }}.deb
+            wmucon-${{ matrix.arch }}.AppImage
+
+  flatpak:
+    name: Flatpak ${{ matrix.arch }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      # GNOME 49 = Freedesktop 25.08: dessen Rust ist neu genug (rten braucht ≥ 1.94)
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/wuefl-libs
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: wmucon-${{ matrix.arch }}.flatpak
+          manifest-path: flatpak/de.wuefl.wmucon.yml
+          arch: ${{ matrix.arch }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+
+  # Die Erkennung als WebAssembly: Ordner mit index.html, logo.svg und pkg/ —
+  # einfach auf den eigenen Webspace hochladen (.wasm als application/wasm ausliefern).
+  web:
+    name: Web
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+
+      - name: wasm-pack installieren
+        run: curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
+
+      - name: Bauen
+        run: |
+          wasm-pack build crates/omr-web --release --target web --out-dir ../../web/pkg
+          cp src/logo.svg web/logo.svg
+          rm -f web/pkg/.gitignore web/pkg/package.json web/pkg/README.md
+          cd web && zip -qr ../wmucon-web.zip .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wmucon-Web
+          path: wmucon-web.zip
+
+  # Läuft auch, wenn einzelne Builds scheitern: Das Release enthält dann,
+  # was fertig wurde, statt ganz auszufallen. Abgebrochene Läufe nicht.
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/') && !cancelled()
+    needs: [desktop, linux, flatpak, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      # checkout holt beim flachen Klonen nur den Commit, nicht das Tag-Objekt
+      # mit seiner Beschreibung — also ausdrücklich nachladen.
+      - name: Beschreibung aus dem Tag
+        run: |
+          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          TITLE=$(git for-each-ref "refs/tags/${GITHUB_REF_NAME}" --format='%(contents:subject)')
+          git for-each-ref "refs/tags/${GITHUB_REF_NAME}" --format='%(contents:body)' \
+            | sed '/^-----BEGIN PGP SIGNATURE-----/,$d' \
+            | sed '/^[[:space:]]*$/d; s/^[-*][[:space:]]*//; s/^/- /' > release-notes.md
+          echo "TITLE=WMucon ${TITLE:-$GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          cat release-notes.md
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ env.TITLE }}
+          body_path: release-notes.md
+          files: dist/**/*
