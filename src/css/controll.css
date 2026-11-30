@@ -1,0 +1,23 @@
+/*
+ * Einstieg für wuefl-libs (wie in der wuefl-libs-Readme beschrieben):
+ * Die Bibliothek liegt unter src/libs/wuefl-libs (z. B. als Git-Submodule).
+ * Eigene Anpassungen stehen im Layer `custom`.
+ */
+@import "../libs/wuefl-libs/css/import.css";
+
+@layer custom {
+  :root {
+    /* App-spezifische Farben der Takt-Ampel */
+    --clr-agree: #16a34a;
+    --clr-partial: #eab308;
+    --clr-differ: #dc2626;
+    --clr-unconfirmed: #f97316;
+    --clr-homr-missing: #e11d48;
+
+    --sidebar-width: 20rem;
+    --details-width: 18rem;
+    --header-height: 3.25rem;
+
+    color-scheme: light dark;
+  }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "omr-core"
+description = "Auswertung von Audiveris- und homr-Ergebnissen: .omr-Parser, MusicXML-Takte, Taktvergleich. Ohne Datei-IO, daher auch für WebAssembly baubar."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+quick-xml = "0.42"
+# Nur Deflate (reines Rust) -> keine C-Abhängigkeiten, WASM-tauglich
+zip = { version = "9", default-features = false, features = ["deflate"] }
+thiserror = "2"
+
+[dev-dependencies]
+serde_json = "1"

@@ -1,0 +1,718 @@
+//! Aus erkannten Symbolen Musik machen: Systeme, Takte, Akkorde, Tonhöhen, Dauern –
+//! und daraus MusicXML schreiben.
+
+use crate::symbols::{Clef, PageSymbols};
+use omr_core::omr::Staff;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pitch {
+    /// Diatonischer Index: Oktave·7 + Stufe (C=0 … H=6)
+    pub diatonic: i32,
+    pub alter: i32,
+}
+
+impl Pitch {
+    pub fn step(&self) -> char {
+        ['C', 'D', 'E', 'F', 'G', 'A', 'B'][self.diatonic.rem_euclid(7) as usize]
+    }
+    pub fn octave(&self) -> i32 {
+        self.diatonic.div_euclid(7)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum EventKind {
+    Note { pitches: Vec<Pitch>, conf: f64 },
+    Rest,
+}
+
+#[derive(Debug, Clone)]
+pub struct Event {
+    pub x: f64,
+    /// Dauer in Vierteln
+    pub dur: f64,
+    pub kind: EventKind,
+    /// Liedtext-Silben (eine je Strophe)
+    pub lyrics: Vec<Lyric>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lyric {
+    /// Strophe (1 = oberste Textzeile)
+    pub verse: u8,
+    /// MusicXML: `single`, `begin`, `middle`, `end`
+    pub syllabic: &'static str,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MeasureMusic {
+    pub left: f64,
+    pub right: f64,
+    /// pro Notenzeile des Systems
+    pub staves: Vec<Vec<Event>>,
+}
+
+impl MeasureMusic {
+    pub fn durations(&self) -> Vec<f64> {
+        self.staves.iter().map(|ev| ev.iter().map(|e| e.dur).sum()).collect()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SystemMusic {
+    /// Indizes in die Notenzeilen der Seite
+    pub staves: Vec<usize>,
+    pub clefs: Vec<Clef>,
+    pub keys: Vec<i32>,
+    pub measures: Vec<MeasureMusic>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PageMusic {
+    pub systems: Vec<SystemMusic>,
+}
+
+/// Unterste Linie als diatonischer Index je Schlüssel (Violin: E4, Bass: G2, Alt: F3).
+pub fn bottom_line(clef: Clef) -> i32 {
+    match clef {
+        Clef::Treble => 4 * 7 + 2,
+        Clef::Bass => 2 * 7 + 4,
+        Clef::Alto => 3 * 7 + 3,
+    }
+}
+
+/// Vorzeichen der Tonart für eine Stufe (0=C … 6=H).
+pub fn key_alter(fifths: i32, step: i32) -> i32 {
+    const SHARPS: [i32; 7] = [3, 0, 4, 1, 5, 2, 6]; // F C G D A E H
+    const FLATS: [i32; 7] = [6, 2, 5, 1, 4, 0, 3]; // H E A D G C F
+    if fifths > 0 && SHARPS[..fifths.min(7) as usize].contains(&step) {
+        1
+    } else if fifths < 0 && FLATS[..(-fifths).min(7) as usize].contains(&step) {
+        -1
+    } else {
+        0
+    }
+}
+
+pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
+    let n = staves.len();
+    if n == 0 {
+        return PageMusic::default();
+    }
+    // ---- Systeme: Notenzeilen, die ein gemeinsamer Taktstrich verbindet
+    let mut group: Vec<usize> = (0..n).collect();
+    fn root(g: &mut [usize], mut i: usize) -> usize {
+        while g[i] != i {
+            g[i] = g[g[i]];
+            i = g[i];
+        }
+        i
+    }
+    let spans = sym.barlines.iter().map(|b| (b.first, b.last)).chain(sym.brackets.iter().copied());
+    for (first, last) in spans {
+        for k in first + 1..=last {
+            let (ra, rb) = (root(&mut group, first), root(&mut group, k));
+            if ra != rb {
+                group[rb.max(ra)] = rb.min(ra);
+            }
+        }
+    }
+    let roots: Vec<usize> = (0..n).map(|k| root(&mut group, k)).collect();
+    let mut systems_idx: Vec<Vec<usize>> = Vec::new();
+    for k in 0..n {
+        match systems_idx.iter_mut().find(|s| roots[s[0]] == roots[k]) {
+            Some(s) => s.push(k),
+            None => systems_idx.push(vec![k]),
+        }
+    }
+
+    let mut systems = Vec::new();
+    for idx in systems_idx {
+        let start = idx.iter().map(|&k| sym.headers[k].end).fold(f64::MIN, f64::max);
+        let right = idx.iter().map(|&k| staves[k].right).fold(f64::MIN, f64::max);
+        // Taktstriche dieses Systems (zusammengefasst)
+        let mut xs: Vec<f64> = sym
+            .barlines
+            .iter()
+            .filter(|b| idx.contains(&b.first) && idx.contains(&b.last))
+            .map(|b| b.x)
+            .filter(|&x| x > start + 1.0 * il && x < right - 0.8 * il)
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        xs.dedup_by(|a, b| (*a - *b).abs() < 1.0 * il);
+        let mut bounds = vec![start];
+        bounds.extend(xs);
+        bounds.push(right);
+
+        let clefs: Vec<Clef> = idx.iter().map(|&k| sym.headers[k].clef).collect();
+        let keys: Vec<i32> = idx.iter().map(|&k| sym.headers[k].key).collect();
+        let mut measures = Vec::new();
+        for w in bounds.windows(2) {
+            let (l, r) = (w[0], w[1]);
+            let mut per_staff = Vec::new();
+            for (j, &k) in idx.iter().enumerate() {
+                per_staff.push(staff_events(sym, k, l, r, clefs[j], keys[j], il));
+            }
+            measures.push(MeasureMusic { left: l, right: r, staves: per_staff });
+        }
+        systems.push(SystemMusic { staves: idx, clefs, keys, measures });
+    }
+    PageMusic { systems }
+}
+
+fn staff_events(sym: &PageSymbols, k: usize, l: f64, r: f64, clef: Clef, key: i32, il: f64) -> Vec<Event> {
+    let mut events: Vec<Event> = Vec::new();
+    let mut used = vec![false; sym.heads.len()];
+    let mut measure_acc: HashMap<i32, i32> = HashMap::new();
+
+    // Köpfe in Lesereihenfolge
+    let mut order: Vec<usize> = (0..sym.heads.len())
+        .filter(|&i| sym.heads[i].staff == k && sym.heads[i].x >= l && sym.heads[i].x < r)
+        .collect();
+    order.sort_by(|&a, &b| sym.heads[a].x.total_cmp(&sym.heads[b].x));
+
+    for &i in &order {
+        if used[i] {
+            continue;
+        }
+        let h = &sym.heads[i];
+        // Akkord: gleicher Hals, sonst gleicher x-Bereich bei halslosen Köpfen
+        let members: Vec<usize> = match h.stem {
+            Some(s) => sym.stems[s].heads.iter().copied().filter(|&j| sym.heads[j].staff == k).collect(),
+            None => order
+                .iter()
+                .copied()
+                .filter(|&j| sym.heads[j].stem.is_none() && (sym.heads[j].x - h.x).abs() < 0.6 * il)
+                .collect(),
+        };
+        let members = if members.is_empty() { vec![i] } else { members };
+        for &j in &members {
+            used[j] = true;
+        }
+        let stem = h.stem.map(|s| &sym.stems[s]);
+        let mut dur = match (h.filled, stem) {
+            (true, Some(st)) => 1.0 / 2f64.powi(st.flags as i32),
+            (true, None) => 1.0,
+            (false, Some(_)) => 2.0,
+            (false, None) => 4.0,
+        };
+        if members.iter().any(|&j| sym.heads[j].dot) {
+            dur *= 1.5;
+        }
+        let mut pitches = Vec::new();
+        let mut conf: f64 = 1.0;
+        let mut sorted = members.clone();
+        sorted.sort_by_key(|&j| sym.heads[j].steps);
+        for &j in &sorted {
+            let hh = &sym.heads[j];
+            let d = bottom_line(clef) + hh.steps;
+            let step = d.rem_euclid(7);
+            let alter = match hh.acc {
+                Some(a) => {
+                    measure_acc.insert(d, a.alter());
+                    a.alter()
+                }
+                None => *measure_acc.get(&d).unwrap_or(&key_alter(key, step)),
+            };
+            conf = conf.min(hh.conf);
+            if !pitches.iter().any(|p: &Pitch| p.diatonic == d) {
+                pitches.push(Pitch { diatonic: d, alter });
+            }
+        }
+        events.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![] });
+    }
+    for rest in sym.rests.iter().filter(|rs| rs.staff == k && rs.x >= l && rs.x < r) {
+        events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![] });
+    }
+    events.sort_by(|a, b| a.x.total_cmp(&b.x));
+    events
+}
+
+/// Liedtext-Zeilen (aus der Texterkennung) silbenweise den Noten der Notenzeile darüber zuordnen.
+/// Mehrere übereinander liegende Textzeilen = mehrere Strophen.
+pub fn attach_lyrics(page: &mut PageMusic, texts: &[crate::ocr::TextBox], staves: &[Staff], il: f64) {
+    // endet eine Zeile mit „-“, geht das Wort in der nächsten Zeile derselben Stimme weiter
+    let mut open: HashMap<(usize, u8), bool> = HashMap::new();
+    // Textzeilen je Notenzeile sammeln
+    let mut per_staff: Vec<Vec<&crate::ocr::TextBox>> = vec![Vec::new(); staves.len()];
+    for t in texts.iter().filter(|t| t.role == "Lyrics") {
+        let k = staves
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| t.y > s.bottom && t.y - s.bottom < 7.0 * il && t.x < s.right && t.x + t.w > s.left)
+            .min_by(|a, b| (t.y - a.1.bottom).total_cmp(&(t.y - b.1.bottom)))
+            .map(|(k, _)| k);
+        if let Some(k) = k {
+            per_staff[k].push(t);
+        }
+    }
+    for (k, lines) in per_staff.into_iter().enumerate() {
+        if lines.is_empty() {
+            continue;
+        }
+        // Strophen: nach y gruppieren
+        let mut rows: Vec<(f64, Vec<&crate::ocr::TextBox>)> = Vec::new();
+        let mut sorted = lines.clone();
+        sorted.sort_by(|a, b| (a.y + a.h / 2.0).total_cmp(&(b.y + b.h / 2.0)));
+        for t in sorted {
+            let cy = t.y + t.h / 2.0;
+            match rows.iter_mut().find(|r| (r.0 - cy).abs() < t.h * 0.6) {
+                Some(r) => r.1.push(t),
+                None => rows.push((cy, vec![t])),
+            }
+        }
+        // Noten dieser Notenzeile in Lesereihenfolge (Zeiger auf Events)
+        let mut slots: Vec<(usize, usize, usize, f64)> = Vec::new(); // System, Takt, Event, x
+        for (si, sys) in page.systems.iter().enumerate() {
+            let Some(j) = sys.staves.iter().position(|&s| s == k) else { continue };
+            for (mi, m) in sys.measures.iter().enumerate() {
+                for (ei, e) in m.staves[j].iter().enumerate() {
+                    if matches!(e.kind, EventKind::Note { .. }) {
+                        slots.push((si, mi, ei, e.x));
+                    }
+                }
+            }
+        }
+        for (verse, (_, row)) in rows.into_iter().enumerate() {
+            // alle Boxen der Zeile zu einer Zeichenfolge (nach x) zusammensetzen; zwischen Boxen Leerzeichen
+            let mut boxes = row.clone();
+            boxes.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let mut text = String::new();
+            let mut xs = Vec::new();
+            for t in boxes {
+                if !text.is_empty() {
+                    text.push(' ');
+                    xs.push(t.x);
+                }
+                text.push_str(&t.text);
+                xs.extend(t.char_x.iter().copied().chain(std::iter::repeat(t.x + t.w / 2.0)).take(t.text.chars().count()));
+            }
+            let mut syl = syllables(&text, &xs);
+            let voice = page.systems.iter().find_map(|s| s.staves.iter().position(|&x| x == k)).unwrap_or(0);
+            let key = (voice, verse as u8 + 1);
+            if *open.get(&key).unwrap_or(&false) {
+                if let Some(first) = syl.first_mut() {
+                    first.1 = match first.1 {
+                        "single" => "end",
+                        "begin" => "middle",
+                        other => other,
+                    };
+                }
+            }
+            open.insert(key, text.trim_end().ends_with('-'));
+            // reihenfolgetreu zuordnen: jede Silbe zur nächsten freien Note rechts der letzten
+            let mut next = 0usize;
+            for (text, syllabic, x) in syl {
+                let cand = slots[next..]
+                    .iter()
+                    .enumerate()
+                    .take(4)
+                    .filter(|(_, s)| (s.3 - x).abs() < 2.5 * il)
+                    .min_by(|a, b| (a.1 .3 - x).abs().total_cmp(&(b.1 .3 - x).abs()));
+                if let Some((off, &(si, mi, _, _))) = cand {
+                    let (si, mi, ei) = (si, mi, slots[next + off].2);
+                    let j = page.systems[si].staves.iter().position(|&s| s == k).unwrap();
+                    page.systems[si].measures[mi].staves[j][ei].lyrics.push(Lyric { verse: verse as u8 + 1, syllabic, text });
+                    next += off + 1;
+                }
+            }
+        }
+    }
+}
+
+/// Zerlegt eine Liedtextzeile in Silben mit x-Position. „Grü - ße“ → Grü(begin), ße(end).
+fn syllables(text: &str, xs: &[f64]) -> Vec<(String, &'static str, f64)> {
+    // Wörter mit Positionen
+    let mut words: Vec<(String, f64)> = Vec::new();
+    let mut cur = String::new();
+    let mut cx = Vec::new();
+    for (c, &x) in text.chars().zip(xs.iter().chain(std::iter::repeat(&0.0))) {
+        // Bindestrich mitten im Wort („Bo-że“) trennt ebenfalls
+        if (c == '-' || c == '–') && !cur.is_empty() {
+            words.push((std::mem::take(&mut cur), cx.iter().sum::<f64>() / cx.len() as f64));
+            cx.clear();
+            words.push(("-".into(), x));
+            continue;
+        }
+        if c.is_whitespace() {
+            if !cur.is_empty() {
+                words.push((std::mem::take(&mut cur), cx.iter().sum::<f64>() / cx.len() as f64));
+                cx.clear();
+            }
+        } else {
+            cur.push(c);
+            cx.push(x);
+        }
+    }
+    if !cur.is_empty() {
+        words.push((cur, cx.iter().sum::<f64>() / cx.len() as f64));
+    }
+    let is_dash = |w: &str| w.chars().all(|c| matches!(c, '-' | '–' | '—' | '_'));
+    let mut out: Vec<(String, &'static str, f64)> = Vec::new();
+    let mut open = false; // vorige Silbe endete mit Bindestrich
+    let n = words.len();
+    for i in 0..n {
+        let (w, x) = &words[i];
+        if is_dash(w) {
+            if let Some(last) = out.last_mut() {
+                last.1 = if last.1 == "end" || last.1 == "middle" { "middle" } else { "begin" };
+            }
+            open = true;
+            continue;
+        }
+        let trailing = w.ends_with('-') || w.ends_with('–');
+        let core = w.trim_matches(|c| c == '-' || c == '–').to_string();
+        if core.is_empty() {
+            continue;
+        }
+        let syllabic = match (open, trailing) {
+            (false, false) => "single",
+            (false, true) => "begin",
+            (true, true) => "middle",
+            (true, false) => "end",
+        };
+        out.push((core, syllabic, *x));
+        open = trailing;
+    }
+    out
+}
+
+/// Taktart aus den Taktlängen ableiten (häufigste Länge, in Vierteln).
+pub fn infer_time(pages: &[PageMusic]) -> Option<(u32, u32)> {
+    let mut counts: HashMap<i64, usize> = HashMap::new();
+    for p in pages {
+        for s in &p.systems {
+            for m in &s.measures {
+                let d = m.durations().into_iter().fold(0.0, f64::max);
+                if d > 0.0 {
+                    *counts.entry((d * 4.0).round() as i64).or_default() += 1;
+                }
+            }
+        }
+    }
+    let (q4, _) = counts.into_iter().max_by_key(|(k, v)| (*v, *k))?;
+    if q4 % 4 == 0 {
+        Some(((q4 / 4) as u32, 4))
+    } else if q4 % 2 == 0 {
+        Some(((q4 / 2) as u32, 8))
+    } else {
+        Some((q4 as u32, 16))
+    }
+}
+
+/// Status eines Takts gemessen an der Taktart.
+pub fn measure_status(m: &MeasureMusic, time: Option<(u32, u32)>) -> (&'static str, Option<f64>) {
+    let Some((b, t)) = time else { return ("unknown", None) };
+    let expect = b as f64 * 4.0 / t as f64;
+    let durs = m.durations();
+    if durs.iter().all(|&d| d == 0.0) {
+        return ("unknown", None);
+    }
+    let ok = durs.iter().filter(|&&d| (d - expect).abs() < 0.01).count();
+    let low_conf = m.staves.iter().flatten().any(|e| matches!(&e.kind, EventKind::Note { conf, .. } if *conf < 0.5));
+    let share = ok as f64 / durs.len() as f64;
+    if share >= 1.0 && !low_conf {
+        ("agree", Some(1.0))
+    } else if share >= 0.5 {
+        ("partial", Some(share))
+    } else {
+        ("differ", Some(share))
+    }
+}
+
+// ============================================================================ MusicXML
+
+const DIV: i64 = 4; // Divisions pro Viertel (Sechzehntel = 1)
+
+pub struct ScoreMeta<'a> {
+    pub title: &'a str,
+    /// Seitenlayout je Seite (gleiche Reihenfolge wie `pages`) – damit die Datei wie das Original aussieht
+    pub layout: Vec<PageLayout<'a>>,
+}
+
+/// Geometrie einer Seite in Pixeln des aufbereiteten Bildes.
+pub struct PageLayout<'a> {
+    pub width: f64,
+    pub height: f64,
+    pub interline: f64,
+    pub staves: &'a [Staff],
+    pub texts: &'a [crate::ocr::TextBox],
+}
+
+/// Umrechnung Pixel → MusicXML-Zehntel (10 Zehntel = 1 Linienabstand).
+struct Geo {
+    page_w: f64,
+    page_h: f64,
+    left: f64,
+    right: f64,
+    top: f64,
+    mm_per_tenth: f64,
+}
+
+/// Schreibt MusicXML (partwise). Eine Stimme pro Notenzeile innerhalb eines Systems;
+/// Systeme mit weniger Notenzeilen bekommen für fehlende Stimmen Ganztaktpausen.
+pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
+    let time = infer_time(pages).unwrap_or((4, 4));
+    let parts = pages
+        .iter()
+        .flat_map(|p| p.systems.iter().map(|s| s.staves.len()))
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let measure_q = time.0 as f64 * 4.0 / time.1 as f64;
+
+    let mut x = String::new();
+    x.push_str(r#"<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+"#);
+    let _ = writeln!(x, "  <work><work-title>{}</work-title></work>", esc(meta.title));
+    x.push_str("  <identification><encoding><software>WMucon</software></encoding></identification>\n");
+
+    // ---- Seitenlayout wie im Original (aus der ersten Seite mit Notenzeilen)
+    let geo = meta.layout.iter().find(|l| !l.staves.is_empty()).map(|l| {
+        let k = 10.0 / l.interline.max(1.0);
+        let left = l.staves.iter().map(|s| s.left).fold(f64::MAX, f64::min) * k;
+        let right = (l.width - l.staves.iter().map(|s| s.right).fold(f64::MIN, f64::max)) * k;
+        let page_w = l.width * k;
+        let page_h = l.height * k;
+        Geo { page_w, page_h, left, right, top: page_h * 0.04, mm_per_tenth: 210.0 / page_w }
+    });
+    if let Some(g) = &geo {
+        let _ = writeln!(
+            x,
+            "  <defaults><scaling><millimeters>{:.3}</millimeters><tenths>40</tenths></scaling><page-layout><page-height>{:.1}</page-height><page-width>{:.1}</page-width><page-margins type=\"both\"><left-margin>{:.1}</left-margin><right-margin>{:.1}</right-margin><top-margin>{:.1}</top-margin><bottom-margin>{:.1}</bottom-margin></page-margins></page-layout></defaults>",
+            g.mm_per_tenth * 40.0, g.page_h, g.page_w, g.left, g.right, g.top, g.page_h * 0.04
+        );
+        // freie Texte (Titel, Strophenblöcke, Fußnoten) an ihrer Stelle auf der Seite
+        for (pi, l) in meta.layout.iter().enumerate() {
+            // alle Seiten auf die Breite der ersten Seite skalieren
+            let k = g.page_w / l.width;
+            for t in l.texts.iter().filter(|t| matches!(t.role, "Title" | "Verse" | "Text")) {
+                let size_pt = (t.h * k * g.mm_per_tenth / 0.3528 * 0.72).clamp(6.0, 36.0);
+                let (dx, justify) = if t.role == "Title" { ((t.x + t.w / 2.0) * k, "center") } else { (t.x * k, "left") };
+                let _ = writeln!(
+                    x,
+                    "  <credit page=\"{}\"><credit-type>{}</credit-type><credit-words default-x=\"{:.1}\" default-y=\"{:.1}\" font-size=\"{:.1}\" justify=\"{justify}\" valign=\"top\">{}</credit-words></credit>",
+                    pi + 1,
+                    match t.role { "Title" => "title", "Verse" => "lyrics", _ => "rights" },
+                    dx,
+                    g.page_h - t.y * k,
+                    size_pt,
+                    esc(&t.text)
+                );
+            }
+        }
+    }
+    // Spielanweisungen (Tempo, Ausdruck) → <direction> am Takt darunter
+    let mut directions: HashMap<(usize, usize, usize, usize), Vec<String>> = HashMap::new(); // Seite, System, Takt, Stimme
+    for (pi, (page, l)) in pages.iter().zip(meta.layout.iter()).enumerate() {
+        for t in l.texts.iter().filter(|t| t.role == "Direction") {
+            let target = page.systems.iter().enumerate().flat_map(|(si, sys)| {
+                sys.staves.iter().enumerate().map(move |(j, &k)| (si, j, k))
+            })
+            .filter(|&(_, _, k)| l.staves[k].top > t.y)
+            .min_by(|a, b| (l.staves[a.2].top - t.y).total_cmp(&(l.staves[b.2].top - t.y)));
+            if let Some((si, j, _)) = target {
+                let cx = t.x + t.w / 2.0;
+                let mi = page.systems[si].measures.iter().position(|m| cx < m.right).unwrap_or(0);
+                directions.entry((pi, si, mi, j)).or_default().push(t.text.clone());
+            }
+        }
+    }
+    x.push_str("  <part-list>\n");
+    for p in 0..parts {
+        let _ = writeln!(x, "    <score-part id=\"P{}\"><part-name>Stimme {}</part-name></score-part>", p + 1, p + 1);
+    }
+    x.push_str("  </part-list>\n");
+
+    for p in 0..parts {
+        let _ = writeln!(x, "  <part id=\"P{}\">", p + 1);
+        let mut number = 0;
+        let mut last_clef: Option<Clef> = None;
+        let mut last_key: Option<i32> = None;
+        for (pi, page) in pages.iter().enumerate() {
+            for (si, sys) in page.systems.iter().enumerate() {
+                let lay = meta.layout.get(pi);
+                for (mi, m) in sys.measures.iter().enumerate() {
+                    number += 1;
+                    // Taktbreite wie im Original (erster Takt inkl. Schlüssel/Tonart)
+                    let width = match (&geo, lay) {
+                        (Some(g), Some(l)) if !l.staves.is_empty() => {
+                            let k = g.page_w / l.width;
+                            let left = if mi == 0 { sys.staves.iter().map(|&s| l.staves[s].left).fold(f64::MAX, f64::min) } else { m.left };
+                            format!(" width=\"{:.1}\"", (m.right - left) * k)
+                        }
+                        _ => String::new(),
+                    };
+                    let _ = writeln!(x, "    <measure number=\"{number}\"{width}>");
+                    if mi == 0 {
+                        let brk = if number == 1 { "" } else if si == 0 && pi > 0 { " new-page=\"yes\"" } else { " new-system=\"yes\"" };
+                        let mut inner = String::new();
+                        if let (Some(g), Some(l)) = (&geo, lay.filter(|l| !l.staves.is_empty())) {
+                            let k = g.page_w / l.width;
+                            let st: Vec<&Staff> = sys.staves.iter().map(|&s| &l.staves[s]).collect();
+                            let sl = st.iter().map(|s| s.left).fold(f64::MAX, f64::min) * k;
+                            let sr = (l.width - st.iter().map(|s| s.right).fold(f64::MIN, f64::max)) * k;
+                            let top = st[0].top * k;
+                            let dist = if si == 0 {
+                                format!("<top-system-distance>{:.1}</top-system-distance>", (top - g.top).max(0.0))
+                            } else {
+                                let prev = &page.systems[si - 1];
+                                let pb = prev.staves.iter().map(|&s| l.staves[s].bottom).fold(f64::MIN, f64::max) * k;
+                                format!("<system-distance>{:.1}</system-distance>", (top - pb).max(0.0))
+                            };
+                            if p == 0 {
+                                inner.push_str(&format!(
+                                    "<system-layout><system-margins><left-margin>{:.1}</left-margin><right-margin>{:.1}</right-margin></system-margins>{dist}</system-layout>",
+                                    (sl - g.left).max(0.0),
+                                    (sr - g.right).max(0.0)
+                                ));
+                            } else if let (Some(a), Some(b)) = (st.get(p - 1), st.get(p)) {
+                                inner.push_str(&format!("<staff-layout><staff-distance>{:.1}</staff-distance></staff-layout>", ((b.top - a.bottom) * k).max(0.0)));
+                            }
+                        }
+                        if !brk.is_empty() || !inner.is_empty() {
+                            let _ = writeln!(x, "      <print{brk}>{inner}</print>");
+                        }
+                    }
+                    let clef = sys.clefs.get(p).copied();
+                    let key = sys.keys.get(p).copied().or(last_key).unwrap_or(0);
+                    let need_attr = number == 1 || (clef.is_some() && clef != last_clef) || Some(key) != last_key;
+                    if need_attr {
+                        x.push_str("      <attributes>\n");
+                        if number == 1 {
+                            let _ = writeln!(x, "        <divisions>{DIV}</divisions>");
+                        }
+                        let _ = writeln!(x, "        <key><fifths>{key}</fifths></key>");
+                        if number == 1 {
+                            let _ = writeln!(x, "        <time><beats>{}</beats><beat-type>{}</beat-type></time>", time.0, time.1);
+                        }
+                        if let Some(c) = clef.or(if number == 1 { Some(Clef::Treble) } else { None }) {
+                            let (sign, line) = match c {
+                                Clef::Treble => ("G", 2),
+                                Clef::Bass => ("F", 4),
+                                Clef::Alto => ("C", 3),
+                            };
+                            let _ = writeln!(x, "        <clef><sign>{sign}</sign><line>{line}</line></clef>");
+                            last_clef = Some(c);
+                        }
+                        x.push_str("      </attributes>\n");
+                        last_key = Some(key);
+                    }
+                    if let Some(ds) = directions.get(&(pi, si, mi, p)) {
+                        for d in ds {
+                            let _ = writeln!(x, "      <direction placement=\"above\"><direction-type><words font-style=\"italic\">{}</words></direction-type></direction>", esc(d));
+                        }
+                    }
+                    match m.staves.get(p) {
+                        Some(events) if !events.is_empty() => {
+                            for e in events {
+                                write_event(&mut x, e);
+                            }
+                        }
+                        _ => {
+                            let d = (measure_q * DIV as f64).round() as i64;
+                            let _ = writeln!(x, "      <note><rest measure=\"yes\"/><duration>{d}</duration></note>");
+                        }
+                    }
+                    x.push_str("    </measure>\n");
+                }
+            }
+        }
+        x.push_str("  </part>\n");
+    }
+    x.push_str("</score-partwise>\n");
+    x
+}
+
+fn write_event(x: &mut String, e: &Event) {
+    let d = ((e.dur * DIV as f64).round() as i64).max(1);
+    let (ty, dots) = note_type(e.dur);
+    match &e.kind {
+        EventKind::Rest => {
+            let _ = write!(x, "      <note><rest/><duration>{d}</duration>");
+            if let Some(t) = ty {
+                let _ = write!(x, "<type>{t}</type>");
+            }
+            for _ in 0..dots {
+                x.push_str("<dot/>");
+            }
+            x.push_str("</note>\n");
+        }
+        EventKind::Note { pitches, .. } => {
+            for (i, p) in pitches.iter().enumerate() {
+                x.push_str("      <note>");
+                if i > 0 {
+                    x.push_str("<chord/>");
+                }
+                let _ = write!(x, "<pitch><step>{}</step>", p.step());
+                if p.alter != 0 {
+                    let _ = write!(x, "<alter>{}</alter>", p.alter);
+                }
+                let _ = write!(x, "<octave>{}</octave></pitch><duration>{d}</duration>", p.octave());
+                if let Some(t) = ty {
+                    let _ = write!(x, "<type>{t}</type>");
+                }
+                for _ in 0..dots {
+                    x.push_str("<dot/>");
+                }
+                if i == 0 {
+                    for l in &e.lyrics {
+                        let _ = write!(
+                            x,
+                            "<lyric number=\"{}\"><syllabic>{}</syllabic><text>{}</text></lyric>",
+                            l.verse,
+                            l.syllabic,
+                            esc(&l.text)
+                        );
+                    }
+                }
+                x.push_str("</note>\n");
+            }
+        }
+    }
+}
+
+fn note_type(dur: f64) -> (Option<&'static str>, u8) {
+    let table = [(4.0, "whole"), (2.0, "half"), (1.0, "quarter"), (0.5, "eighth"), (0.25, "16th"), (0.125, "32nd")];
+    for (base, name) in table {
+        if (dur - base).abs() < 1e-6 {
+            return (Some(name), 0);
+        }
+        if (dur - base * 1.5).abs() < 1e-6 {
+            return (Some(name), 1);
+        }
+    }
+    (None, 0)
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::syllables;
+
+    #[test]
+    fn syllable_split() {
+        let t = "Grü - ße aus Köln, Stra- ße";
+        let xs: Vec<f64> = (0..t.chars().count()).map(|i| i as f64).collect();
+        let s: Vec<(String, &str)> = syllables(t, &xs).into_iter().map(|(a, b, _)| (a, b)).collect();
+        assert_eq!(
+            s,
+            vec![
+                ("Grü".into(), "begin"),
+                ("ße".into(), "end"),
+                ("aus".into(), "single"),
+                ("Köln,".into(), "single"),
+                ("Stra".into(), "begin"),
+                ("ße".into(), "end"),
+            ]
+        );
+    }
+}

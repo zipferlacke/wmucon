@@ -1,0 +1,19 @@
+{
+    "welcome":[
+        "Die App WMucon convertiert Pdfs, Scans und Bilder in Musicxml."
+    ], 
+    "minVersion":"0.0.1",
+
+
+    "changelog":[
+        {
+            "date":"2026-11-30",
+            "version":"0.0.1",
+            "changes":[
+                "Start vom WMucon"
+            ]
+        }
+    ],
+
+    "messages":[]
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>de.wuefl.wmucon</id>
+  <name>WMucon</name>
+  <summary>Optical music recognition: PDF, scan or photo to MusicXML</summary>
+  <summary xml:lang="de">Notenerkennung: PDF, Scan oder Foto zu MusicXML</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <developer id="de.wuefl"><name>wuefl</name></developer>
+  <url type="homepage">https://wuefl.de/</url>
+  <description>
+    <p>WMucon recognises staves, notes, rests, clefs, keys, time signatures, brackets and lyrics
+      (German, English, French, Polish, Ukrainian) and shows everything as a coloured overlay.
+      The result is exported as MusicXML and can be opened directly in MuseScore.</p>
+    <p xml:lang="de">WMucon erkennt Notenlinien, Noten, Pausen, Schlüssel, Tonarten, Taktarten,
+      Klammern und Liedtexte (Deutsch, Englisch, Französisch, Polnisch, Ukrainisch) und zeigt alles
+      farbig an. Das Ergebnis geht als MusicXML direkt in MuseScore.</p>
+  </description>
+  <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-30"/>
+  </releases>
+</component>

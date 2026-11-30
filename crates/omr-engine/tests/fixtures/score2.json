@@ -1,0 +1,727 @@
+{
+ "title": "Kleines Menuett",
+ "beats": 3,
+ "key": 0,
+ "systems": [
+  {
+   "clefs": [
+    "treble"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        9
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 1.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        3
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        -1
+       ],
+       "dur": 0.5,
+       "acc": [
+        "flat"
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        9
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        9
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    120
+   ]
+  },
+  {
+   "clefs": [
+    "treble",
+    "bass"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 1.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      }
+     ],
+     [
+      {
+       "t": "r",
+       "dur": 2.0
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 3.0,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        6
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        -2
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ]
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "t": "r",
+       "dur": 2.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        9
+       ],
+       "dur": 1.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        9
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        6
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        3
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 1.0,
+       "acc": [
+        "natural"
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 2.0,
+       "acc": [
+        "natural"
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        -2,
+        0
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        null
+       ]
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    229.0,
+    307.0
+   ]
+  },
+  {
+   "clefs": [
+    "treble"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        -2,
+        0
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        "flat"
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        -1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        -1
+       ],
+       "dur": 1.0,
+       "acc": [
+        "natural"
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        -3,
+        -1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        8,
+        10
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        "flat"
+       ]
+      }
+     ],
+     [
+      {
+       "t": "r",
+       "dur": 2.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        -2
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 2.0
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    441.0
+   ]
+  },
+  {
+   "clefs": [
+    "treble",
+    "bass"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        -1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        -3,
+        -1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 3.0,
+       "acc": [
+        "sharp"
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        0,
+        2
+       ],
+       "dur": 1.0,
+       "acc": [
+        "natural",
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        -2
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        9
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        5,
+        7
+       ],
+       "dur": 1.0,
+       "acc": [
+        "sharp",
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        4,
+        6
+       ],
+       "dur": 3.0,
+       "acc": [
+        null,
+        "sharp"
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 3.0,
+       "acc": [
+        null
+       ]
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    550.0,
+    628.0
+   ]
+  }
+ ]
+}

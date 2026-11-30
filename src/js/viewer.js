@@ -1,0 +1,365 @@
+// Zeichnet eine Seite als SVG: Bild + Takt-Ampel + Notenlinien + homr-Zeilen + Symbole.
+// Zoom: Strg/⌘ + Mausrad, Buttons oder Tasten + − 0. Verschieben: ziehen.
+
+import { kindLabel, shapeLabel, statusLabel } from './labels.js';
+import { t } from './i18n.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const LOW_CONF = 0.5;
+
+export const confidence = (s) => s.ctxGrade ?? s.grade ?? null;
+const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
+
+export class Viewer {
+  constructor(canvas, tooltip, { onSelect, onZoom, onRegion } = {}) {
+    this.canvas = canvas;
+    this.tooltip = tooltip;
+    this.onSelect = onSelect ?? (() => {});
+    this.onZoom = onZoom ?? (() => {});
+    this.onRegion = onRegion ?? (() => {});
+    this.regionMode = false;
+    this.zoom = 1;
+    this.page = null;
+    this.colors = {};
+    this.hidden = new Set(); // "kategorie" oder "kategorie|SHAPE"
+    this.confMax = 1; // nur Symbole mit Konfidenz < confMax (1 = alle)
+    this.selected = null;
+    this.#bindEvents();
+  }
+
+  /**
+   * @param page PageReport  @param imageUrl string|null  @param categories CategoryInfo[]
+   * @param opts.keepView Zoom & Scrollposition behalten  @param opts.fresh Indizes neu gefundener Notenzeilen
+   */
+  setPage(page, imageUrl, categories, { keepView = false, fresh = [] } = {}) {
+    const view = keepView && this.svg ? { z: this.zoom, sl: this.canvas.scrollLeft, st: this.canvas.scrollTop } : null;
+    this.page = page;
+    this.colors = Object.fromEntries(categories.map((c) => [c.id, c.color]));
+    this.selected = null;
+    const { width: W, height: H } = page;
+
+    const parts = [];
+    parts.push(`<svg xmlns="${SVG_NS}" class="ov" viewBox="0 0 ${W} ${H}">`);
+    if (imageUrl) {
+      parts.push(`<image class="page-image" href="${imageUrl}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none"/>`);
+    }
+
+    // Takt-Ampel
+    parts.push('<g class="g-measures">');
+    for (const m of page.measures) {
+      const cls = ['measure', m.status, m.abnormal ? 'abnormal' : ''].join(' ');
+      parts.push(`<rect class="${cls}" data-m="${m.index}" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`);
+      if (m.number) parts.push(`<text class="measure-label" x="${m.x + 4}" y="${m.y + 20}">${escapeXml(m.number)}</text>`);
+    }
+    parts.push('</g>');
+
+    // Notenlinien (Box zum Anfahren mit der Maus + die einzelnen Linien)
+    parts.push('<g class="g-staves">');
+    page.staves.forEach((st, k) => {
+      const pad = (page.interline ?? 20) * 0.5;
+      parts.push(`<rect class="staff-box${fresh.includes(k) ? ' is-new' : ''}" data-s="${k}" x="${st.left}" y="${st.top - pad}" width="${st.right - st.left}" height="${st.bottom - st.top + 2 * pad}"/>`);
+    });
+    for (const st of page.staves) {
+      for (const line of st.lines) {
+        if (line.length < 2) continue;
+        parts.push(`<polyline class="staff-line" points="${line.map((p) => p.join(',')).join(' ')}"/>`);
+      }
+    }
+    parts.push('</g>');
+
+    // homr-Notenzeilen
+    parts.push('<g class="g-homr">');
+    page.homrStaves.forEach((b, i) => {
+      parts.push(`<rect class="homr-box ${b.foundByAudiveris ? '' : 'missing'}" data-h="${i}" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}"/>`);
+    });
+    parts.push('</g>');
+
+    // Symbole (große zuerst, damit kleine darüber klickbar bleiben)
+    const order = page.symbols
+      .map((s, i) => i)
+      .filter((i) => page.symbols[i].w > 0 && page.symbols[i].h > 0)
+      .sort((a, b) => page.symbols[b].w * page.symbols[b].h - page.symbols[a].w * page.symbols[a].h);
+    parts.push('<g class="g-symbols">');
+    for (const i of order) {
+      const s = page.symbols[i];
+      const c = this.colors[s.category] ?? '#666';
+      const conf = confidence(s);
+      const low = conf != null && conf < LOW_CONF ? ' is-low' : '';
+      parts.push(`<rect class="sym${low}" data-i="${i}" x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${c}" stroke="${c}"/>`);
+    }
+    parts.push('</g></svg>');
+
+    this.canvas.innerHTML = parts.join('');
+    this.svg = this.canvas.querySelector('svg');
+    this.rects = new Map([...this.svg.querySelectorAll('.sym')].map((r) => [Number(r.dataset.i), r]));
+    this.applyFilters();
+    if (view) {
+      this.setZoom(view.z);
+      this.canvas.scrollLeft = view.sl;
+      this.canvas.scrollTop = view.st;
+    } else {
+      this.fit();
+    }
+  }
+
+  /** Modus „Bereich markieren“ an/aus. */
+  setRegionMode(on) {
+    this.regionMode = on;
+    this.canvas.classList.toggle('is-region', on);
+    this.clearRegion();
+  }
+
+  clearRegion() {
+    this.svg?.querySelector('.region-rect')?.remove();
+  }
+
+  /** Bildschirmkoordinaten → Seitenkoordinaten */
+  #toPage(e) {
+    const m = this.svg.getScreenCTM().inverse();
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m);
+    return { x: Math.max(0, Math.min(this.page.width, p.x)), y: Math.max(0, Math.min(this.page.height, p.y)) };
+  }
+
+  /** Ebenen ein-/ausblenden. */
+  setLayers({ symbols, staves, measures, homr, imageOpacity }) {
+    if (!this.svg) return;
+    this.svg.classList.toggle('hide-symbols', !symbols);
+    this.svg.classList.toggle('hide-staves', !staves);
+    this.svg.classList.toggle('hide-measures', !measures);
+    this.svg.classList.toggle('hide-homr', !homr);
+    const img = this.svg.querySelector('.page-image');
+    if (img) img.style.opacity = imageOpacity;
+  }
+
+  setHidden(hidden) {
+    this.hidden = hidden;
+    this.applyFilters();
+  }
+
+  setConfidenceMax(v) {
+    this.confMax = v;
+    this.applyFilters();
+  }
+
+  isVisible(s) {
+    if (this.hidden.has(s.category) || this.hidden.has(`${s.category}|${s.shape}`)) return false;
+    if (this.confMax < 1) {
+      const c = confidence(s);
+      if (c == null || c >= this.confMax) return false;
+    }
+    return true;
+  }
+
+  applyFilters() {
+    if (!this.page) return;
+    for (const [i, r] of this.rects) {
+      r.style.display = this.isVisible(this.page.symbols[i]) ? '' : 'none';
+    }
+  }
+
+  /** Symbole hervorheben (Legende-Hover). `pred` = null → aufheben. */
+  highlight(pred) {
+    for (const [i, r] of this.rects) {
+      r.classList.toggle('is-hl', Boolean(pred && pred(this.page.symbols[i])));
+    }
+  }
+
+  select(i) {
+    this.rects.get(this.selected)?.classList.remove('is-selected');
+    this.selected = i;
+    if (i != null) this.rects.get(i)?.classList.add('is-selected');
+    this.onSelect(i == null ? null : this.page.symbols[i]);
+  }
+
+  /** Symbol auswählen und in den sichtbaren Bereich scrollen. */
+  reveal(i) {
+    const r = this.rects.get(i);
+    if (!r) return;
+    r.style.display = '';
+    this.select(i);
+    const b = r.getBoundingClientRect();
+    const c = this.canvas.getBoundingClientRect();
+    this.canvas.scrollLeft += b.left + b.width / 2 - (c.left + c.width / 2);
+    this.canvas.scrollTop += b.top + b.height / 2 - (c.top + c.height / 2);
+  }
+
+  // ------------------------------------------------------------------ Zoom
+  setZoom(z, anchor) {
+    if (!this.svg) return;
+    z = Math.min(8, Math.max(0.05, z));
+    const before = this.svg.getBoundingClientRect();
+    // Punkt unter dem Mauszeiger relativ zum Inhalt (0..1)
+    const ax = anchor ? (anchor.x - before.left) / before.width : 0.5;
+    const ay = anchor ? (anchor.y - before.top) / before.height : 0.5;
+
+    this.zoom = z;
+    this.svg.setAttribute('width', Math.round(this.page.width * z));
+    this.svg.setAttribute('height', Math.round(this.page.height * z));
+
+    const after = this.svg.getBoundingClientRect();
+    const target = anchor ?? {
+      x: this.canvas.getBoundingClientRect().left + this.canvas.clientWidth / 2,
+      y: this.canvas.getBoundingClientRect().top + this.canvas.clientHeight / 2,
+    };
+    this.canvas.scrollLeft += after.left + ax * after.width - target.x;
+    this.canvas.scrollTop += after.top + ay * after.height - target.y;
+    this.onZoom(z);
+  }
+
+  fit() {
+    if (!this.page) return;
+    const w = this.canvas.clientWidth - 32;
+    // Seitenbreite einpassen (Höhe darf scrollen), aber nie größer als 100 %
+    this.setZoom(Math.min(1, Math.max(0.05, w / this.page.width)));
+    this.canvas.scrollTop = 0;
+  }
+
+  zoomBy(f, anchor) {
+    this.setZoom(this.zoom * f, anchor);
+  }
+
+  // ------------------------------------------------------------------ Events
+  #bindEvents() {
+    const c = this.canvas;
+
+    c.addEventListener('wheel', (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      this.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, { x: e.clientX, y: e.clientY });
+    }, { passive: false });
+
+    // Ziehen = verschieben, Klick = auswählen
+    let drag = null;
+    let region = null;
+    c.addEventListener('pointerdown', (e) => {
+      if (this.regionMode && e.button === 0 && this.svg) {
+        e.preventDefault();
+        this.clearRegion();
+        const start = this.#toPage(e);
+        const rect = document.createElementNS(SVG_NS, 'rect');
+        rect.setAttribute('class', 'region-rect');
+        this.svg.append(rect);
+        region = { start, rect };
+        c.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (e.button !== 0 && e.button !== 1) return;
+      drag = { x: e.clientX, y: e.clientY, sl: c.scrollLeft, st: c.scrollTop, moved: false };
+      c.setPointerCapture(e.pointerId);
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (region) {
+        const p = this.#toPage(e);
+        const r = norm(region.start, p);
+        region.box = r;
+        for (const [k, v] of Object.entries({ x: r.x, y: r.y, width: r.w, height: r.h })) region.rect.setAttribute(k, v);
+        return;
+      }
+      if (drag) {
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (!drag.moved && Math.hypot(dx, dy) > 4) {
+          drag.moved = true;
+          c.classList.add('is-panning');
+          this.#hideTooltip();
+        }
+        if (drag.moved) {
+          c.scrollLeft = drag.sl - dx;
+          c.scrollTop = drag.st - dy;
+          return;
+        }
+      }
+      this.#hover(e);
+    });
+    const end = (e) => {
+      if (region) {
+        const box = region.box;
+        region = null;
+        // Zu kleine Markierung = Klick → ignorieren
+        if (!box || box.w < 10 || box.h < 10) {
+          this.clearRegion();
+          return;
+        }
+        this.onRegion(box, { x: e.clientX, y: e.clientY });
+        return;
+      }
+      if (!drag) return;
+      const wasClick = !drag.moved;
+      drag = null;
+      c.classList.remove('is-panning');
+      if (wasClick) {
+        const hit = this.#hitSymbol(e);
+        this.select(hit);
+      }
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', () => {
+      drag = null;
+      region = null;
+      this.clearRegion();
+      c.classList.remove('is-panning');
+    });
+    c.addEventListener('pointerleave', () => this.#hideTooltip());
+    c.addEventListener('pointerdown', () => this.#hideTooltip());
+
+    c.addEventListener('keydown', (e) => {
+      if (e.key === '+' || e.key === '=') this.zoomBy(1.25);
+      else if (e.key === '-') this.zoomBy(1 / 1.25);
+      else if (e.key === '0') this.fit();
+      else if (e.key === 'Escape') this.select(null);
+    });
+  }
+
+  // Bei Pointer-Capture liefert e.target immer das Canvas → Element unter dem Zeiger selbst suchen
+  #elementAt(e) {
+    return document.elementFromPoint(e.clientX, e.clientY);
+  }
+
+  #hitSymbol(e) {
+    const el = this.#elementAt(e);
+    return el?.classList?.contains('sym') ? Number(el.dataset.i) : null;
+  }
+
+  #hover(e) {
+    const el = this.#elementAt(e);
+    if (!el || !this.page) return this.#hideTooltip();
+    let html = null;
+    if (el.classList.contains('sym')) {
+      const s = this.page.symbols[Number(el.dataset.i)];
+      const title = s.text ? `„${s.text}“` : shapeLabel(s.shape, s.kind);
+      html = `<b>${escapeXml(title)}</b><br>${escapeXml(kindLabel(s.kind))} · ${t('tip.confidence')} ${pct(confidence(s))}${s.abnormal ? `<br>${t('tip.abnormal')}` : ''}`;
+    } else if (el.classList.contains('staff-box')) {
+      const st = this.page.staves[Number(el.dataset.s)];
+      html = `<b>${t('tip.staff', { n: Number(el.dataset.s) + 1 })}</b><br>${t('tip.staffInfo', { w: Math.round(st.right - st.left), il: ((st.bottom - st.top) / 4).toFixed(1) })}`;
+    } else if (el.classList.contains('homr-box')) {
+      const b = this.page.homrStaves[Number(el.dataset.h)];
+      html = b.foundByAudiveris
+        ? t('tip.staff', { n: Number(el.dataset.h) + 1 })
+        : `<b>${t('tip.staff', { n: Number(el.dataset.h) + 1 })}</b>`;
+    } else if (el.classList.contains('measure')) {
+      const m = this.page.measures[Number(el.dataset.m)];
+      html = `<b>${t('tip.measure', { n: escapeXml(m.number ?? String(m.index + 1)) })}</b><br>${statusLabel(m.status)}${m.agreement != null ? ` (${pct(m.agreement)})` : ''}${m.abnormal ? `<br>${t('tip.abnormal')}` : ''}`;
+    }
+    if (!html) return this.#hideTooltip();
+    this.tooltip.innerHTML = html;
+    this.tooltip.hidden = false;
+    const pad = 14;
+    const r = this.tooltip.getBoundingClientRect();
+    const x = Math.min(e.clientX + pad, window.innerWidth - r.width - 8);
+    const y = Math.min(e.clientY + pad, window.innerHeight - r.height - 8);
+    this.tooltip.style.left = `${x}px`;
+    this.tooltip.style.top = `${y}px`;
+  }
+
+  #hideTooltip() {
+    this.tooltip.hidden = true;
+  }
+}
+
+function norm(a, b) {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) };
+}
+
+export function escapeXml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}

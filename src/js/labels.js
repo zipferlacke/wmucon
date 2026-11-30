@@ -1,0 +1,84 @@
+// Bezeichnungen für Symboltypen, Symbolnamen, Text-Rollen und Takt-Status – Deutsch/Englisch.
+
+import { getLang } from './i18n.js';
+
+// [deutsch, englisch]
+const KIND = {
+  head: ['Notenkopf', 'Notehead'], 'head-chord': ['Akkord', 'Chord'], 'grace-chord': ['Vorschlag', 'Grace note'],
+  stem: ['Notenhals', 'Stem'], flag: ['Fähnchen', 'Flag'], beam: ['Balken', 'Beam'],
+  rest: ['Pause', 'Rest'], 'multiple-rest': ['Mehrtaktpause', 'Multi-measure rest'],
+  alter: ['Versetzungszeichen', 'Accidental'], 'key-alter': ['Tonart-Vorzeichen', 'Key signature accidental'], key: ['Tonart', 'Key'],
+  clef: ['Schlüssel', 'Clef'], 'time-pair': ['Taktart', 'Time signature'], 'time-whole': ['Taktart', 'Time signature'],
+  barline: ['Taktstrich', 'Barline'], 'staff-barline': ['Taktstrich', 'Barline'], bracket: ['Eckige Klammer', 'Bracket'], brace: ['Geschweifte Klammer', 'Brace'],
+  'augmentation-dot': ['Verlängerungspunkt', 'Augmentation dot'], articulation: ['Artikulation', 'Articulation'],
+  dynamics: ['Dynamik', 'Dynamics'], slur: ['Bogen', 'Slur'],
+  word: ['Wort', 'Word'], sentence: ['Text', 'Text'], 'lyric-item': ['Liedtext', 'Lyrics'], 'lyric-line': ['Liedtext', 'Lyrics'],
+  'chord-name': ['Akkordsymbol', 'Chord symbol'], ledger: ['Hilfslinie', 'Ledger line'],
+};
+
+const SHAPE = {
+  NOTEHEAD_BLACK: ['Schwarzer Notenkopf', 'Black notehead'], NOTEHEAD_VOID: ['Halbe Note (hohl)', 'Half note (void)'],
+  WHOLE_NOTE: ['Ganze Note', 'Whole note'], STEM: ['Notenhals', 'Stem'], LEDGER: ['Hilfslinie', 'Ledger line'],
+  BEAM: ['Balken', 'Beam'], FLAG_1: ['Fähnchen (Achtel)', 'Flag (eighth)'], FLAG_2: ['Fähnchen (Sechzehntel)', 'Flag (16th)'],
+  G_CLEF: ['Violinschlüssel', 'Treble clef'], F_CLEF: ['Bassschlüssel', 'Bass clef'], C_CLEF: ['C-Schlüssel', 'C clef'],
+  FLAT: ['Be (♭)', 'Flat (♭)'], SHARP: ['Kreuz (♯)', 'Sharp (♯)'], NATURAL: ['Auflösungszeichen (♮)', 'Natural (♮)'],
+  WHOLE_REST: ['Ganze Pause', 'Whole rest'], HALF_REST: ['Halbe Pause', 'Half rest'], QUARTER_REST: ['Viertelpause', 'Quarter rest'],
+  EIGHTH_REST: ['Achtelpause', 'Eighth rest'], AUGMENTATION_DOT: ['Verlängerungspunkt', 'Augmentation dot'],
+  THIN_BARLINE: ['Taktstrich', 'Barline'], BRACE: ['Geschweifte Klammer', 'Brace'], BRACKET: ['Eckige Klammer', 'Bracket'],
+  TIME_SIGNATURE: ['Taktart', 'Time signature'], TEXT: ['Text', 'Text'],
+};
+
+const ROLE = {
+  Title: ['Titel', 'Title'], Direction: ['Spielanweisung', 'Direction'], Lyrics: ['Liedtext', 'Lyrics'],
+  Verse: ['Strophe', 'Verse'], Text: ['Text', 'Text'], ChordName: ['Akkord', 'Chord'],
+};
+
+const STATUS = {
+  agree: ['Taktlänge passt zur Taktart', 'Measure length matches the time signature'],
+  partial: ['teilweise passend oder unsichere Noten – kurz prüfen', 'partly matching or uncertain notes – please check'],
+  differ: ['Taktlänge passt nicht – bitte in MuseScore prüfen', 'Measure length does not match – please check in MuseScore'],
+  unconfirmed: ['nicht bestätigt', 'not confirmed'],
+  unknown: ['keine Noten erkannt', 'no notes recognized'],
+};
+
+const CATEGORY = {
+  notes: ['Noten', 'Notes'], stems: ['Hälse, Fähnchen & Balken', 'Stems, flags & beams'], rests: ['Pausen', 'Rests'],
+  accidentals: ['Vorzeichen & Tonart', 'Accidentals & key'], clefs: ['Schlüssel', 'Clefs'], time: ['Taktart', 'Time signature'],
+  barlines: ['Taktstriche & Klammern', 'Barlines & brackets'], dots: ['Punkte & Artikulation', 'Dots & articulation'],
+  expression: ['Dynamik & Bögen', 'Dynamics & slurs'], text: ['Text & Liedtext', 'Text & lyrics'],
+  ledgers: ['Hilfslinien', 'Ledger lines'], other: ['Sonstiges', 'Other'],
+};
+
+const pick = (pair) => (pair ? pair[getLang() === 'en' ? 1 : 0] : undefined);
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Lesbarer Name für einen Symbolnamen wie `NOTEHEAD_BLACK`. */
+export function shapeLabel(shape, kind) {
+  if (!shape) return kindLabel(kind);
+  const known = pick(SHAPE[shape]);
+  if (known) return known;
+  const en = getLang() === 'en';
+  let m;
+  if ((m = shape.match(/^FLAG_(\d)/))) return en ? `Flag ×${m[1]}` : `Fähnchen ×${m[1]}`;
+  return capitalize(shape.replaceAll('_', ' ').toLowerCase());
+}
+
+export function kindLabel(kind) {
+  return pick(KIND[kind]) ?? capitalize(String(kind ?? '').replaceAll('-', ' '));
+}
+
+/** Text-Rolle (Title, Lyrics, …) */
+export function roleLabel(role) {
+  if (!role) return null;
+  return pick(ROLE[role]) ?? role;
+}
+
+export function statusLabel(status) {
+  return pick(STATUS[status]) ?? status;
+}
+
+/** Kategorie aus dem Bericht ({id, label}) */
+export function categoryLabel(cat) {
+  if (!cat) return null;
+  return pick(CATEGORY[cat.id]) ?? cat.label;
+}

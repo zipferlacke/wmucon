@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/omr-core", "crates/omr-engine", "crates/omr-web", "src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Bildverarbeitung ist im Debug-Build sonst sehr langsam
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.omr-engine]
+opt-level = 3

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=WMucon
+GenericName=Notenerkennung
+GenericName[en]=Optical music recognition
+Comment=PDF, Scan oder Foto von Noten in MusicXML umwandeln
+Comment[en]=Turn sheet music PDFs, scans and photos into MusicXML
+Exec=wmucon %f
+Icon=de.wuefl.wmucon
+Categories=AudioVideo;Audio;Music;Graphics;
+MimeType=application/pdf;image/png;image/jpeg;image/tiff;image/webp;
+Keywords=OMR;Noten;Notenerkennung;MusicXML;MuseScore;sheet music;

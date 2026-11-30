@@ -1,0 +1,38 @@
+app-id: de.wuefl.wmucon
+runtime: org.gnome.Platform
+runtime-version: "48"
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: wmucon
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # Modelle für die Texterkennung werden beim ersten Start geladen
+  - --share=network
+  # Noten öffnen/speichern (Dateidialog läuft über Portale)
+  - --filesystem=xdg-documents
+  - --filesystem=xdg-download
+  - --filesystem=xdg-pictures
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/wmucon/cargo
+modules:
+  - name: wmucon
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml
+      - cargo --offline build --release -p wmucon --features tauri/custom-protocol
+      - install -Dm755 target/release/wmucon /app/bin/wmucon
+      - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/de.wuefl.wmucon.png
+      - install -Dm644 src-tauri/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/de.wuefl.wmucon.png
+      - install -Dm644 src-tauri/icons/icon.svg /app/share/icons/hicolor/scalable/apps/de.wuefl.wmucon.svg
+      - install -Dm644 flatpak/de.wuefl.wmucon.desktop /app/share/applications/de.wuefl.wmucon.desktop
+      - install -Dm644 flatpak/de.wuefl.wmucon.metainfo.xml /app/share/metainfo/de.wuefl.wmucon.metainfo.xml
+    sources:
+      - type: dir
+        path: ..
+      - cargo-sources.json

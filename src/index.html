@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WMucon</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/controll.css">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body data-view="start">
+  <header class="app-header">
+    <div class="brand">
+      <img src="logo.svg" alt="" width="28" height="28">
+      <strong>WMucon</strong>
+    </div>
+    <nav class="engines" id="engines">
+      <span class="chip" data-state="ok" data-i18n="app.recognitionBuiltin" data-i18n-title="app.recognitionBuiltinTitle">Erkennung eingebaut</span>
+      <span class="chip" data-engine="musescore">MuseScore</span>
+    </nav>
+    <div class="header-actions">
+      <button type="button" class="btn-ghost only-viewer" id="btn-new">
+        <span class="material-symbols-rounded" aria-hidden="true">add</span><span data-i18n="app.newFile">Neue Datei</span>
+      </button>
+      <button type="button" class="btn-ghost icon-only" data-fallback="⚙" id="btn-settings" data-i18n-title="app.settings" title="Einstellungen">
+        <span class="material-symbols-rounded" aria-hidden="true">settings</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================================================== Startseite -->
+  <main class="view view-start">
+    <section class="drop card" id="drop">
+      <span class="material-symbols-rounded drop-icon" aria-hidden="true">upload_file</span>
+      <h1 data-i18n="start.dropTitle">Notenblatt hier ablegen</h1>
+      <p data-i18n="start.dropHint">PDF, Scan oder Handyfoto (PNG, JPG, TIFF)</p>
+      <button type="button" class="btn-primary" id="btn-open">
+        <span class="material-symbols-rounded" aria-hidden="true">folder_open</span><span data-i18n="start.choose">Datei wählen</span>
+      </button>
+      <label class="text-lang">
+        <span data-i18n="start.textLang">Sprache der Liedtexte</span>
+        <select id="text-lang">
+          <option value="auto" data-i18n="lang.auto">Automatisch</option>
+          <option value="de">Deutsch</option>
+          <option value="en">English</option>
+          <option value="fr">Français</option>
+          <option value="pl">Polski</option>
+          <option value="uk">Українська</option>
+        </select>
+      </label>
+      <p class="muted small" data-i18n="start.auto"></p>
+    </section>
+  </main>
+
+  <!-- ===================================================== Fortschritt -->
+  <main class="view view-progress">
+    <section class="card progress-card">
+      <h2 id="progress-title" data-i18n="progress.title">Erkennung läuft …</h2>
+      <p class="muted" id="progress-file"></p>
+      <progress id="progress-bar" max="1"></progress>
+      <p id="progress-stage"></p>
+      <details>
+        <summary data-i18n="progress.log">Protokoll</summary>
+        <pre id="progress-log"></pre>
+      </details>
+      <button type="button" class="btn-ghost" id="btn-cancel">
+        <span class="material-symbols-rounded" aria-hidden="true">close</span><span data-i18n="progress.cancel">Abbrechen</span>
+      </button>
+    </section>
+  </main>
+
+  <!-- ===================================================== Viewer -->
+  <main class="view view-viewer">
+    <aside class="sidebar">
+      <section class="panel" id="summary"></section>
+
+      <section class="panel">
+        <h3 data-i18n="layers.title">Ebenen</h3>
+        <form id="layers" class="layers">
+          <label><input type="checkbox" name="staves" checked> <span data-i18n="layers.staves">Notenlinien</span></label>
+          <label><input type="checkbox" name="symbols" checked> <span data-i18n="layers.symbols">Symbole</span></label>
+          <label><input type="checkbox" name="measures" checked> <span data-i18n="layers.measures">Takt-Ampel</span></label>
+          <input type="checkbox" name="homr" checked hidden>
+          <label class="range">
+            <span data-i18n="layers.image">Bild</span>
+            <input type="range" name="imageOpacity" min="0.1" max="1" step="0.05" value="1">
+          </label>
+        </form>
+      </section>
+
+      <section class="panel" id="conf-panel">
+        <h3 data-i18n="conf.title">Konfidenz</h3>
+        <label class="range">
+          <span id="conf-label"></span>
+          <input type="range" id="conf" min="10" max="100" step="5" value="100">
+        </label>
+        <p class="muted small" data-i18n="conf.hint"></p>
+      </section>
+
+      <section class="panel texts-panel" id="texts-panel" hidden>
+        <h3 data-i18n="texts.title">Erkannter Text</h3>
+        <ul class="texts" id="texts"></ul>
+      </section>
+
+      <section class="panel legend-panel" id="legend-panel">
+        <h3><span data-i18n="legend.title">Legende</span> <span class="muted small" data-i18n="legend.hint"></span></h3>
+        <div id="legend" class="legend"></div>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div class="toolbar">
+        <div class="pages" id="pages" role="tablist"></div>
+        <div class="spacer"></div>
+        <button type="button" class="btn-ghost" id="btn-region" aria-pressed="false" data-i18n-title="toolbar.regionTitle">
+          <span class="material-symbols-rounded" aria-hidden="true">highlight_alt</span><span data-i18n="toolbar.region">Bereich prüfen</span>
+        </button>
+        <div class="zoom">
+          <button type="button" class="btn-ghost icon-only" data-fallback="−" data-zoom="out" data-i18n-title="toolbar.zoomOut"><span class="material-symbols-rounded">zoom_out</span></button>
+          <button type="button" class="btn-ghost" data-zoom="fit" data-i18n-title="toolbar.zoomFit" id="zoom-label">100 %</button>
+          <button type="button" class="btn-ghost icon-only" data-fallback="+" data-zoom="in" data-i18n-title="toolbar.zoomIn"><span class="material-symbols-rounded">zoom_in</span></button>
+        </div>
+        <button type="button" class="btn-primary" id="btn-musescore">
+          <span class="material-symbols-rounded" aria-hidden="true">open_in_new</span><span data-i18n="toolbar.musescore">In MuseScore öffnen</span>
+        </button>
+        <details class="menu" id="export-menu">
+          <summary class="btn-ghost"><span class="material-symbols-rounded" aria-hidden="true">download</span><span data-i18n="toolbar.export">Export</span></summary>
+          <div class="menu-list">
+            <button type="button" data-export="musicxml" data-i18n="export.musicxml">MusicXML speichern …</button>
+            <button type="button" data-export="folder" data-i18n="export.folder">Arbeitsordner öffnen</button>
+          </div>
+        </details>
+      </div>
+      <div class="canvas" id="canvas" tabindex="0"></div>
+      <div class="tooltip" id="tooltip" hidden></div>
+      <div class="region-menu card" id="region-menu" hidden>
+        <p class="small muted" data-i18n="region.question">Was ist in diesem Bereich?</p>
+        <button type="button" data-hint="staff"><span class="material-symbols-rounded" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
+        <button type="button" data-hint="nothing"><span class="material-symbols-rounded" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
+        <button type="button" data-hint="cancel" class="muted" data-i18n="region.cancel">Abbrechen</button>
+      </div>
+      <aside class="details panel" id="details" hidden></aside>
+    </section>
+  </main>
+
+  <!-- ===================================================== Einstellungen -->
+  <dialog id="settings-dialog">
+    <form method="dialog" id="settings-form" class="settings">
+      <h2 data-i18n="settings.title">Einstellungen</h2>
+      <label>
+        <span data-i18n="settings.language">Sprache</span>
+        <select name="language">
+          <option value="auto" data-i18n="settings.langAuto">Automatisch</option>
+          <option value="de">Deutsch</option>
+          <option value="en">English</option>
+        </select>
+      </label>
+      <label class="switch">
+        <input type="checkbox" name="ocr">
+        <span data-i18n="settings.ocr"></span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" name="cyrillic">
+        <span data-i18n="settings.cyrillic"></span>
+      </label>
+      <small id="model-status" class="muted"></small>
+      <p class="muted small" data-i18n="settings.musescoreHint"></p>
+      <label>
+        <span>MuseScore</span>
+        <span class="path-row">
+          <input type="text" name="musescorePath" data-i18n-placeholder="settings.musescorePlaceholder">
+          <button type="button" class="btn-ghost icon-only" data-fallback="…" data-browse="musescorePath" data-i18n-title="settings.browse"><span class="material-symbols-rounded">folder_open</span></button>
+        </span>
+        <small data-found="musescore"></small>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn-ghost" value="cancel" id="settings-cancel" data-i18n="settings.cancel">Abbrechen</button>
+        <button type="submit" class="btn-primary" value="save" data-i18n="settings.save">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

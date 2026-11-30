@@ -1,0 +1,514 @@
+// WMucon – Oberfläche: Startseite → Fortschritt → Viewer.
+
+import { api, fileUrl, isTauri, onFileDrop, onProgress, pickFile, pickSavePath } from './api.js';
+import { Legend } from './legend.js';
+import { categoryLabel, kindLabel, roleLabel, shapeLabel } from './labels.js';
+import { notify } from './notify.js';
+import { locale, setLang, t } from './i18n.js';
+import { confidence, escapeXml, Viewer } from './viewer.js';
+
+const $ = (sel) => document.querySelector(sel);
+const inputFilters = () => [
+  { name: t('filter.scores'), extensions: ['pdf', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'bmp', 'gif', 'webp'] },
+];
+
+const state = {
+  settings: null,
+  engines: null,
+  result: null,
+  pageIndex: 0,
+};
+
+const setView = (v) => (document.body.dataset.view = v);
+const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
+
+// ====================================================================== Viewer-Teile
+const viewer = new Viewer($('#canvas'), $('#tooltip'), {
+  onSelect: showDetails,
+  onZoom: (z) => ($('#zoom-label').textContent = `${Math.round(z * 100)} %`),
+  onRegion: showRegionMenu,
+});
+const legend = new Legend($('#legend'), {
+  onChange: (hidden) => viewer.setHidden(hidden),
+  onHover: (pred) => viewer.highlight(pred),
+});
+
+// ====================================================================== Start
+async function init() {
+  // Ohne Icon-Schrift würden Ligaturen wie „settings“ als Text erscheinen
+  document.fonts.ready.then(() => {
+    const loaded = [...document.fonts].some(
+      (f) => f.family.replaceAll('"', '') === 'Material Symbols Rounded' && f.status === 'loaded',
+    );
+    if (!loaded) document.documentElement.classList.add('no-icons');
+  });
+  
+
+  try {
+    state.settings = await api.loadSettings();
+  } catch (e) {
+    notify(t('settings.loadFailed', { e }), 'error');
+    state.settings = {};
+  }
+  const sysLang = isTauri ? await api.systemLanguage().catch(() => navigator.language) : navigator.language;
+  state.sysLang = sysLang;
+  setLang(state.settings.language ?? 'auto', sysLang);
+  applyConfidence();
+  if (!isTauri) notify(t('demo'), 'info', 6000);
+  refreshEngines();
+
+  await onProgress(handleProgress);
+  await onFileDrop({
+    over: () => $('#drop').classList.add('is-over'),
+    leave: () => $('#drop').classList.remove('is-over'),
+    drop: (paths) => {
+      $('#drop').classList.remove('is-over');
+      if (document.body.dataset.view === 'progress') return;
+      if (paths.length) startAnalysis(paths[0]);
+    },
+  });
+
+  $('#btn-open').addEventListener('click', async () => {
+    const path = await pickFile({ title: t('start.pickTitle'), filters: inputFilters() });
+    if (path) startAnalysis(path);
+  });
+  $('#btn-new').addEventListener('click', () => setView('start'));
+  $('#btn-cancel').addEventListener('click', () => {
+    api.cancel();
+    $('#progress-stage').textContent = t('progress.cancelling');
+  });
+  $('#btn-musescore').addEventListener('click', openInMusescore);
+  $('#export-menu').addEventListener('click', onExportClick);
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#export-menu')) $('#export-menu').open = false;
+  });
+
+  $('#layers').addEventListener('input', applyLayers);
+  $('#conf').addEventListener('input', applyConfidence);
+  document.querySelectorAll('[data-zoom]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const z = b.dataset.zoom;
+      if (z === 'in') viewer.zoomBy(1.25);
+      else if (z === 'out') viewer.zoomBy(1 / 1.25);
+      else viewer.fit();
+    }),
+  );
+  // Textsprache: beim Erkennen wählbar, wird gespeichert
+  $('#text-lang').value = state.settings.textLanguage ?? 'auto';
+  $('#text-lang').addEventListener('change', async (e) => {
+    state.settings = { ...state.settings, textLanguage: e.target.value };
+    try {
+      await api.saveSettings(state.settings);
+    } catch (err) {
+      notify(t('settings.saveFailed', { e: err }), 'error');
+    }
+  });
+  $('#btn-region').addEventListener('click', () => setRegionMode(!viewer.regionMode));
+  document.addEventListener('keydown', (e) => {
+    if (document.body.dataset.view !== 'viewer' || e.target.closest('input, textarea, dialog')) return;
+    if (e.key === 'r' || e.key === 'R') setRegionMode(!viewer.regionMode);
+    if (e.key === 'Escape') {
+      hideRegionMenu();
+      setRegionMode(false);
+    }
+  });
+  $('#region-menu').addEventListener('click', onRegionChoice);
+  initSettingsDialog();
+
+  // `wmucon datei.pdf` → direkt loslegen
+  const start = await api.startupFile().catch(() => null);
+  if (start) startAnalysis(start);
+}
+
+async function refreshEngines() {
+  try {
+    state.engines = await api.engineStatus();
+    renderEngines();
+  } catch (e) {
+    notify(t('engine.checkFailed', { e }), 'error');
+  }
+}
+
+function renderEngines() {
+  const tool = state.engines?.musescore;
+  const chip = document.querySelector('#engines [data-engine="musescore"]');
+  chip.dataset.state = tool ? 'ok' : 'optional';
+  chip.title = tool ? t('engine.found', { p: tool.display }) : t('engine.musescoreMissing');
+}
+
+// ====================================================================== Erkennung
+async function startAnalysis(path) {
+  setView('progress');
+  $('#progress-title').textContent = t('progress.title');
+  $('#progress-file').textContent = path;
+  $('#progress-stage').textContent = t('progress.starting');
+  $('#progress-log').textContent = '';
+  const bar = $('#progress-bar');
+  bar.removeAttribute('value');
+  try {
+    const result = await api.analyze(path);
+    showResult(result);
+  } catch (e) {
+    setView('start');
+    notify(String(e), 'error', 12000);
+  }
+}
+
+const LOG_LIMIT = 400;
+let logLines = [];
+function handleProgress(p) {
+  if (p.percent != null) $('#progress-bar').value = p.percent;
+  if (p.message) $('#progress-stage').textContent = p.message;
+  const line = p.log ?? (p.message ? `» ${p.message}` : null);
+  if (line) {
+    logLines.push(line);
+    if (logLines.length > LOG_LIMIT) logLines = logLines.slice(-LOG_LIMIT);
+    const pre = $('#progress-log');
+    pre.textContent = logLines.join('\n');
+    pre.scrollTop = pre.scrollHeight;
+  }
+}
+
+// ====================================================================== Ergebnis
+function showResult(result) {
+  state.result = result;
+  logLines = [];
+  setView('viewer');
+  document.title = `WMucon – ${result.inputName}`;
+  renderSummary();
+  renderPageTabs();
+  showPage(0);
+
+  const staves = result.report.pages.reduce((n, p) => n + p.staves.length, 0);
+  const sm = result.report.summary;
+  notify(
+    !staves
+      ? t('done.noStaves')
+      : sm.differ + sm.partial
+        ? t('done.check', { n: sm.measures })
+        : t('done.ok', { n: sm.measures }),
+    !staves ? 'warning' : sm.differ ? 'warning' : 'success',
+    7000,
+  );
+}
+
+function renderSummary() {
+  const { report } = state.result;
+  const staves = report.pages.reduce((n, p) => n + p.staves.length, 0);
+  const s = report.summary;
+  const el = $('#summary');
+  el.classList.add('summary');
+
+  const compared = s.agree + s.partial + s.differ + s.unconfirmed;
+  const bar = compared
+    ? `<div class="ampel" title="${t('summary.compare')}">
+        ${['agree', 'partial', 'differ', 'unconfirmed']
+          .map((k) => `<span class="dot ${k}" style="width:${(s[k] / compared) * 100}%;border-radius:0"></span>`)
+          .join('')}
+      </div>
+      <p class="small">
+        <span class="dot agree"></span> ${s.agree} ${t('summary.ok')} &nbsp;
+        <span class="dot partial"></span> ${s.partial} ${t('summary.unsure')} &nbsp;
+        <span class="dot differ"></span> ${s.differ} ${t('summary.check')}
+      </p>`
+    : '';
+
+  const warnings = [...report.warnings];
+  el.innerHTML = `
+    <h3>${escapeXml(state.result.inputName)}</h3>
+    <dl class="stats">
+      <dt>${t('summary.pages')}</dt><dd>${s.pages}</dd>
+      <dt>${t('summary.staves')}</dt><dd>${staves}</dd>
+      ${s.symbols ? `<dt>${t('summary.symbols')}</dt><dd>${s.symbols.toLocaleString(locale())}</dd>` : ''}
+      ${s.measures ? `<dt>${t('summary.measures')}</dt><dd>${s.measures}</dd>` : ''}
+    </dl>
+    ${bar}
+    <ul class="warnings" id="page-warnings">${warnings.map((w) => `<li>${escapeXml(w)}</li>`).join('')}</ul>`;
+}
+
+function renderPageTabs() {
+  const pages = state.result.report.pages;
+  $('#pages').innerHTML = pages
+    .map((p, i) => {
+      const issues =
+        p.measures.filter((m) => m.status === 'differ').length;
+      return `<button type="button" role="tab" data-page="${i}">${t('page', { n: p.number })}${issues ? `<span class="badge" title="${t('page.issues', { n: issues })}">${issues}</span>` : ''}</button>`;
+    })
+    .join('');
+  $('#pages').onclick = (e) => {
+    const b = e.target.closest('[data-page]');
+    if (b) showPage(Number(b.dataset.page));
+  };
+}
+
+function showPage(i, opts = {}) {
+  const { report, pageImages } = state.result;
+  const page = report.pages[i];
+  if (!page) return;
+  state.pageIndex = i;
+  for (const b of document.querySelectorAll('#pages [data-page]')) {
+    b.setAttribute('aria-selected', String(Number(b.dataset.page) === i));
+  }
+  viewer.setPage(page, fileUrl(pageImages[i]), report.categories, opts);
+  const hasSymbols = page.symbols.length > 0;
+  $('#conf-panel').hidden = !hasSymbols;
+  $('#legend-panel').hidden = !hasSymbols;
+  legend.render(page, report.categories);
+  viewer.setHidden(new Set(legend.hidden));
+  applyLayers();
+  applyConfidence();
+  showDetails(null);
+  renderTexts(page);
+
+  // Seitenhinweise unter die Zusammenfassung
+  const list = $('#page-warnings');
+  if (list) {
+    const general = report.warnings.map((w) => `<li>${escapeXml(w)}</li>`);
+    const own = page.warnings.map((w) => `<li><b>${t('page', { n: page.number })}:</b> ${escapeXml(w)}</li>`);
+    list.innerHTML = [...general, ...own].join('');
+  }
+  $('#canvas').focus({ preventScroll: true });
+}
+
+// ====================================================================== Bereich neu prüfen
+let pendingRegion = null;
+
+function setRegionMode(on) {
+  viewer.setRegionMode(on);
+  $('#btn-region').setAttribute('aria-pressed', String(on));
+  if (on) notify(t('region.howto'), 'info', 4000);
+}
+
+function showRegionMenu(region, at) {
+  pendingRegion = region;
+  const m = $('#region-menu');
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = `${Math.min(at.x + 8, window.innerWidth - r.width - 8)}px`;
+  m.style.top = `${Math.min(at.y + 8, window.innerHeight - r.height - 8)}px`;
+}
+
+function hideRegionMenu() {
+  $('#region-menu').hidden = true;
+  viewer.clearRegion();
+  pendingRegion = null;
+}
+
+async function onRegionChoice(e) {
+  const b = e.target.closest('[data-hint]');
+  if (!b || !pendingRegion) return;
+  const hint = b.dataset.hint;
+  const region = pendingRegion;
+  $('#region-menu').hidden = true;
+  if (hint === 'cancel') return hideRegionMenu();
+
+  const before = state.result.report.pages[state.pageIndex].staves.map((s) => `${Math.round(s.top)}:${Math.round(s.left)}`);
+  try {
+    const res = await api.recheckRegion(state.result.jobId, state.pageIndex, region, hint);
+    state.result.report = res.report;
+    const page = res.report.pages[state.pageIndex];
+    const fresh = page.staves
+      .map((s, k) => (before.includes(`${Math.round(s.top)}:${Math.round(s.left)}`) ? -1 : k))
+      .filter((k) => k >= 0);
+    renderSummary();
+    renderPageTabs();
+    showPage(state.pageIndex, { keepView: true, fresh });
+    if (hint === 'staff') {
+      notify(
+        res.added
+          ? res.removed
+            ? t('region.foundReplaced', { n: res.added, r: res.removed })
+            : t('region.found', { n: res.added })
+          : t('region.notFound'),
+        res.added ? 'success' : 'warning',
+        5000,
+      );
+    } else {
+      notify(res.removed ? t('region.removed', { n: res.removed }) : t('region.nothingThere'), 'info', 3500);
+    }
+  } catch (err) {
+    notify(String(err), 'error', 8000);
+  } finally {
+    hideRegionMenu();
+  }
+}
+
+/** Liste der erkannten Texte: Sätze (mit Rolle) bzw. einzelne Wörter ohne Satz. */
+function renderTexts(page) {
+  const sentences = page.symbols
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => (s.kind === 'sentence' || s.kind === 'lyric-line' || s.kind === 'chord-name') && s.text);
+  // Wörter, die in keinem Satz stecken
+  const inSentence = (w) =>
+    sentences.some(({ s }) => w.x + w.w / 2 >= s.x && w.x + w.w / 2 <= s.x + s.w && w.y + w.h / 2 >= s.y && w.y + w.h / 2 <= s.y + s.h);
+  const loose = page.symbols
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => (s.kind === 'word' || s.kind === 'lyric-item') && s.text && !inSentence(s));
+
+  const items = [...sentences, ...loose].sort((a, b) => a.s.y - b.s.y || a.s.x - b.s.x);
+  $('#texts-panel').hidden = items.length === 0;
+  $('#texts').innerHTML = items
+    .map(({ s, i }) => {
+      const role = s.kind === 'chord-name' ? roleLabel('ChordName') : roleLabel(s.role);
+      return `<li><button type="button" data-sym="${i}">${role ? `<span class="role">${escapeXml(role)}</span>` : ''}${escapeXml(s.text)}</button></li>`;
+    })
+    .join('');
+  $('#texts').onclick = (e) => {
+    const b = e.target.closest('[data-sym]');
+    if (b) viewer.reveal(Number(b.dataset.sym));
+  };
+}
+
+function applyLayers() {
+  const f = $('#layers');
+  viewer.setLayers({
+    symbols: f.symbols.checked,
+    staves: f.staves.checked,
+    measures: f.measures.checked,
+    homr: f.homr.checked,
+    imageOpacity: Number(f.imageOpacity.value),
+  });
+}
+
+function applyConfidence() {
+  const v = Number($('#conf').value) / 100;
+  $('#conf-label').textContent = v >= 1 ? t('conf.all') : t('conf.below', { n: Math.round(v * 100) });
+  viewer.setConfidenceMax(v);
+}
+
+function showDetails(sym) {
+  const box = $('#details');
+  if (!sym) {
+    box.hidden = true;
+    return;
+  }
+  const page = state.result.report.pages[state.pageIndex];
+  const cat = state.result.report.categories.find((c) => c.id === sym.category);
+  const conf = confidence(sym);
+  const confColor = conf == null ? '#94a3b8' : conf >= 0.75 ? 'var(--clr-agree)' : conf >= 0.5 ? 'var(--clr-partial)' : 'var(--clr-differ)';
+  const measure = page.measures.find(
+    (m) => sym.x + sym.w / 2 >= m.x && sym.x + sym.w / 2 <= m.x + m.w && sym.y >= m.y && sym.y <= m.y + m.h,
+  );
+  box.innerHTML = `
+    <header>
+      <span class="swatch" style="display:inline-block;width:.9rem;height:.9rem;border-radius:.2rem;background:${cat?.color ?? '#666'}"></span>
+      <h3>${escapeXml(sym.text ? (roleLabel(sym.role) ?? kindLabel(sym.kind)) : shapeLabel(sym.shape, sym.kind))}</h3>
+      <button type="button" class="btn-ghost icon-only" data-fallback="✕" id="details-close" title="${t('details.close')}"><span class="material-symbols-rounded">close</span></button>
+    </header>
+    <dl>
+      <dt>${t('details.category')}</dt><dd>${escapeXml(categoryLabel(cat) ?? sym.category)}</dd>
+      <dt>${t('details.type')}</dt><dd>${escapeXml(kindLabel(sym.kind))}${sym.role ? ` (${escapeXml(roleLabel(sym.role) ?? sym.role)})` : ''}</dd>
+      ${sym.text ? `<dt>${t('details.text')}</dt><dd><b>${escapeXml(sym.text)}</b></dd>` : ''}
+      <dt>${t('details.shape')}</dt><dd><code>${escapeXml(sym.shape || '–')}</code></dd>
+      <dt>${t('details.conf')}</dt><dd>${pct(conf)}<div class="conf-bar"><span style="width:${(conf ?? 0) * 100}%;background:${confColor}"></span></div></dd>
+      <dt>${t('details.own')}</dt><dd>${pct(sym.grade)}</dd>
+      <dt>${t('details.staff')}</dt><dd>${sym.staff ?? '–'}</dd>
+      <dt>${t('details.measure')}</dt><dd>${measure ? escapeXml(measure.number ?? String(measure.index + 1)) : '–'}</dd>
+      <dt>${t('details.position')}</dt><dd>${Math.round(sym.x)}, ${Math.round(sym.y)} (${Math.round(sym.w)}×${Math.round(sym.h)} px)</dd>
+      <dt>ID</dt><dd>${sym.id}</dd>
+    </dl>
+    ${sym.abnormal ? `<p class="small">${t('details.abnormal')}</p>` : ''}
+    <p class="muted small">${t('details.fix')}</p>`;
+  box.hidden = false;
+  $('#details-close').onclick = () => viewer.select(null);
+}
+
+// ====================================================================== Export
+async function openInMusescore() {
+  try {
+    await api.openInMusescore(state.result.jobId);
+  } catch (e) {
+    notify(String(e), 'error', 8000);
+  }
+}
+
+async function onExportClick(e) {
+  const b = e.target.closest('[data-export]');
+  if (!b || b.disabled) return;
+  $('#export-menu').open = false;
+  try {
+    if (b.dataset.export === 'folder') return await api.openJobFolder(state.result.jobId);
+    const base = state.result.inputName.replace(/\.[^.]+$/, '');
+    const dest = await pickSavePath({
+      title: t('export.saveTitle'),
+      defaultPath: `${base}.musicxml`,
+      filters: [{ name: 'MusicXML', extensions: ['musicxml', 'xml'] }],
+    });
+    if (!dest) return;
+    const written = await api.exportMusicxml(state.result.jobId, dest);
+    notify(t('export.saved', { p: written }), 'success', 6000);
+  } catch (err) {
+    notify(String(err), 'error', 8000);
+  }
+}
+
+// ====================================================================== Einstellungen
+function initSettingsDialog() {
+  const dlg = $('#settings-dialog');
+  const f = $('#settings-form');
+
+  $('#btn-settings').addEventListener('click', async () => {
+    const s = state.settings;
+    f.musescorePath.value = s.musescorePath ?? '';
+    f.ocr.checked = s.ocr !== false;
+    f.cyrillic.checked = s.cyrillic !== false;
+    f.language.value = s.language ?? 'auto';
+    api.modelStatus().then((m) => {
+      $('#model-status').textContent = !m.latinReady
+        ? t('settings.modelsLater')
+        : f.cyrillic.checked && !m.cyrillicReady
+          ? t('settings.cyrillicMissing')
+          : t('settings.modelsReady');
+    }).catch(() => {});
+    showFound();
+    dlg.showModal();
+  });
+  $('#settings-cancel').addEventListener('click', () => dlg.close());
+
+  f.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-browse]');
+    if (!b) return;
+    const path = await pickFile({ title: t('settings.pickProgram') });
+    if (path) f[b.dataset.browse].value = path;
+  });
+
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = (n) => f[n].value.trim() || null;
+    state.settings = {
+      ...state.settings,
+      musescorePath: val('musescorePath'),
+      ocr: f.ocr.checked,
+      cyrillic: f.cyrillic.checked,
+      language: f.language.value,
+    };
+    try {
+      state.engines = await api.saveSettings(state.settings);
+      renderEngines();
+      showFound();
+      dlg.close();
+      // Sprache sofort umstellen und alles neu zeichnen
+      setLang(state.settings.language, state.sysLang);
+      applyConfidence();
+      if (state.result) {
+        renderSummary();
+        renderPageTabs();
+        showPage(state.pageIndex, { keepView: true });
+      }
+      renderEngines();
+      notify(t('settings.saved'), 'success', 2500);
+    } catch (err) {
+      notify(t('settings.saveFailed', { e: err }), 'error');
+    }
+  });
+
+  function showFound() {
+    for (const el of f.querySelectorAll('[data-found]')) {
+      const tool = state.engines?.[el.dataset.found];
+      el.dataset.state = tool ? 'ok' : 'missing';
+      el.textContent = tool ? t('engine.found', { p: tool.display }) : t('engine.notFound');
+    }
+  }
+}
+
+init();
