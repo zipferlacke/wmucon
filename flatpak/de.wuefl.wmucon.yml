@@ -1,6 +1,6 @@
 app-id: de.wuefl.wmucon
 runtime: org.gnome.Platform
-runtime-version: "48"
+runtime-version: "49"
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -18,14 +18,18 @@ finish-args:
   - --filesystem=xdg-pictures
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
-  env:
-    CARGO_HOME: /run/build/wmucon/cargo
+# Beim Bauen darf cargo ins Netz (wie bei WKeePass). Für Flathub selbst bräuchte es
+# vorher flatpak-cargo-generator und `cargo --offline`.
 modules:
   - name: wmucon
     buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/wmucon/cargo
     build-commands:
-      - cargo --offline fetch --manifest-path Cargo.toml
-      - cargo --offline build --release -p wmucon --features tauri/custom-protocol
+      - cargo build --release --locked -p wmucon --features tauri/custom-protocol
       - install -Dm755 target/release/wmucon /app/bin/wmucon
       - install -Dm644 src-tauri/icons/128x128.png /app/share/icons/hicolor/128x128/apps/de.wuefl.wmucon.png
       - install -Dm644 src-tauri/icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/de.wuefl.wmucon.png
@@ -35,4 +39,3 @@ modules:
     sources:
       - type: dir
         path: ..
-      - cargo-sources.json

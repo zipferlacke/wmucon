@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "description": "WMucon – Notenerkennung (klassisch + KI, komplett in Rust) mit farbigem Overlay",
   "scripts": {
+    "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
     "icons": "tauri icon src-tauri/icons/source.png"

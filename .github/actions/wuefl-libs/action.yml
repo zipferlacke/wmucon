@@ -1,0 +1,27 @@
+# Holt wuefl-libs von GitHub nach src/libs/wuefl-libs (dort lädt css/controll.css
+# `../libs/wuefl-libs/css/import.css`). Lokal ist das ein Symlink/Kopie, im Build nicht vorhanden.
+#
+# Vorerst: immer der neueste Tag.
+# Feste Fassung stattdessen: unten TAG="v2.3.0" setzen.
+# (Tags: https://github.com/zipferlacke/wuefl-libs/tags)
+
+name: wuefl-libs holen
+description: Legt wuefl-libs von GitHub nach src/libs/wuefl-libs
+
+runs:
+  using: composite
+  steps:
+    - name: wuefl-libs holen
+      shell: bash
+      run: |
+        ZIEL="src/libs/wuefl-libs"
+        rm -rf "$ZIEL"
+        TAG=$(git ls-remote --tags --refs --sort="v:refname" https://github.com/zipferlacke/wuefl-libs.git | tail -n1 | sed 's/.*\///')
+        #TAG="v2.3.0"
+        if [ -z "$TAG" ]; then
+          echo "Kein Tag von wuefl-libs gefunden." >&2
+          exit 1
+        fi
+        echo "Lade neuesten Tag: $TAG"
+        git clone --depth 1 --branch "$TAG" https://github.com/zipferlacke/wuefl-libs.git "$ZIEL"
+        rm -rf "$ZIEL/.git"
