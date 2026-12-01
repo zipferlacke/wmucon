@@ -21,10 +21,10 @@
     </nav>
     <div class="header-actions">
       <button type="button" class="btn-ghost only-viewer" id="btn-new">
-        <span class="material-symbols-rounded" aria-hidden="true">add</span><span data-i18n="app.newFile">Neue Datei</span>
+        <span class="msr" aria-hidden="true">add</span><span data-i18n="app.newFile">Neue Datei</span>
       </button>
       <button type="button" class="btn-ghost icon-only" data-fallback="⚙" id="btn-settings" data-i18n-title="app.settings" title="Einstellungen">
-        <span class="material-symbols-rounded" aria-hidden="true">settings</span>
+        <span class="msr" aria-hidden="true">settings</span>
       </button>
     </div>
   </header>
@@ -32,11 +32,11 @@
   <!-- ===================================================== Startseite -->
   <main class="view view-start">
     <section class="drop card" id="drop">
-      <span class="material-symbols-rounded drop-icon" aria-hidden="true">upload_file</span>
+      <span class="msr drop-icon" aria-hidden="true">upload_file</span>
       <h1 data-i18n="start.dropTitle">Notenblatt hier ablegen</h1>
       <p data-i18n="start.dropHint">PDF, Scan oder Handyfoto (PNG, JPG, TIFF)</p>
       <button type="button" class="btn-primary" id="btn-open">
-        <span class="material-symbols-rounded" aria-hidden="true">folder_open</span><span data-i18n="start.choose">Datei wählen</span>
+        <span class="msr" aria-hidden="true">folder_open</span><span data-i18n="start.choose">Datei wählen</span>
       </button>
       <label class="text-lang">
         <span data-i18n="start.textLang">Sprache der Liedtexte</span>
@@ -65,7 +65,7 @@
         <pre id="progress-log"></pre>
       </details>
       <button type="button" class="btn-ghost" id="btn-cancel">
-        <span class="material-symbols-rounded" aria-hidden="true">close</span><span data-i18n="progress.cancel">Abbrechen</span>
+        <span class="msr" aria-hidden="true">close</span><span data-i18n="progress.cancel">Abbrechen</span>
       </button>
     </section>
   </main>
@@ -114,18 +114,18 @@
         <div class="pages" id="pages" role="tablist"></div>
         <div class="spacer"></div>
         <button type="button" class="btn-ghost" id="btn-region" aria-pressed="false" data-i18n-title="toolbar.regionTitle">
-          <span class="material-symbols-rounded" aria-hidden="true">highlight_alt</span><span data-i18n="toolbar.region">Bereich prüfen</span>
+          <span class="msr" aria-hidden="true">highlight_alt</span><span data-i18n="toolbar.region">Bereich prüfen</span>
         </button>
         <div class="zoom">
-          <button type="button" class="btn-ghost icon-only" data-fallback="−" data-zoom="out" data-i18n-title="toolbar.zoomOut"><span class="material-symbols-rounded">zoom_out</span></button>
+          <button type="button" class="btn-ghost icon-only" data-fallback="−" data-zoom="out" data-i18n-title="toolbar.zoomOut"><span class="msr">zoom_out</span></button>
           <button type="button" class="btn-ghost" data-zoom="fit" data-i18n-title="toolbar.zoomFit" id="zoom-label">100 %</button>
-          <button type="button" class="btn-ghost icon-only" data-fallback="+" data-zoom="in" data-i18n-title="toolbar.zoomIn"><span class="material-symbols-rounded">zoom_in</span></button>
+          <button type="button" class="btn-ghost icon-only" data-fallback="+" data-zoom="in" data-i18n-title="toolbar.zoomIn"><span class="msr">zoom_in</span></button>
         </div>
         <button type="button" class="btn-primary" id="btn-musescore">
-          <span class="material-symbols-rounded" aria-hidden="true">open_in_new</span><span data-i18n="toolbar.musescore">In MuseScore öffnen</span>
+          <span class="msr" aria-hidden="true">open_in_new</span><span data-i18n="toolbar.musescore">In MuseScore öffnen</span>
         </button>
         <details class="menu" id="export-menu">
-          <summary class="btn-ghost"><span class="material-symbols-rounded" aria-hidden="true">download</span><span data-i18n="toolbar.export">Export</span></summary>
+          <summary class="btn-ghost"><span class="msr" aria-hidden="true">download</span><span data-i18n="toolbar.export">Export</span></summary>
           <div class="menu-list">
             <button type="button" data-export="musicxml" data-i18n="export.musicxml">MusicXML speichern …</button>
             <button type="button" data-export="folder" data-desktop-only data-i18n="export.folder">Arbeitsordner öffnen</button>
@@ -136,8 +136,8 @@
       <div class="tooltip" id="tooltip" hidden></div>
       <div class="region-menu card" id="region-menu" hidden>
         <p class="small muted" data-i18n="region.question">Was ist in diesem Bereich?</p>
-        <button type="button" data-hint="staff"><span class="material-symbols-rounded" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
-        <button type="button" data-hint="nothing"><span class="material-symbols-rounded" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
+        <button type="button" data-hint="staff"><span class="msr" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
+        <button type="button" data-hint="nothing"><span class="msr" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
         <button type="button" data-hint="cancel" class="muted" data-i18n="region.cancel">Abbrechen</button>
       </div>
       <aside class="details panel" id="details" hidden></aside>
@@ -170,7 +170,7 @@
         <span>MuseScore</span>
         <span class="path-row">
           <input type="text" name="musescorePath" data-i18n-placeholder="settings.musescorePlaceholder">
-          <button type="button" class="btn-ghost icon-only" data-fallback="…" data-browse="musescorePath" data-i18n-title="settings.browse"><span class="material-symbols-rounded">folder_open</span></button>
+          <button type="button" class="btn-ghost icon-only" data-fallback="…" data-browse="musescorePath" data-i18n-title="settings.browse"><span class="msr">folder_open</span></button>
         </span>
         <small data-found="musescore"></small>
       </label>

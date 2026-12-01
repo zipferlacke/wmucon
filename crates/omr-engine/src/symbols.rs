@@ -318,6 +318,65 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
 
     // ------------------------------------------------------------ 4. Senkrechte Striche
     let segs = vertical_segments(&clean, il);
+
+    // hohle Köpfe, deren Loch nicht geschlossen ist (Scans: Loch „läuft“ an den Notenlinien aus):
+    // Ellipsen-Ring auf jeder Linien-/Zwischenraum-Höhe suchen, nur mit passendem Hals daneben
+    if let Ok(v) = std::env::var("OMR_RING") {
+        let (a, b) = v.split_once(',').unwrap();
+        let (x0, y0): (f64, f64) = (a.parse().unwrap(), b.parse().unwrap());
+        for dy in [-6.0, -3.0, 0.0, 3.0, 6.0] {
+            let row: Vec<String> = [-6.0, -3.0, 0.0, 3.0, 6.0].iter().map(|dx| {
+                let (r, i) = ring_score(bin, &clean, x0 + dx, y0 + dy, il);
+                format!("{r:.2}/{i:.2}")
+            }).collect();
+            eprintln!("Ring y{:+} {}", dy, row.join(" "));
+        }
+    }
+    let mut found: Vec<(f64, f64, usize, f64)> = Vec::new();
+    for (k, st) in staves.iter().enumerate() {
+        let x_start = headers[k].end + 0.6 * il;
+        let mut x = x_start;
+        while x < st.right - 0.5 * il {
+            let bottom = line_y(st, 4, x);
+            let top = line_y(st, 0, x);
+            let half = (bottom - top) / 8.0;
+            for sp in -5..=13 {
+                let y = bottom - sp as f64 * half;
+                let edge = |dx: f64| bin.get((x + dx).max(0.0) as u32, y as u32);
+                if !(edge(-0.55 * il) || edge(-0.45 * il)) || !(edge(0.55 * il) || edge(0.45 * il)) {
+                    continue;
+                }
+                let (ring, inner) = ring_score(bin, &clean, x, y, il);
+                if ring >= 0.85 && inner < 0.22 {
+                    found.push((x, y, k, ring - inner));
+                }
+            }
+            x += 0.12 * il;
+        }
+    }
+    found.sort_by(|a, b| b.3.total_cmp(&a.3));
+    let mut kept: Vec<(f64, f64, usize, f64)> = Vec::new();
+    for f in found {
+        if kept.iter().any(|q| (q.0 - f.0).abs() < 0.9 * il && (q.1 - f.1).abs() < 0.45 * il) {
+            continue;
+        }
+        if heads.iter().any(|h| (h.x - f.0).abs() < 0.8 * il && (h.y - f.1).abs() < 0.45 * il) {
+            continue;
+        }
+        // Hals: rechts davon nach oben oder links davon nach unten
+        let stem = segs.iter().any(|sg| {
+            let up = sg.x - f.0 > 0.3 * il && sg.x - f.0 < 0.85 * il && (sg.y1 - f.1).abs() < 0.8 * il;
+            let down = f.0 - sg.x > 0.3 * il && f.0 - sg.x < 0.85 * il && (sg.y0 - f.1).abs() < 0.8 * il;
+            (up || down) && sg.y1 - sg.y0 >= 2.4 * il
+        });
+        if stem {
+            kept.push(f);
+        }
+    }
+    for (fx, fy, k, _) in kept {
+        // schmale Außenbreite: ohne Hals fällt der Kopf später wieder weg (keine ganze Note)
+        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, conf: 0.6 });
+    }
     if let Ok(rg) = std::env::var("OMR_SEGS") {
         let (a, b) = rg.split_once('-').unwrap_or(("0", "0"));
         let (a, b): (f64, f64) = (a.parse().unwrap_or(0.0), b.parse().unwrap_or(0.0));
@@ -364,6 +423,23 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
         } else {
             at_end
         };
+        // Stück eines Mensurstrichs: liegt ganz im Zwischenraum zweier Zeilen und setzt genau an der
+        // untersten Linie oben bzw. der obersten Linie unten an → kein Hals
+        let mensur = staves.windows(2).any(|w| {
+            let (b, t) = (line_y(&w[0], 4, sg.x), line_y(&w[1], 0, sg.x));
+            sg.y0 >= b - 0.3 * il && sg.y1 <= t + 0.3 * il && ((sg.y0 - b).abs() < 0.4 * il || (sg.y1 - t).abs() < 0.4 * il)
+        });
+        if mensur {
+            let strict = at_end.iter().any(|&i| {
+                let dx = (heads[i].x - sg.x).abs();
+                let dy = (heads[i].y - sg.y1).abs().min((heads[i].y - sg.y0).abs());
+                dx <= 0.75 * il && dy < 0.45 * il
+            });
+            if !strict {
+                loose.push(sg);
+                continue;
+            }
+        }
         if !at_end.is_empty() && len >= 2.4 * il {
             let lowest = at_end.iter().map(|&i| heads[i].y).fold(f64::MIN, f64::max);
             let up = (lowest - sg.y1).abs() < (heads[at_end[0]].y - sg.y0).abs().min((lowest - sg.y0).abs()) + 0.01;
@@ -389,7 +465,60 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
                 continue;
             }
         }
+        // Hals ohne erkannten Kopf: Kopf am Ende per Ellipsen-Ring suchen (hohle Köpfe in Scans,
+        // deren Loch durch Notenlinien „ausläuft“)
+        if !bar_like && len >= 2.5 * il && len <= 6.0 * il {
+            let mut best: Option<(f64, f64, bool, bool, f64)> = None;
+            for up in [true, false] {
+                if let Some((cx, cy, filled, score)) = head_at_stem_end(bin, &clean, sg.x, if up { sg.y1 } else { sg.y0 }, up, il) {
+                    if best.is_none_or(|b| score > b.4) {
+                        best = Some((cx, cy, filled, up, score));
+                    }
+                }
+            }
+            if let Some((cx, cy, filled, up, _)) = best {
+                if let Some(k) = staff_of(cx, cy) {
+                    if cx > headers[k].end + 0.3 * il && !heads.iter().any(|h| (h.x - cx).abs() < 0.6 * il && (h.y - cy).abs() < 0.4 * il) {
+                        let idx = stems.len();
+                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, conf: 0.6 });
+                        stems.push(Stem { x: sg.x, y0: sg.y0, y1: sg.y1, up, heads: vec![heads.len() - 1], flags: 0, beamed: false });
+                        continue;
+                    }
+                }
+            }
+        }
         loose.push(sg);
+    }
+    // Akkorde: weitere (v. a. hohle) Köpfe am Hals übereinander suchen
+    for si in 0..stems.len() {
+        let st = stems[si].clone();
+        let Some(&h0) = st.heads.first() else { continue };
+        let k = heads[h0].staff;
+        let filled = heads[h0].filled;
+
+        let half = il / 2.0;
+        let end = if st.up { st.y1 } else { st.y0 };
+        // vom Kopfende zur Mitte hin, höchstens bis 2,5 LA vor das andere Ende
+        let n = (((st.y1 - st.y0) - 2.5 * il) / half).floor().max(0.0) as i32 + 2;
+        for j in -1..n {
+            let cy = end
+                + if st.up { -(j as f64) * half } else { j as f64 * half };
+            if heads.iter().any(|h| h.staff == k && (h.y - cy).abs() < 0.4 * il && (h.x - st.x).abs() < 1.2 * il) {
+                continue;
+            }
+            let cx = st.x + if st.up { -0.55 * il } else { 0.55 * il };
+            if let Some((hx, hy, f, _)) = head_near(bin, &clean, cx, cy, il, 2.0) {
+                if f == filled && !heads.iter().any(|h| (h.x - hx).abs() < 0.6 * il && (h.y - hy).abs() < 0.4 * il) {
+                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, conf: 0.55 });
+                    stems[si].heads.push(heads.len() - 1);
+                }
+            }
+        }
+    }
+    if std::env::var("OMR_LOOSE").is_ok() {
+        for g in &loose {
+            eprintln!("lose x {:.0} y {:.0}-{:.0}", g.x, g.y0, g.y1);
+        }
     }
     // Mensurstriche: Taktstriche nur ZWISCHEN zwei Notenzeilen (alte Ausgaben, Chorsätze), oft vom
     // Liedtext unterbrochen → übereinander liegende Stücke im Zwischenraum zusammenfassen
@@ -694,7 +823,24 @@ fn header(clean: &Binary, comps: &[Comp], s: &Staff, il: f64, k: usize, overlay:
             let h = y1 - y0;
             // Violinschlüssel ragt unten deutlich heraus; Bassschlüssel sitzt in der oberen Hälfte;
             // Altschlüssel füllt genau die Zeile.
-            let clef = if y1 > bottom + 0.4 * il {
+            // Schwerpunkt der Schwärzung: Bassschlüssel liegt oben (auch wenn eine Klammer oder ein
+            // Bogen den Kasten nach unten verlängert)
+            let (mut sy, mut n) = (0.0, 0.0);
+            for yy in y0 as u32..=y1 as u32 {
+                for xx in x0 as u32..=x1 as u32 {
+                    if clean.get(xx, yy) {
+                        sy += yy as f64;
+                        n += 1.0;
+                    }
+                }
+            }
+            let cy_ink = if n > 0.0 { sy / n } else { (y0 + y1) / 2.0 };
+            let mid = (top + bottom) / 2.0;
+            let clef = if y1 > bottom + 0.3 * il && y0 < top - 0.3 * il {
+                Clef::Treble
+            } else if cy_ink < mid - 0.35 * il && y0 > top - 0.6 * il {
+                Clef::Bass
+            } else if y1 > bottom + 0.4 * il {
                 Clef::Treble
             } else if h < 3.4 * il && (y0 + y1) / 2.0 < (top + bottom) / 2.0 {
                 Clef::Bass
@@ -1022,6 +1168,67 @@ fn find_rests(
         }
     }
     (out, similes)
+}
+
+/// Ellipsen-Ring-Test für einen Notenkopf um (cx, cy): Anteil schwarzer Randrichtungen und
+/// Schwärzung innen (ohne Notenlinien). Liefert (Rand, Innen).
+fn ring_score(bin: &Binary, clean: &Binary, cx: f64, cy: f64, il: f64) -> (f64, f64) {
+    let (a, b) = (0.6 * il, 0.42 * il);
+    let (sn, cs) = (-0.4f64).sin_cos();
+    let mut ring = 0;
+    let n = 24;
+    for i in 0..n {
+        let t = i as f64 * std::f64::consts::TAU / n as f64;
+        let (ux, uy) = (t.cos(), t.sin());
+        let hit = [0.7, 0.8, 0.9, 1.0, 1.1].iter().any(|&r| {
+            let (ex, ey) = (a * r * ux, b * r * uy);
+            let x = cx + ex * cs - ey * sn;
+            let y = cy + ex * sn + ey * cs;
+            x >= 0.0 && y >= 0.0 && bin.get(x as u32, y as u32)
+        });
+        ring += hit as usize;
+    }
+    let mut inner = 0;
+    let mut tot = 0;
+    for dy in -2..=2 {
+        for dx in -3..=3 {
+            let x = cx + dx as f64 * 0.08 * il;
+            let y = cy + dy as f64 * 0.07 * il;
+            if x >= 0.0 && y >= 0.0 {
+                tot += 1;
+                inner += clean.get(x as u32, y as u32) as usize;
+            }
+        }
+    }
+    (ring as f64 / n as f64, inner as f64 / tot.max(1) as f64)
+}
+
+/// Bester Notenkopf in der Nähe von (cx, cy) (± r Pixel-Schritte von 0,1 LA): (x, y, gefüllt, Güte).
+fn head_near(bin: &Binary, clean: &Binary, cx: f64, cy: f64, il: f64, r: f64) -> Option<(f64, f64, bool, f64)> {
+    let mut best: Option<(f64, f64, bool, f64)> = None;
+    let st = 0.1 * il;
+    let n = r as i32;
+    for iy in -n..=n {
+        for ix in -n..=n {
+            let (x, y) = (cx + ix as f64 * st, cy + iy as f64 * st);
+            let (ring, inner) = ring_score(bin, clean, x, y, il);
+            if ring < 0.9 {
+                continue;
+            }
+            let (filled, score) = if inner > 0.85 { (true, ring + inner - 1.0) } else if inner < 0.3 { (false, ring - inner) } else { continue };
+            if best.is_none_or(|b| score > b.3) {
+                best = Some((x, y, filled, score));
+            }
+        }
+    }
+    best
+}
+
+/// Kopf am Halsende: Hals oben → Kopf unten links, Hals unten → Kopf oben rechts.
+fn head_at_stem_end(bin: &Binary, clean: &Binary, sx: f64, ey: f64, up: bool, il: f64) -> Option<(f64, f64, bool, f64)> {
+    let cx = if up { sx - 0.55 * il } else { sx + 0.55 * il };
+    let cy = if up { ey - 0.15 * il } else { ey + 0.15 * il };
+    head_near(bin, clean, cx, cy, il, 3.0)
 }
 
 /// Achtelpause & Co.: Anzahl der runden Köpfchen links am Schrägstrich (1 = Achtel, 2 = 16tel, 3 = 32tel).

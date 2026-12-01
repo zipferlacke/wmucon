@@ -394,7 +394,7 @@ function showDetails(sym) {
     <header>
       <span class="swatch" style="display:inline-block;width:.9rem;height:.9rem;border-radius:.2rem;background:${cat?.color ?? '#666'}"></span>
       <h3>${escapeXml(sym.text ? (roleLabel(sym.role) ?? kindLabel(sym.kind)) : shapeLabel(sym.shape, sym.kind))}</h3>
-      <button type="button" class="btn-ghost icon-only" data-fallback="✕" id="details-close" title="${t('details.close')}"><span class="material-symbols-rounded">close</span></button>
+      <button type="button" class="btn-ghost icon-only" data-fallback="✕" id="details-close" title="${t('details.close')}"><span class="msr">close</span></button>
     </header>
     <dl>
       <dt>${t('details.category')}</dt><dd>${escapeXml(categoryLabel(cat) ?? sym.category)}</dd>
