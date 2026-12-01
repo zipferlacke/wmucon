@@ -13,6 +13,7 @@
 //! Die KI-Modelle (ONNX) kommen in späteren Schritten als zweite Meinung dazu.
 
 pub mod input;
+pub mod ai;
 pub mod music;
 pub mod nav;
 pub mod ocr;

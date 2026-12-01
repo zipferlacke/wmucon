@@ -151,6 +151,21 @@ fn sym(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f6
 
 /// `raw` = Originalbild ohne Textmaske (für Volten, Segno, Coda über den Zeilen).
 pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> PageSymbols {
+    detect_with(bin, raw, scale, staves, None, &[])
+}
+
+/// Wie [`detect`], mit KI-Karte: Notenköpfe kommen dann aus der Karte (genauer bei Scans).
+/// `corr`: Korrekturen des Nutzers („hier ist eine Note / ein ♭ / nichts“), werden zuletzt angewandt.
+pub fn detect_with(
+    bin: &Binary,
+    raw: &Binary,
+    scale: &Scale,
+    staves: &[Staff],
+    ai: Option<&crate::ai::SegMap>,
+    corr: &[(crate::page::Region, crate::page::Hint)],
+) -> PageSymbols {
+    use crate::page::Hint;
+    let inside = |r: &crate::page::Region, x: f64, y: f64| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     let il = scale.interline as f64;
     let clean = remove_staff_lines(bin, staves, scale.line);
     let (blab, bcomps) = components(&clean, true);
@@ -377,6 +392,79 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
         // schmale Außenbreite: ohne Hals fällt der Kopf später wieder weg (keine ganze Note)
         heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, conf: 0.6 });
     }
+    // KI-Karte vorhanden: Notenköpfe aus der Karte (Akkorde werden in einzelne Köpfe zerlegt)
+    if let Some(map) = ai {
+        let mask = Binary {
+            width: map.width,
+            height: map.height,
+            data: map.cls.iter().map(|&c| c == crate::ai::NOTEHEAD).collect(),
+        };
+        let (mlab, mcomps) = components(&mask, true);
+        let sc = map.scale;
+        let mut ai_heads: Vec<Head> = Vec::new();
+        for (ci, c) in mcomps.iter().enumerate() {
+            let (x0, y0, x1, y1) = (c.x0 as f64 / sc, c.y0 as f64 / sc, (c.x1 + 1) as f64 / sc, (c.y1 + 1) as f64 / sc);
+            let (cw, ch) = (x1 - x0, y1 - y0);
+            if cw < 0.5 * il || ch < 0.4 * il || cw > 3.0 * il || ch > 6.0 * il || (c.area as f64) / (sc * sc) < 0.35 * il * il {
+                continue;
+            }
+            // Spaltenweise: Sekunden liegen nebeneinander → breite Flecken in zwei Hälften teilen
+            let cols: Vec<(f64, f64)> = if cw > 1.75 * il { vec![(x0, (x0 + x1) / 2.0), ((x0 + x1) / 2.0, x1)] } else { vec![(x0, x1)] };
+            for (cx0, cx1) in cols {
+                // Zeilenprofil dieser Spalte (Kartenpixel)
+                let (mx0, mx1) = ((cx0 * sc) as u32, ((cx1 * sc) as u32).min(map.width - 1));
+                let rows: Vec<(f64, u32)> = (c.y0..=c.y1)
+                    .map(|my| {
+                        let n = (mx0..=mx1).filter(|&mx| mlab[(my * map.width + mx) as usize] == ci as u32 + 1).count() as u32;
+                        (my as f64 / sc, n)
+                    })
+                    .collect();
+                let ys: Vec<f64> = rows.iter().filter(|r| r.1 > 0).map(|r| r.0).collect();
+                let (Some(&ya), Some(&yb)) = (ys.first(), ys.last()) else { continue };
+                let hh = yb - ya + 1.0 / sc;
+                // Zahl übereinander liegender Köpfe (Terzen: ein Linienabstand Versatz)
+                let n = (((hh - 0.9 * il) / il).round().max(0.0) as usize) + 1;
+                for j in 0..n {
+                    let fy = if n == 1 { (ya + yb) / 2.0 } else { ya + 0.45 * il + j as f64 * (hh - 0.9 * il) / (n - 1) as f64 };
+                    // x-Mitte dieses Kopfes aus den Kartenpixeln seiner Höhe
+                    let (mut sx, mut cnt) = (0.0, 0.0);
+                    let (my0, my1) = (((fy - 0.35 * il) * sc) as u32, ((fy + 0.35 * il) * sc) as u32);
+                    for my in my0.max(c.y0)..=my1.min(c.y1) {
+                        for mx in mx0..=mx1 {
+                            if mlab[(my * map.width + mx) as usize] == ci as u32 + 1 {
+                                sx += mx as f64 / sc;
+                                cnt += 1.0;
+                            }
+                        }
+                    }
+                    if cnt == 0.0 {
+                        continue;
+                    }
+                    let fx = sx / cnt;
+                    let Some(k) = staff_of(fx, fy) else { continue };
+                    if fx < headers[k].end + 0.2 * il {
+                        continue;
+                    }
+                    // gefüllt oder hohl: Schwärzung innen (ohne Notenlinien)
+                    let (_, inner) = ring_score(bin, &clean, fx, fy, il);
+                    let filled = inner > 0.55;
+                    ai_heads.push(Head {
+                        outer_w: 1.3 * il,
+                        x: fx,
+                        y: fy,
+                        filled,
+                        staff: k,
+                        steps: steps_of(k, fx, fy),
+                        stem: None,
+                        dot: false,
+                        acc: None,
+                        conf: 0.9,
+                    });
+                }
+            }
+        }
+        heads = ai_heads;
+    }
     if let Ok(rg) = std::env::var("OMR_SEGS") {
         let (a, b) = rg.split_once('-').unwrap_or(("0", "0"));
         let (a, b): (f64, f64) = (a.parse().unwrap_or(0.0), b.parse().unwrap_or(0.0));
@@ -385,6 +473,25 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
         }
         for (k, st) in staves.iter().enumerate() {
             eprintln!("Zeile {k}: oben {:.0} unten {:.0}", line_y(st, 0, a), line_y(st, 4, a));
+        }
+    }
+    // Korrekturen: Köpfe löschen / hinzufügen (vor den Hälsen, damit sie angehängt werden)
+    for (r, h) in corr {
+        match h {
+            Hint::Erase => heads.retain(|hd| !inside(r, hd.x, hd.y)),
+            Hint::Head | Hint::Hollow => {
+                let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                if let Some(k) = staff_of(cx, cy) {
+                    // auf Linie/Zwischenraum einrasten
+                    let sp = steps_of(k, cx, cy);
+                    let bottom = line_y(&staves[k], 4, cx);
+                    let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
+                    let fy = bottom - sp as f64 * half;
+                    heads.retain(|hd| !((hd.x - cx).abs() < 0.6 * il && (hd.y - fy).abs() < 0.4 * il));
+                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, conf: 1.0 });
+                }
+            }
+            _ => {}
         }
     }
     let mut stems: Vec<Stem> = Vec::new();
@@ -569,6 +676,12 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
         if !h.filled && h.stem.is_none() && h.outer_w < 1.1 * il {
             keep[i] = false;
         }
+        // vom Nutzer gelöscht
+        // (die letzte Korrektur an dieser Stelle zählt: „löschen“, dann „Note“ → Note bleibt)
+        let last = corr.iter().rev().find(|(r, hn)| matches!(hn, Hint::Erase | Hint::Head | Hint::Hollow) && inside(r, h.x, h.y));
+        if matches!(last, Some((_, Hint::Erase))) {
+            keep[i] = false;
+        }
         // hohler „Kopf“ am Hals einer gefüllten Note: Lücke zwischen zwei Fähnchen/Balken
         if !h.filled {
             if let Some(si) = h.stem {
@@ -586,7 +699,7 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
         let (tip, dir) = if st.up { (st.y0, 1.0) } else { (st.y1, -1.0) };
         let mut best = 0u8;
         let mut beam = false;
-        for (side, off) in [(-1.0, 0.55), (1.0, 0.55), (1.0, 0.8), (1.0, 1.05)] {
+        for (side, off) in [(-1.0, 0.55), (1.0, 0.55)] {
             let cx = st.x + side * off * il;
             if cx < 0.0 || cx >= clean.width as f64 {
                 continue;
@@ -673,9 +786,47 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
         }
     }
 
+    // Korrekturen: Vorzeichen gehört zur nächsten Note rechts
+    for (r, h) in corr {
+        let acc = match h {
+            Hint::Flat => Acc::Flat,
+            Hint::Sharp => Acc::Sharp,
+            Hint::Natural => Acc::Natural,
+            _ => continue,
+        };
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        if let Some(hd) = heads
+            .iter_mut()
+            .filter(|hd| hd.x > cx && hd.x - cx < 3.0 * il && (hd.y - cy).abs() < 1.0 * il)
+            .min_by(|a, b| (a.x - cx).total_cmp(&(b.x - cx)))
+        {
+            hd.acc = Some(acc);
+        }
+    }
+
     // ------------------------------------------------------------ 6. Pausen, Hilfslinien
-    let (rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay);
+    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay);
     ledgers(bin, staves, &heads, il, scale.line as f64, &mut overlay);
+    for (r, h) in corr {
+        let dur = match h {
+            Hint::Erase => {
+                rests.retain(|re| !inside(r, re.x, re.bbox.1 + re.bbox.3 / 2.0));
+                continue;
+            }
+            Hint::RestWhole => 4.0,
+            Hint::RestHalf => 2.0,
+            Hint::RestQuarter => 1.0,
+            Hint::RestEighth => 0.5,
+            Hint::RestSixteenth => 0.25,
+            _ => continue,
+        };
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        if let Some(k) = staff_of(cx, cy) {
+            rests.retain(|re| !(re.staff == k && (re.x - cx).abs() < 0.8 * il));
+            rests.push(Rest { x: cx, staff: k, dur, bbox: (r.x, r.y, r.w, r.h), conf: 1.0 });
+            overlay.push(sym("rest", "USER_REST", "rests", r.x, r.y, r.w, r.h, 1.0, k));
+        }
+    }
 
     // Overlay: Köpfe, Hälse, Fähnchen/Balken, Taktstriche
     for h in &heads {
@@ -698,6 +849,20 @@ pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> Pa
     for b in &barlines {
         let (shape, w) = if b.thick { ("THICK_BARLINE", 0.6 * il) } else { ("THIN_BARLINE", 0.3 * il) };
         overlay.push(sym("barline", shape, "barlines", b.x - w / 2.0, b.y0, w, b.y1 - b.y0, 0.85, b.first));
+    }
+    for (r, h) in corr {
+        match h {
+            Hint::Erase => barlines.retain(|b| !inside(r, b.x, (b.y0 + b.y1) / 2.0)),
+            Hint::Barline => {
+                let cx = r.x + r.w / 2.0;
+                let covered: Vec<usize> = (0..staves.len()).filter(|&k| staves[k].bottom > r.y && staves[k].top < r.y + r.h).collect();
+                if let (Some(&a), Some(&b)) = (covered.first(), covered.last()) {
+                    barlines.push(Barline { x: cx, first: a, last: b, y0: staves[a].top, y1: staves[b].bottom, thick: false });
+                    overlay.push(sym("barline", "USER_BARLINE", "barlines", cx - 0.15 * il, staves[a].top, 0.3 * il, staves[b].bottom - staves[a].top, 1.0, a));
+                }
+            }
+            _ => {}
+        }
     }
     let bar_groups = crate::nav::bar_groups(&clean, &bcomps, staves, &barlines, il, &mut overlay);
     let nav = crate::nav::find_signs(raw, staves, il, &mut overlay);

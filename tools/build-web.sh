@@ -25,7 +25,7 @@ RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
 test -f "$out/pkg/omr_web_bg.wasm" || { echo "WebAssembly-Bau fehlgeschlagen" >&2; exit 1; }
 rm -f "$out/pkg/.gitignore" "$out/pkg/package.json" "$out/pkg/README.md"
 
-# 3. Modelle für die Texterkennung (mit Prüfsumme)
+# 3. Modelle für Texterkennung und KI-Notenerkennung (mit Prüfsumme)
 if [ -z "${SKIP_MODELS:-}" ]; then
   mkdir -p "$out/models"
   base=https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0
@@ -36,6 +36,7 @@ if [ -z "${SKIP_MODELS:-}" ]; then
   get PP-OCRv6_det_small.onnx "$base/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx" 090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f
   get PP-OCRv6_rec_small.onnx "$base/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx" 6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884
   get eslav_PP-OCRv5_rec_mobile.onnx "$base/onnx/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile.onnx" 08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab
+  get oemer_seg_net.onnx https://github.com/BreezeWhite/oemer/releases/download/checkpoints/2nd_model.onnx ed2e1a86ea75712ee6cdc740e96f7a36753543cf9bb980227c071c9256d9d82e
   get ppocrv5_eslav_dict.txt "$base/paddle/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile/ppocrv5_eslav_dict.txt" -
 fi
 

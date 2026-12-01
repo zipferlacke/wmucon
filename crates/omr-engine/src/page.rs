@@ -114,8 +114,32 @@ pub struct Region {
 pub enum Hint {
     /// „Hier ist ein Notensystem“
     Staff,
-    /// „Hier ist nichts“ – Fehlerkennung entfernen
+    /// „Hier ist nichts“ – Fehlerkennung (Notenzeile) entfernen
     Nothing,
+    /// Symbole in diesem Bereich löschen (Notenzeile bleibt)
+    Erase,
+    /// „Hier ist ein Notenkopf“ (gefüllt / hohl)
+    Head,
+    Hollow,
+    /// Vorzeichen für die Note rechts daneben
+    Flat,
+    Sharp,
+    Natural,
+    /// Taktstrich
+    Barline,
+    /// Pausen
+    RestWhole,
+    RestHalf,
+    RestQuarter,
+    RestEighth,
+    RestSixteenth,
+}
+
+impl Hint {
+    /// Korrektur eines Symbols (nicht der Notenzeilen)
+    pub fn is_symbol(self) -> bool {
+        !matches!(self, Hint::Staff | Hint::Nothing)
+    }
 }
 
 pub struct RegionResult {

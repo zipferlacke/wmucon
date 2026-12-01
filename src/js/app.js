@@ -324,8 +324,10 @@ async function onRegionChoice(e) {
         res.added ? 'success' : 'warning',
         5000,
       );
-    } else {
+    } else if (hint === 'nothing') {
       notify(res.removed ? t('region.removed', { n: res.removed }) : t('region.nothingThere'), 'info', 3500);
+    } else {
+      notify(t('region.corrected'), 'success', 3000);
     }
   } catch (err) {
     notify(String(err), 'error', 8000);
@@ -453,6 +455,7 @@ function initSettingsDialog() {
     const s = state.settings;
     f.musescorePath.value = s.musescorePath ?? '';
     f.ocr.checked = s.ocr !== false;
+    f.ai.checked = s.ai !== false;
     f.cyrillic.checked = s.cyrillic !== false;
     f.language.value = s.language ?? 'auto';
     api.modelStatus().then((m) => {
@@ -481,6 +484,7 @@ function initSettingsDialog() {
       ...state.settings,
       musescorePath: val('musescorePath'),
       ocr: f.ocr.checked,
+      ai: f.ai.checked,
       cyrillic: f.cyrillic.checked,
       language: f.language.value,
     };

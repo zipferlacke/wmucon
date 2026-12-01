@@ -93,7 +93,16 @@ pub fn evaluate_paths(img: &Path, json: &Path) -> Score {
     let pages = load(img).unwrap();
     let a = analyze_page(&pages[0]).unwrap();
     let texts = ocr().map(|o| o.read(&a.image, &a.staves)).unwrap_or_default();
-    let r = recognize_with_text(&a, &texts).expect("Erkennung");
+    // WMUCON_AI=modell.onnx: mit KI-Notenköpfen (Karte wird neben der Datei zwischengespeichert)
+    let map = std::env::var("WMUCON_AI").ok().and_then(|m| {
+        let cache = std::path::PathBuf::from(format!("{}.karte", img.display()));
+        omr_engine::ai::cached(&cache, || {
+            let model = omr_engine::ai::SegModel::load(std::path::Path::new(&m)).ok()?;
+            omr_engine::recognize::segment(&a, &model)
+        })
+    });
+    let r = omr_engine::recognize::recognize_full(&a, &texts, map.as_ref()).expect("Erkennung");
+    let _ = recognize_with_text;
 
     // erkannte Notenzeilen in Seitenreihenfolge
     let mut det: Vec<(Clef, i32, Vec<Vec<Tok>>)> = vec![(Clef::Treble, 0, vec![]); a.staves.len()];

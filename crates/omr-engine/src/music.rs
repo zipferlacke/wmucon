@@ -453,6 +453,22 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
                 None => if *y < mid { 1 } else { 2 },
             };
         }
+        // Akkord an einem Hals in einer zweistimmigen Zeile (Chorsatz: beide Stimmen gleicher
+        // Rhythmus) → oberster Ton Stimme 1, die übrigen Stimme 2
+        let mut extra = Vec::new();
+        for e in events.iter_mut() {
+            if let EventKind::Note { pitches, conf } = &mut e.kind {
+                if pitches.len() >= 2 {
+                    pitches.sort_by_key(|p| p.diatonic);
+                    let top = pitches.pop().unwrap();
+                    let rest = std::mem::take(pitches);
+                    extra.push(Event { x: e.x, dur: e.dur, kind: EventKind::Note { pitches: rest, conf: *conf }, lyrics: vec![], voice: 2 });
+                    *pitches = vec![top];
+                    e.voice = 1;
+                }
+            }
+        }
+        events.extend(extra);
     }
     for rest in sym.rests.iter().filter(|rs| rs.staff == k && rs.x >= l && rs.x < r) {
         let ry = rest.bbox.1 + rest.bbox.3 / 2.0;

@@ -47,6 +47,7 @@ pub struct Session {
     images: Vec<Option<GrayImage>>,
     pages: Vec<Option<PageState>>,
     ocr: Option<Ocr>,
+    ai: Option<omr_engine::ai::SegModel>,
     lang: TextLang,
 }
 
@@ -57,7 +58,7 @@ impl Session {
     pub fn new(bytes: Vec<u8>, name: String) -> Result<Session, JsError> {
         let sources = load_bytes(bytes).map_err(js_err)?;
         let n = sources.len();
-        Ok(Session { name, sources, images: vec![None; n], pages: vec![None; n], ocr: None, lang: TextLang::Auto })
+        Ok(Session { name, sources, images: vec![None; n], pages: vec![None; n], ocr: None, ai: None, lang: TextLang::Auto })
     }
 
     #[wasm_bindgen(js_name = pageCount)]
@@ -78,6 +79,13 @@ impl Session {
         Ok(())
     }
 
+    /// KI-Notenerkennung aktivieren (ONNX-Modell, per `fetch` geladen).
+    #[wasm_bindgen(js_name = loadAi)]
+    pub fn load_ai(&mut self, model: Vec<u8>) -> Result<(), JsError> {
+        self.ai = Some(omr_engine::ai::SegModel::from_bytes(model).map_err(js_err)?);
+        Ok(())
+    }
+
     /// Sprache der Liedtexte: `auto`, `de`, `en`, `fr`, `pl`, `uk`.
     #[wasm_bindgen(js_name = setTextLanguage)]
     pub fn set_text_language(&mut self, lang: &str) {
@@ -88,7 +96,7 @@ impl Session {
     pub fn analyze(&mut self, index: usize) -> Result<String, JsError> {
         let src = self.sources.get(index).ok_or_else(|| js_err("Seite gibt es nicht"))?;
         let a = analyze_page(src).map_err(js_err)?;
-        let st = session::recognize_page(&a, self.ocr.as_ref(), self.lang);
+        let st = session::recognize_page_ai(&a, self.ocr.as_ref(), self.lang, self.ai.as_ref());
         let heads = st.symbols.iter().filter(|s| s.kind == "head").count();
         let log = omr_core::i18n::t2(
             "Seite {}: {} Notenzeile(n), {} Noten, {} Textzeile(n){}",
@@ -139,7 +147,7 @@ impl Session {
     pub fn recheck(&mut self, page: usize, x: f64, y: f64, w: f64, h: f64, hint: &str) -> Result<String, JsError> {
         let st = self.pages.get(page).and_then(|p| p.clone()).ok_or_else(|| js_err("Seite gibt es nicht"))?;
         let img = self.images[page].clone().ok_or_else(|| js_err("Seitenbild fehlt"))?;
-        let hint = if hint == "nothing" { Hint::Nothing } else { Hint::Staff };
+        let hint: Hint = serde_json::from_str(&format!("\"{hint}\"")).map_err(js_err)?;
         let (new_state, added, removed) = session::recheck_page(&st, img, Region { x, y, w, h }, hint, self.ocr.as_ref(), self.lang);
         self.pages[page] = Some(new_state);
         let r = RecheckJson { report: session::make_report(&self.done()), added, removed };

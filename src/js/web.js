@@ -4,7 +4,7 @@
 import { getLang, t } from './i18n.js';
 
 const KEY = 'wmucon.settings';
-const DEFAULTS = { musescorePath: null, ocr: true, cyrillic: true, language: 'auto', textLanguage: 'auto' };
+const DEFAULTS = { musescorePath: null, ocr: true, cyrillic: true, language: 'auto', textLanguage: 'auto', ai: true };
 
 let worker = null;
 let seq = 0;
@@ -135,6 +135,7 @@ export async function invoke(cmd, args = {}) {
         load: t('web.load'),
         models: t('web.models'),
         noModels: t('web.noModels'),
+        ai: t('web.ai'),
         page: t('web.page'),
         done: t('web.done'),
       };
@@ -144,6 +145,7 @@ export async function invoke(cmd, args = {}) {
           bytes,
           name: inputName,
           ocr: s.ocr !== false,
+          ai: s.ai !== false,
           cyrillic: s.cyrillic !== false,
           textLang: s.textLanguage ?? 'auto',
           uiLang: getLang(),

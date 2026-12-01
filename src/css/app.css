@@ -906,3 +906,23 @@
 .is-web [data-desktop-only] {
   display: none !important;
 }
+
+/* Bereich prüfen: Symbol-Korrekturen in einer Reihe */
+.region-menu {
+  & .region-symbols {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+
+    & button {
+      min-width: 2.4rem;
+      justify-content: center;
+    }
+    & .glyph {
+      font-size: 1.3em;
+      line-height: 1;
+      font-family: "Noto Music", "Bravura Text", "Segoe UI Symbol", serif;
+    }
+  }
+}

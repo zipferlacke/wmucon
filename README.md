@@ -17,7 +17,7 @@ und sagen, was dort ist – die Seite wird mit diesem Hinweis neu erkannt.
 | Maßstab | Linienstärke + Linienabstand aus Lauflängen-Histogrammen (wie Audiveris' SCALE) |
 | Notenlinien | Projektion in Streifen, 5er-Gruppen, Verkettung (gebogene Linien ok) |
 | Linien entfernen | Notenlinien + Hilfslinien, Symbole darauf bleiben erhalten |
-| Notenköpfe | gefüllt: Maxima der Distanztransformation + Formprüfung; hohl/ganz: eingeschlossene Weißflächen (durch Linien geteilte Löcher werden zusammengefügt) |
+| Notenköpfe | **KI** (Segmentierungsnetz aus oemer, auf echten Scans trainiert, läuft über rten auch im Browser) – zerlegt Akkorde in einzelne Köpfe; ohne KI klassisch: Distanztransformation, eingeschlossene Weißflächen, Ellipsen-Ring am Halsende |
 | Hälse, Taktstriche | senkrechte Striche; Taktstriche verbinden Notenzeilen zu Systemen (Klaviersystem); auch Mensurstriche (nur zwischen den Zeilen, vom Liedtext unterbrochen) |
 | Balken/Fähnchen, Punkte | Läufe am Halsende zählen (Achtel, Sechzehntel, 32tel; abgerissene Fähnchen in Scans); kleine runde Flecken rechts vom Kopf |
 | Wiederholungen & Sprünge | Wiederholungsstriche mit Punkten, Volten (1./2. Klammer), Segno, Coda, Faulenzer (Takt wiederholen); Texte D.C./D.S./Fine/To Coda über die Texterkennung |
@@ -59,6 +59,21 @@ cargo run --release -p omr-engine --example debug -- seite.pdf overlay.png      
 Bögen/Haltebögen, Dynamik, Artikulation, Triolen, mehr als zwei Stimmen pro Zeile, Generalbass-
 Ziffern, Handschrift. Gelesene Taktangaben (Ziffern) fließen noch nicht ein – die Taktart wird aus
 den Taktlängen bestimmt (6/8 und 3/4 sind so nicht unterscheidbar).
+
+## Selbst korrigieren
+
+„Bereich prüfen“ (Taste R): Rechteck um eine Stelle ziehen und sagen, was dort ist – Note
+(gefüllt/hohl, Tonhöhe ergibt sich aus der Lage), ♭/♯/♮ für die Note rechts daneben, Pause (ganze
+bis Sechzehntel), Taktstrich, „hier ist nichts“ (Erkanntes löschen) oder „hier ist eine
+Notenzeile“. Die Korrekturen bleiben bei jeder neuen Berechnung der Seite erhalten; Takte und
+MusicXML werden sofort neu gerechnet.
+
+## KI-Notenerkennung
+
+In den Einstellungen an (Standard). Das Modell (~38 MB, oemer, MIT-Lizenz) wird beim ersten Mal
+geladen. Rechenzeit etwa 30–100 s pro Seite je nach Rechner (nur die Streifen um die Notenzeilen
+werden gerechnet); bei „Bereich prüfen“ wird die Karte wiederverwendet. Ohne Modell läuft die
+klassische Erkennung.
 
 ## Browser-Version
 

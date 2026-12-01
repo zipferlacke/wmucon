@@ -93,3 +93,30 @@ fn musicxml_repeats() {
     assert!(xml.contains("<type>16th</type>"));
     omr_core::musicxml::parse_musicxml(xml.as_bytes()).expect("gültiges MusicXML");
 }
+
+/// Eigene Korrekturen: Kopf löschen, wieder hinzufügen, Vorzeichen setzen
+#[test]
+fn user_corrections() {
+    use omr_engine::page::{Hint, Region};
+    use omr_engine::session::{recheck_page, recognize_page};
+    let pages = omr_engine::input::load(&fixture("score4_volta.pdf")).unwrap();
+    let a = omr_engine::page::analyze_page(&pages[0]).unwrap();
+    let st = recognize_page(&a, None, omr_engine::ocr::TextLang::Auto);
+    let heads = |s: &omr_engine::session::PageState| s.symbols.iter().filter(|x| x.kind == "head").count();
+    let n = heads(&st);
+    let h = st.symbols.iter().find(|x| x.kind == "head").unwrap().clone();
+    let r = Region { x: h.x - 2.0, y: h.y - 2.0, w: h.w + 4.0, h: h.h + 4.0 };
+    let (gone, _, _) = recheck_page(&st, a.image.clone(), r, Hint::Erase, None, omr_engine::ocr::TextLang::Auto);
+    assert_eq!(heads(&gone), n - 1);
+    let (back, _, _) = recheck_page(&gone, a.image.clone(), r, Hint::Head, None, omr_engine::ocr::TextLang::Auto);
+    assert_eq!(heads(&back), n);
+    assert_eq!(back.corrections.len(), 2);
+    // ♭ links vor die Note
+    let acc = Region { x: h.x - 1.6 * (h.w), y: h.y, w: h.w * 0.8, h: h.h };
+    let (flat, _, _) = recheck_page(&back, a.image.clone(), acc, Hint::Flat, None, omr_engine::ocr::TextLang::Auto);
+    let has_flat = flat.music.systems.iter().flat_map(|s| &s.measures).flat_map(|m| &m.staves).flatten().any(|e| match &e.kind {
+        omr_engine::music::EventKind::Note { pitches, .. } => pitches.iter().any(|p| p.alter == -1),
+        _ => false,
+    });
+    assert!(has_flat);
+}

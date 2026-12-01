@@ -55,6 +55,8 @@ pub struct Ctx<'a> {
     pub cache_dir: PathBuf,
     /// Texterkennung (bereits geladen) – `None` = ohne Texte
     pub ocr: Option<&'a omr_engine::ocr::Ocr>,
+    /// KI-Notenerkennung (bereits geladen) – `None` = nur klassisch
+    pub ai: Option<&'a omr_engine::ai::SegModel>,
     /// Sprache der Texte (`auto` = alle Zeichen, beide Schriften)
     pub text_lang: TextLang,
     pub cancel: &'a AtomicBool,
@@ -98,7 +100,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             let a = analyze_page(src).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
             let image = pages_dir.join(format!("page-{}.png", i + 1));
             a.image.save(&image).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
-            let state = session::recognize_page(&a, ctx.ocr, ctx.text_lang);
+            let state = session::recognize_page_ai(&a, ctx.ocr, ctx.text_lang, ctx.ai);
             let k = done.fetch_add(1, Ordering::SeqCst) + 1;
             let heads: usize = state.symbols.iter().filter(|s| s.kind == "head").count();
             (ctx.emit)(Progress {
@@ -178,7 +180,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let events = Mutex::new(Vec::<Progress>::new());
         let emit = |p: Progress| events.lock().unwrap().push(p);
-        let ctx = Ctx { cache_dir: tmp.clone(), ocr: None, text_lang: TextLang::Auto, cancel: &cancel, emit: &emit };
+        let ctx = Ctx { cache_dir: tmp.clone(), ocr: None, ai: None, text_lang: TextLang::Auto, cancel: &cancel, emit: &emit };
 
         let (_, mut job, res) = run(&ctx, &fixture("score1.pdf")).expect("Durchlauf");
         let p = &res.report.pages[0];

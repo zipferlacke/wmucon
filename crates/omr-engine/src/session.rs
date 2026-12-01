@@ -4,7 +4,8 @@
 use crate::music::{infer_time, measure_status, to_musicxml, PageLayout, PageMusic, ScoreMeta};
 use crate::ocr::{Ocr, TextBox, TextLang};
 use crate::page::{rebuild, recheck_region, Hint, PageAnalysis, Region};
-use crate::recognize::recognize_with_text;
+use crate::ai::{SegMap, SegModel};
+use crate::recognize::{recognize_corrected, segment};
 use crate::scale::Scale;
 use image::GrayImage;
 use omr_core::i18n::t2;
@@ -24,12 +25,39 @@ pub struct PageState {
     /// Overlay-Symbole
     pub symbols: Vec<Symbol>,
     pub music: PageMusic,
+    /// KI-Karte (einmal gerechnet, bei „Bereich prüfen“ wiederverwendet)
+    pub ai: Option<std::sync::Arc<SegMap>>,
+    /// Korrekturen des Nutzers (bleiben bei jeder neuen Erkennung der Seite erhalten)
+    pub corrections: Vec<(Region, Hint)>,
 }
 
 /// Texte lesen, Symbole und Musik erkennen.
 pub fn recognize_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang) -> PageState {
-    let texts = ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default();
-    let rec = recognize_with_text(a, &texts);
+    recognize_page_ai(a, ocr, lang, None)
+}
+
+/// Wie [`recognize_page`], mit KI-Modell für die Notenköpfe (langsamer, genauer bei Scans).
+pub fn recognize_page_ai(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>) -> PageState {
+    let map = ai.and_then(|m| segment(a, m)).map(std::sync::Arc::new);
+    recognize_page_map(a, ocr, lang, map)
+}
+
+/// Mit bereits gerechneter KI-Karte.
+pub fn recognize_page_map(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<std::sync::Arc<SegMap>>) -> PageState {
+    recognize_page_corr(a, ocr, lang, map, Vec::new(), None)
+}
+
+/// `known_texts`: bereits gelesene Texte (Symbolkorrektur – Texte ändern sich nicht)
+fn recognize_page_corr(
+    a: &PageAnalysis,
+    ocr: Option<&Ocr>,
+    lang: TextLang,
+    map: Option<std::sync::Arc<SegMap>>,
+    corrections: Vec<(Region, Hint)>,
+    known_texts: Option<Vec<TextBox>>,
+) -> PageState {
+    let texts = known_texts.unwrap_or_else(|| ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default());
+    let rec = recognize_corrected(a, &texts, map.as_deref(), &corrections);
     let (symbols, music) = match rec {
         Some(r) => (r.symbols.overlay, r.music),
         None => (vec![], PageMusic::default()),
@@ -43,6 +71,8 @@ pub fn recognize_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang) -> Pa
         texts,
         symbols,
         music,
+        ai: map,
+        corrections,
     }
 }
 
@@ -73,6 +103,10 @@ pub fn musicxml(title: &str, pages: &[PageState]) -> Option<String> {
 /// „Schau hier nochmal“: Bereich mit Hinweis neu prüfen und die Seite neu erkennen.
 /// `img` = aufbereitetes Seitenbild. Liefert neue Seite, hinzugefügte und entfernte Notenzeilen.
 pub fn recheck_page(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr: Option<&Ocr>, lang: TextLang) -> (PageState, usize, usize) {
+    recheck_inner(st, img, region, hint, ocr, lang)
+}
+
+fn recheck_inner(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr: Option<&Ocr>, lang: TextLang) -> (PageState, usize, usize) {
     let mut staves = st.staves.clone();
     let inside = |s: &Staff| {
         let cx = (s.left + s.right) / 2.0;
@@ -81,12 +115,17 @@ pub fn recheck_page(st: &PageState, img: GrayImage, region: Region, hint: Hint, 
     };
     let before = staves.len();
     let mut scale = st.scale;
+    let mut corrections = st.corrections.clone();
     let (added, removed) = match hint {
+        h if h.is_symbol() => {
+            corrections.push((region, h));
+            (0, 0)
+        }
         Hint::Nothing => {
             staves.retain(|s| !inside(s));
             (0, before - staves.len())
         }
-        Hint::Staff => {
+        _ => {
             let r = recheck_region(&img, region, hint, st.scale);
             let overlaps = |a: &Staff, b: &Staff| {
                 let v = a.bottom.min(b.bottom) - a.top.max(b.top);
@@ -110,11 +149,11 @@ pub fn recheck_page(st: &PageState, img: GrayImage, region: Region, hint: Hint, 
     staves.sort_by(|a, b| a.top.total_cmp(&b.top));
     // Seite mit neuen Notenlinien komplett neu erkennen; Texte neu lesen (Rollen hängen von den Zeilen ab)
     let a = rebuild(img, scale, staves);
-    let mut new_state = recognize_page(&a, ocr, lang);
+    // die KI-Karte hängt nur vom Bild ab → wiederverwenden
+    // Symbolkorrektur: Notenzeilen gleich → Texte nicht neu lesen
+    let known = (hint.is_symbol() || ocr.is_none()).then(|| st.texts.clone());
+    let mut new_state = recognize_page_corr(&a, ocr, lang, st.ai.clone(), corrections, known);
     new_state.notes = st.notes.clone();
-    if ocr.is_none() {
-        new_state.texts = st.texts.clone();
-    }
     (new_state, added, removed)
 }
 

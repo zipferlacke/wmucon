@@ -136,6 +136,23 @@
       <div class="tooltip" id="tooltip" hidden></div>
       <div class="region-menu card" id="region-menu" hidden>
         <p class="small muted" data-i18n="region.question">Was ist in diesem Bereich?</p>
+        <div class="region-symbols">
+          <button type="button" data-hint="head" data-i18n-title="region.head"><span class="glyph">♩</span><span data-i18n="region.headShort"></span></button>
+          <button type="button" data-hint="hollow" data-i18n-title="region.hollow"><span class="glyph">𝅗𝅥</span><span data-i18n="region.hollowShort"></span></button>
+          <button type="button" data-hint="flat" data-i18n-title="region.acc"><span class="glyph">♭</span></button>
+          <button type="button" data-hint="sharp" data-i18n-title="region.acc"><span class="glyph">♯</span></button>
+          <button type="button" data-hint="natural" data-i18n-title="region.acc"><span class="glyph">♮</span></button>
+          <button type="button" data-hint="barline"><span class="glyph">|</span><span data-i18n="region.barline"></span></button>
+        </div>
+        <div class="region-symbols">
+          <span class="small muted" data-i18n="region.rest"></span>
+          <button type="button" data-hint="restWhole" data-i18n-title="region.restWhole"><span class="glyph">𝄻</span></button>
+          <button type="button" data-hint="restHalf" data-i18n-title="region.restHalf"><span class="glyph">𝄼</span></button>
+          <button type="button" data-hint="restQuarter" data-i18n-title="region.restQuarter"><span class="glyph">𝄽</span></button>
+          <button type="button" data-hint="restEighth" data-i18n-title="region.restEighth"><span class="glyph">𝄾</span></button>
+          <button type="button" data-hint="restSixteenth" data-i18n-title="region.restSixteenth"><span class="glyph">𝄿</span></button>
+        </div>
+        <button type="button" data-hint="erase"><span class="msr" aria-hidden="true">ink_eraser</span><span data-i18n="region.erase"></span></button>
         <button type="button" data-hint="staff"><span class="msr" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
         <button type="button" data-hint="nothing"><span class="msr" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
         <button type="button" data-hint="cancel" class="muted" data-i18n="region.cancel">Abbrechen</button>
@@ -155,6 +172,10 @@
           <option value="de">Deutsch</option>
           <option value="en">English</option>
         </select>
+      </label>
+      <label class="switch">
+        <input type="checkbox" name="ai">
+        <span data-i18n="settings.ai"></span>
       </label>
       <label class="switch">
         <input type="checkbox" name="ocr">

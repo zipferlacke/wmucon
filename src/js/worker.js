@@ -7,6 +7,7 @@ import init, { Session } from '../pkg/omr_web.js';
 const ready = init();
 let session = null;
 let models = null; // { det, latin, cyrillic, dict } – einmal geladen, für jede Datei wiederverwendet
+let aiModel = null; // KI-Notenerkennung (Bytes)
 
 const MODELS = new URL('../models/', import.meta.url);
 
@@ -48,7 +49,7 @@ async function loadModels(cyrillic, t) {
 }
 
 const handlers = {
-  async analyze({ bytes, name, ocr, cyrillic, textLang, uiLang, browserLang, t }) {
+  async analyze({ bytes, name, ocr, ai, cyrillic, textLang, uiLang, browserLang, t }) {
     say('load', t.load, 0);
     session?.free();
     session = new Session(new Uint8Array(bytes), name);
@@ -60,6 +61,17 @@ const handlers = {
         session.loadOcr(m.det.slice(), m.latin.slice(), m.cyrillic?.slice(), m.dict ?? undefined);
       } catch (e) {
         say('models', `${t.noModels} (${e.message ?? e})`, null, `${t.noModels}: ${e.message ?? e}`);
+      }
+    }
+    if (ai) {
+      try {
+        if (!aiModel) {
+          say('models', t.ai, null);
+          aiModel = await fetchBytes('oemer_seg_net.onnx');
+        }
+        session.loadAi(aiModel.slice());
+      } catch (e) {
+        say('models', `${e.message ?? e}`, null, `KI: ${e.message ?? e}`);
       }
     }
     const n = session.pageCount();
@@ -81,8 +93,12 @@ const handlers = {
     return session?.musicxml() ?? null;
   },
   async modelStatus() {
-    const [latin, cyr] = await Promise.all([exists('PP-OCRv6_rec_small.onnx'), exists('eslav_PP-OCRv5_rec_mobile.onnx')]);
-    return { latinReady: latin, cyrillicReady: cyr, dir: MODELS.href };
+    const [latin, cyr, ai] = await Promise.all([
+      exists('PP-OCRv6_rec_small.onnx'),
+      exists('eslav_PP-OCRv5_rec_mobile.onnx'),
+      exists('oemer_seg_net.onnx'),
+    ]);
+    return { latinReady: latin, cyrillicReady: cyr, aiReady: ai, dir: MODELS.href };
   },
 };
 
