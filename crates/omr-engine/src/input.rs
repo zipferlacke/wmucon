@@ -57,13 +57,24 @@ pub fn load_bytes(bytes: Vec<u8>) -> Result<Vec<PageSource>> {
     }
 }
 
+/// Helligkeit eines Pixels; kräftig bunte Striche (Buntstift, Textmarker, farbige Anmerkungen)
+/// zählen als Papier, denn Noten sind schwarz/grau gedruckt.
+pub fn ink_lum(r: u8, g: u8, b: u8) -> f32 {
+    let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+    let (mx, mn) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
+    let chroma = mx - mn;
+    // 0 bei unbunt, 1 bei deutlich bunt
+    let t = ((chroma - 45.0) / 35.0).clamp(0.0, 1.0);
+    lum + (255.0 - lum) * t
+}
+
 /// Transparente Bereiche (PNG) als Weiß behandeln, dann in Graustufen.
 fn flatten_alpha(img: image::DynamicImage) -> GrayImage {
     let rgba = img.to_rgba8();
     let mut out = GrayImage::new(rgba.width(), rgba.height());
     for (o, p) in out.pixels_mut().zip(rgba.pixels()) {
         let [r, g, b, a] = p.0;
-        let lum = 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32;
+        let lum = ink_lum(r, g, b);
         let a = a as f32 / 255.0;
         o.0[0] = (lum * a + 255.0 * (1.0 - a)).round() as u8;
     }
@@ -90,9 +101,24 @@ fn render_pdf_page(bytes: &[u8], index: usize, dpi: f32) -> Result<GrayImage> {
     // vormultipliziertes RGBA auf weißem Hintergrund → Graustufen
     let mut out = GrayImage::new(w, h);
     for (o, px) in out.pixels_mut().zip(data.chunks_exact(4)) {
-        let lum = 0.299 * px[0] as f32 + 0.587 * px[1] as f32 + 0.114 * px[2] as f32;
         let a = px[3] as f32 / 255.0;
+        // vormultipliziert: Farbe zurückrechnen, damit die Buntheit stimmt
+        let un = |c: u8| if a > 0.0 { (c as f32 / a).min(255.0) as u8 } else { 255 };
+        let lum = ink_lum(un(px[0]), un(px[1]), un(px[2])) * a;
         o.0[0] = (lum + 255.0 * (1.0 - a)).clamp(0.0, 255.0) as u8;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ink_lum;
+    #[test]
+    fn buntstift_wird_papier() {
+        assert!(ink_lum(20, 20, 25) < 40.0); // schwarze Tinte
+        assert!(ink_lum(120, 118, 125) < 130.0); // grauer Scan
+        assert!(ink_lum(200, 40, 40) > 250.0); // roter Buntstift
+        assert!(ink_lum(40, 60, 200) > 250.0); // blau
+        assert!(ink_lum(245, 235, 200) > 230.0); // vergilbtes Papier
+    }
 }

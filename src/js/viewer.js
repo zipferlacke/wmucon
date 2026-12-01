@@ -11,12 +11,13 @@ export const confidence = (s) => s.ctxGrade ?? s.grade ?? null;
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
 
 export class Viewer {
-  constructor(canvas, tooltip, { onSelect, onZoom, onRegion } = {}) {
+  constructor(canvas, tooltip, { onSelect, onZoom, onRegion, onCheck } = {}) {
     this.canvas = canvas;
     this.tooltip = tooltip;
     this.onSelect = onSelect ?? (() => {});
     this.onZoom = onZoom ?? (() => {});
     this.onRegion = onRegion ?? (() => {});
+    this.onCheck = onCheck ?? (() => {});
     this.regionMode = false;
     this.zoom = 1;
     this.page = null;
@@ -87,6 +88,14 @@ export class Viewer {
       const low = conf != null && conf < LOW_CONF ? ' is-low' : '';
       parts.push(`<rect class="sym${low}" data-i="${i}" x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${c}" stroke="${c}"/>`);
     }
+    parts.push('</g>');
+
+    // „Bitte prüfen“: rot (Lücke, zu voll, unbekanntes Zeichen), gelb (vom Programm ergänzt)
+    parts.push('<g class="g-checks">');
+    (page.checks ?? []).forEach((c, i) => {
+      parts.push(`<rect class="check ${c.kind}" data-c="${i}" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}"/>`);
+      parts.push(`<text class="check-label" x="${c.x + c.w / 2}" y="${c.y - 6}">?</text>`);
+    });
     parts.push('</g></svg>');
 
     this.canvas.innerHTML = parts.join('');
@@ -100,6 +109,25 @@ export class Viewer {
     } else {
       this.fit();
     }
+  }
+
+  /** Prüfstelle anfahren (zoomen, zentrieren, hervorheben) und ihre Position auf dem Bildschirm liefern. */
+  focusCheck(i) {
+    const c = this.page?.checks?.[i];
+    if (!c || !this.svg) return null;
+    for (const r of this.svg.querySelectorAll('.check.is-current')) r.classList.remove('is-current');
+    const rect = this.svg.querySelector(`.check[data-c="${i}"]`);
+    rect?.classList.add('is-current');
+    // so zoomen, dass ca. 12 Linienabstände um die Stelle sichtbar sind
+    const il = this.page.interline ?? 20;
+    const want = Math.min(2, Math.max(0.3, this.canvas.clientHeight / ((c.h + 10 * il) * 1.2)));
+    if (Math.abs(want - this.zoom) / this.zoom > 0.15) this.setZoom(want);
+    const b = rect.getBoundingClientRect();
+    const v = this.canvas.getBoundingClientRect();
+    this.canvas.scrollLeft += b.left + b.width / 2 - (v.left + v.width / 2);
+    this.canvas.scrollTop += b.top + b.height / 2 - (v.top + v.height / 2);
+    const nb = rect.getBoundingClientRect();
+    return { x: nb.right, y: nb.top };
   }
 
   /** Modus „Bereich markieren“ an/aus. */
@@ -288,6 +316,11 @@ export class Viewer {
       drag = null;
       c.classList.remove('is-panning');
       if (wasClick) {
+        const el = this.#elementAt(e);
+        if (el?.classList?.contains('check')) {
+          this.onCheck(Number(el.dataset.c), { x: e.clientX, y: e.clientY });
+          return;
+        }
         const hit = this.#hitSymbol(e);
         this.select(hit);
       }
@@ -336,6 +369,8 @@ export class Viewer {
       html = b.foundByAudiveris
         ? t('tip.staff', { n: Number(el.dataset.h) + 1 })
         : `<b>${t('tip.staff', { n: Number(el.dataset.h) + 1 })}</b>`;
+    } else if (el.classList.contains('check')) {
+      html = checkText(this.page.checks[Number(el.dataset.c)]);
     } else if (el.classList.contains('measure')) {
       const m = this.page.measures[Number(el.dataset.m)];
       html = `<b>${t('tip.measure', { n: escapeXml(m.number ?? String(m.index + 1)) })}</b><br>${statusLabel(m.status)}${m.agreement != null ? ` (${pct(m.agreement)})` : ''}${m.abnormal ? `<br>${t('tip.abnormal')}` : ''}`;
@@ -353,6 +388,23 @@ export class Viewer {
 
   #hideTooltip() {
     this.tooltip.hidden = true;
+  }
+}
+
+/** Beschreibung einer Prüfstelle (Tooltip und Menü). */
+export function checkText(c) {
+  const dur = (q) => {
+    const names = { 8: 'breve', 4: 'whole', 3: 'halfDot', 2: 'half', 1.5: 'quarterDot', 1: 'quarter', 0.75: 'eighthDot', 0.5: 'eighth', 0.25: 'sixteenth' };
+    const k = names[Math.abs(q)];
+    return k ? t(`dur.${k}`) : t('dur.quarters', { n: Math.abs(q) });
+  };
+  const m = c.measure != null ? t('check.inMeasure', { n: c.measure + 1 }) : '';
+  switch (c.kind) {
+    case 'gap': return `<b>${t('check.title')}</b><br>${t('check.gap', { d: dur(c.missing) })}${m}`;
+    case 'overfull': return `<b>${t('check.title')}</b><br>${t('check.overfull', { d: dur(c.missing) })}${m}`;
+    case 'unknown': return `<b>${t('check.title')}</b><br>${t('check.unknown')}`;
+    case 'auto': return `<b>${t('check.titleAuto')}</b><br>${t('check.auto')}`;
+    default: return t('check.title');
   }
 }
 

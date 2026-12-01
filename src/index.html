@@ -113,6 +113,13 @@
       <div class="toolbar">
         <div class="pages" id="pages" role="tablist"></div>
         <div class="spacer"></div>
+        <div class="checks-nav" id="checks-nav" hidden>
+          <button type="button" class="btn-ghost icon-only" id="btn-check-prev" data-fallback="‹" data-i18n-title="check.prev"><span class="msr" aria-hidden="true">chevron_left</span></button>
+          <button type="button" class="btn-ghost" id="btn-check-next" data-i18n-title="check.nextTitle">
+            <span class="msr" aria-hidden="true">flag</span><span id="checks-count"></span>
+          </button>
+          <button type="button" class="btn-ghost icon-only" id="btn-check-next2" data-fallback="›" data-i18n-title="check.next"><span class="msr" aria-hidden="true">chevron_right</span></button>
+        </div>
         <button type="button" class="btn-ghost" id="btn-region" aria-pressed="false" data-i18n-title="toolbar.regionTitle">
           <span class="msr" aria-hidden="true">highlight_alt</span><span data-i18n="toolbar.region">Bereich prüfen</span>
         </button>
@@ -135,10 +142,12 @@
       <div class="canvas" id="canvas" tabindex="0"></div>
       <div class="tooltip" id="tooltip" hidden></div>
       <div class="region-menu card" id="region-menu" hidden>
+        <p class="small region-issue" id="region-issue" hidden></p>
         <p class="small muted" data-i18n="region.question">Was ist in diesem Bereich?</p>
         <div class="region-symbols">
           <button type="button" data-hint="head" data-i18n-title="region.head"><span class="glyph">♩</span><span data-i18n="region.headShort"></span></button>
           <button type="button" data-hint="hollow" data-i18n-title="region.hollow"><span class="glyph">𝅗𝅥</span><span data-i18n="region.hollowShort"></span></button>
+          <button type="button" data-hint="breve" data-i18n-title="region.breve"><span class="glyph">𝅜</span></button>
           <button type="button" data-hint="flat" data-i18n-title="region.acc"><span class="glyph">♭</span></button>
           <button type="button" data-hint="sharp" data-i18n-title="region.acc"><span class="glyph">♯</span></button>
           <button type="button" data-hint="natural" data-i18n-title="region.acc"><span class="glyph">♮</span></button>
@@ -155,6 +164,7 @@
         <button type="button" data-hint="erase"><span class="msr" aria-hidden="true">ink_eraser</span><span data-i18n="region.erase"></span></button>
         <button type="button" data-hint="staff"><span class="msr" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
         <button type="button" data-hint="nothing"><span class="msr" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
+        <button type="button" data-hint="ok" id="region-ok" hidden><span class="msr" aria-hidden="true">check</span><span data-i18n="region.ok"></span></button>
         <button type="button" data-hint="cancel" class="muted" data-i18n="region.cancel">Abbrechen</button>
       </div>
       <aside class="details panel" id="details" hidden></aside>

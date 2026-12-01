@@ -21,6 +21,12 @@ fn main() {
             session::recognize_page_map(&a, ocr.as_ref(), omr_engine::ocr::TextLang::Auto, map.map(std::sync::Arc::new))
         })
         .collect();
+    let rep = session::make_report(&pages);
+    for p in &rep.pages {
+        for c in &p.checks {
+            eprintln!("Prüfen: {} Zeile {} Takt {:?} fehlt {:?} bei {:.0},{:.0}", c.kind, c.staff, c.measure, c.missing, c.x, c.y);
+        }
+    }
     let title = session::title_of(&pages).unwrap_or("Noten".into());
     std::fs::write(&a[1], session::musicxml(&title, &pages).expect("keine Noten")).unwrap();
 }

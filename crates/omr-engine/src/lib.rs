@@ -14,6 +14,7 @@
 
 pub mod input;
 pub mod ai;
+pub mod curves;
 pub mod music;
 pub mod nav;
 pub mod ocr;

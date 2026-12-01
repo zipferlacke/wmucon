@@ -121,6 +121,8 @@ pub enum Hint {
     /// „Hier ist ein Notenkopf“ (gefüllt / hohl)
     Head,
     Hollow,
+    /// Doppelganze (Brevis)
+    Breve,
     /// Vorzeichen für die Note rechts daneben
     Flat,
     Sharp,

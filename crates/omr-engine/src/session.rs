@@ -29,6 +29,8 @@ pub struct PageState {
     pub ai: Option<std::sync::Arc<SegMap>>,
     /// Korrekturen des Nutzers (bleiben bei jeder neuen Erkennung der Seite erhalten)
     pub corrections: Vec<(Region, Hint)>,
+    /// Vom Programm selbst ergänzte Stellen (zweiter Durchgang bei unvollständigen Takten)
+    pub auto_fixed: Vec<Region>,
 }
 
 /// Texte lesen, Symbole und Musik erkennen.
@@ -57,7 +59,7 @@ fn recognize_page_corr(
     known_texts: Option<Vec<TextBox>>,
 ) -> PageState {
     let texts = known_texts.unwrap_or_else(|| ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default());
-    let rec = recognize_corrected(a, &texts, map.as_deref(), &corrections);
+    let (rec, corrections, auto_fixed) = second_pass(a, &texts, map.as_deref(), corrections);
     let (symbols, music) = match rec {
         Some(r) => (r.symbols.overlay, r.music),
         None => (vec![], PageMusic::default()),
@@ -73,7 +75,75 @@ fn recognize_page_corr(
         music,
         ai: map,
         corrections,
+        auto_fixed,
     }
+}
+
+/// Zweiter Durchgang: In Takten, die nicht voll sind, liegt oft ein Zeichen, das nicht erkannt
+/// wurde. Dort der Reihe nach passende Deutungen (Pause/Note der fehlenden Länge) ausprobieren und
+/// nur übernehmen, wenn der Takt danach stimmt und kein anderer schlechter wird.
+fn second_pass(
+    a: &PageAnalysis,
+    texts: &[TextBox],
+    map: Option<&SegMap>,
+    mut corrections: Vec<(Region, Hint)>,
+) -> (Option<crate::recognize::Recognition>, Vec<(Region, Hint)>, Vec<Region>) {
+    let mut rec = recognize_corrected(a, texts, map, &corrections);
+    let mut auto = Vec::new();
+    let Some(il) = a.scale.map(|s| s.interline as f64) else { return (rec, corrections, auto) };
+    let bad = |r: &crate::recognize::Recognition| -> (usize, Vec<omr_core::report::Check>) {
+        let time = infer_time(std::slice::from_ref(&r.music));
+        let c = crate::music::measure_checks(&r.music, &a.staves, time, il);
+        (c.len(), c)
+    };
+    let mut tries = 0;
+    let Some(r0) = rec.as_ref() else { return (rec, corrections, auto) };
+    let (mut nbad, checks) = bad(r0);
+    let mut unknown: Vec<Symbol> = r0.symbols.overlay.iter().filter(|s| s.kind == "unknown").cloned().collect();
+    for chk in checks.iter().filter(|c| c.kind == "gap") {
+        let Some(missing) = chk.missing else { continue };
+        let cand: Vec<Symbol> = unknown
+            .iter()
+            .filter(|u| u.staff == Some(chk.staff as i64 + 1) && u.x < chk.x + chk.w + 0.7 * il && u.x + u.w > chk.x - 0.7 * il)
+            .take(2)
+            .cloned()
+            .collect();
+        for u in cand {
+            let region = Region { x: u.x - 0.2 * il, y: u.y - 0.2 * il, w: u.w + 0.4 * il, h: u.h + 0.4 * il };
+            // Stellen, die der Nutzer schon bearbeitet hat, nicht anfassen
+            if corrections.iter().any(|(r, _)| r.x < region.x + region.w && r.x + r.w > region.x && r.y < region.y + region.h && r.y + r.h > region.y) {
+                continue;
+            }
+            let rest = match missing {
+                m if (m - 4.0).abs() < 0.01 => Some(Hint::RestWhole),
+                m if (m - 2.0).abs() < 0.01 => Some(Hint::RestHalf),
+                m if (m - 1.0).abs() < 0.01 => Some(Hint::RestQuarter),
+                m if (m - 0.5).abs() < 0.01 => Some(Hint::RestEighth),
+                m if (m - 0.25).abs() < 0.01 => Some(Hint::RestSixteenth),
+                _ => None,
+            };
+            let note = if missing >= 2.0 { Hint::Hollow } else { Hint::Head };
+            for hint in rest.into_iter().chain([note]) {
+                if tries >= 8 {
+                    break;
+                }
+                tries += 1;
+                let mut c2 = corrections.clone();
+                c2.push((region, hint));
+                let Some(r2) = recognize_corrected(a, texts, map, &c2) else { continue };
+                let (n2, _) = bad(&r2);
+                if n2 < nbad {
+                    nbad = n2;
+                    corrections = c2;
+                    auto.push(region);
+                    unknown.retain(|x| !(x.x == u.x && x.y == u.y));
+                    rec = Some(r2);
+                    break;
+                }
+            }
+        }
+    }
+    (rec, corrections, auto)
 }
 
 /// Titel: erkannter Titeltext der ersten Seite(n).
@@ -257,6 +327,17 @@ pub fn make_report(pages: &[PageState]) -> Report {
             }
         }
         page.warnings.splice(0..0, state.notes.iter().cloned());
+        // „Bitte prüfen“: Lücken/überfüllte Takte, unbekannte Zeichen, automatisch ergänzte Stellen
+        let il = state.scale.map(|s| s.interline as f64).unwrap_or(20.0);
+        let mut checks = crate::music::measure_checks(&state.music, &state.staves, time, il);
+        for u in state.symbols.iter().filter(|s| s.kind == "unknown") {
+            checks.push(omr_core::report::Check { kind: "unknown", x: u.x, y: u.y, w: u.w, h: u.h, staff: u.staff.unwrap_or(1).max(1) as usize - 1, measure: None, missing: None });
+        }
+        for r in &state.auto_fixed {
+            checks.push(omr_core::report::Check { kind: "auto", x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() });
+        }
+        checks.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        page.checks = checks;
     }
     report.summary.agree = agree;
     report.summary.partial = partial;

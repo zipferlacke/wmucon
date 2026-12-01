@@ -926,3 +926,60 @@
     }
   }
 }
+
+/* „Bitte prüfen“: rote Markierungen im Notenbild, Navigation in der Werkzeugleiste */
+.ov {
+  & .check {
+    fill: var(--clr-differ, #dc2626);
+    fill-opacity: 0.14;
+    stroke: var(--clr-differ, #dc2626);
+    stroke-width: 2.5;
+    stroke-dasharray: 8 5;
+    vector-effect: non-scaling-stroke;
+    cursor: pointer;
+
+    &:hover { fill-opacity: 0.26; }
+    &.auto {
+      fill: var(--clr-partial, #f59e0b);
+      stroke: var(--clr-partial, #f59e0b);
+    }
+    &.is-current {
+      stroke-width: 4;
+      stroke-dasharray: none;
+      fill-opacity: 0.22;
+    }
+    &.is-ok,
+    &.is-ok + .check-label { display: none; }
+  }
+  & .check-label {
+    pointer-events: none;
+    text-anchor: middle;
+    font: 700 26px system-ui, sans-serif;
+    fill: var(--clr-differ, #dc2626);
+    paint-order: stroke;
+    stroke: white;
+    stroke-width: 4px;
+  }
+  &.hide-checks .g-checks { display: none; }
+}
+
+.checks-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+
+  & #btn-check-next {
+    color: var(--clr-differ, #dc2626);
+    font-weight: 600;
+  }
+}
+
+.region-menu {
+  & .region-issue {
+    margin: 0 0 0.3rem;
+    padding: 0.35rem 0.5rem;
+    border-left: 3px solid var(--clr-differ, #dc2626);
+    background: color-mix(in srgb, var(--clr-differ, #dc2626) 8%, transparent);
+    border-radius: 0.25rem;
+  }
+}
