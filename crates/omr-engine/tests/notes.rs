@@ -45,7 +45,7 @@ fn musicxml_roundtrip() {
     let layout = vec![PageLayout { width: a.image.width() as f64, height: a.image.height() as f64, interline: a.scale.unwrap().interline as f64, staves: &a.staves, texts: &texts }];
     let xml = to_musicxml(&[r.music.clone()], &ScoreMeta { title: "Test & <Titel>", layout });
     assert!(xml.contains("<page-layout>") && xml.contains("<system-distance>") && xml.contains(" width=\""));
-    assert!(xml.contains("2. Strophe: Grüße aus Köln</credit-words>"), "Strophentext als Seitentext");
+    assert!(xml.contains(">2. Strophe: Grüße aus Köln</words>"), "Strophentext als Text unter der letzten Zeile");
     assert!(xml.contains("<beats>3</beats>"));
     assert!(xml.contains("<sign>F</sign>"), "Bassschlüssel in Stimme 2");
     assert!(xml.contains("Test &amp; &lt;Titel&gt;"));

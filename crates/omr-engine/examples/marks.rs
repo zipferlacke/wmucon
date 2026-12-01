@@ -6,6 +6,9 @@ fn main() {
     let a = analyze_page(&pages[0]).unwrap();
     let r = recognize(&a).unwrap();
     let il = a.scale.unwrap().interline as f64;
+    for (k, s) in a.staves.iter().enumerate() {
+        println!("Zeile {k}: x {:.0}-{:.0} y {:.0}-{:.0}", s.left, s.right, s.top, s.bottom);
+    }
     for g in &r.symbols.bar_groups {
         println!("Gruppe x {:.0} Zeilen {}..{} {} Punkte l{} r{}", g.x, g.first, g.last, g.style, g.dots_left, g.dots_right);
     }

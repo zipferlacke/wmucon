@@ -92,6 +92,8 @@ impl MeasureMusic {
 pub struct SystemMusic {
     /// Indizes in die Notenzeilen der Seite
     pub staves: Vec<usize>,
+    /// gedrucktes Taktzeichen (C / ¢), falls erkannt
+    pub time_symbol: Option<&'static str>,
     pub clefs: Vec<Clef>,
     pub keys: Vec<i32>,
     pub measures: Vec<MeasureMusic>,
@@ -218,7 +220,8 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
             }
         }
         navigation_marks(sym, &idx, &mut measures, start, il);
-        systems.push(SystemMusic { staves: idx, clefs, keys, measures });
+        let time_symbol = idx.iter().find_map(|&k| sym.headers[k].time_symbol);
+        systems.push(SystemMusic { staves: idx, time_symbol, clefs, keys, measures });
     }
     PageMusic { systems }
 }
@@ -599,6 +602,8 @@ fn syllables(text: &str, xs: &[f64]) -> Vec<(String, &'static str, f64)> {
     if !cur.is_empty() {
         words.push((cur, cx.iter().sum::<f64>() / cx.len() as f64));
     }
+    // Strophennummer („1.“, „2)“) gehört zu keiner Note
+    words.retain(|(w, _)| !(w.len() <= 3 && w.chars().next().is_some_and(|c| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ')')));
     let is_dash = |w: &str| w.chars().all(|c| matches!(c, '-' | '–' | '—' | '_'));
     let mut out: Vec<(String, &'static str, f64)> = Vec::new();
     let mut open = false; // vorige Silbe endete mit Bindestrich
@@ -715,7 +720,16 @@ struct Geo {
 /// Schreibt MusicXML (partwise). Eine Stimme pro Notenzeile innerhalb eines Systems;
 /// Systeme mit weniger Notenzeilen bekommen für fehlende Stimmen Ganztaktpausen.
 pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
-    let time = infer_time(pages).unwrap_or((4, 4));
+    let mut time = infer_time(pages).unwrap_or((4, 4));
+    // gedrucktes C/¢: Zeichen übernehmen, Länge aus den Takten (alte Drucke: ¢ mit 4 Halben)
+    let symbol = pages.iter().flat_map(|p| &p.systems).find_map(|s| s.time_symbol);
+    if symbol == Some("cut") {
+        let eighths = time.0 * 8 / time.1;
+        if eighths % 4 == 0 {
+            time = (eighths / 4, 2);
+        }
+    }
+    let time_attr = symbol.map(|s| format!(" symbol=\"{s}\"")).unwrap_or_default();
     let parts = pages
         .iter()
         .flat_map(|p| p.systems.iter().map(|s| s.staves.len()))
@@ -751,7 +765,7 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
         for (pi, l) in meta.layout.iter().enumerate() {
             // alle Seiten auf die Breite der ersten Seite skalieren
             let k = g.page_w / l.width;
-            for t in l.texts.iter().filter(|t| matches!(t.role, "Title" | "Verse" | "Text")) {
+            for t in l.texts.iter().filter(|t| matches!(t.role, "Title" | "Text")) {
                 let size_pt = (t.h * k * g.mm_per_tenth / 0.3528 * 0.72).clamp(6.0, 36.0);
                 let (dx, justify) = if t.role == "Title" { ((t.x + t.w / 2.0) * k, "center") } else { (t.x * k, "left") };
                 let _ = writeln!(
@@ -788,11 +802,40 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
             }
         }
     }
+    // Stimmennamen aus dem ersten System („Instrumentum I“ links über der Zeile), sonst unsichtbar
+    let mut names: Vec<Option<String>> = vec![None; parts];
+    if let (Some(page), Some(l)) = (pages.first(), meta.layout.first()) {
+        if let Some(sys) = page.systems.first() {
+            for (j, &k) in sys.staves.iter().enumerate() {
+                let st = &l.staves[k];
+                let il = (st.bottom - st.top) / 4.0;
+                names[j] = l
+                    .texts
+                    .iter()
+                    .filter(|t| t.role == "PartName" && t.y + t.h <= st.top + 0.5 * il && t.y + t.h > st.top - 3.5 * il)
+                    .min_by(|a, b| (st.top - a.y).total_cmp(&(st.top - b.y)))
+                    .map(|t| t.text.trim_end_matches(['*', ')', ' ']).trim().to_string());
+            }
+        }
+    }
     x.push_str("  <part-list>\n");
-    for p in 0..parts {
-        let _ = writeln!(x, "    <score-part id=\"P{}\"><part-name>Stimme {}</part-name></score-part>", p + 1, p + 1);
+    for (p, name) in names.iter().enumerate() {
+        match name {
+            Some(n) => {
+                let _ = writeln!(x, "    <score-part id=\"P{}\"><part-name>{}</part-name></score-part>", p + 1, esc(n));
+            }
+            None => {
+                let _ = writeln!(x, "    <score-part id=\"P{}\"><part-name print-object=\"no\">Stimme {}</part-name></score-part>", p + 1, p + 1);
+            }
+        }
     }
     x.push_str("  </part-list>\n");
+    // Strophenblock je Seite: als mehrzeiliger Text unter dem letzten Takt der Seite (unterste Stimme)
+    let verses: Vec<String> = meta
+        .layout
+        .iter()
+        .map(|l| l.texts.iter().filter(|t| t.role == "Verse").map(|t| t.text.as_str()).collect::<Vec<_>>().join("\n"))
+        .collect();
 
     for p in 0..parts {
         let _ = writeln!(x, "  <part id=\"P{}\">", p + 1);
@@ -854,7 +897,7 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                         }
                         let _ = writeln!(x, "        <key><fifths>{key}</fifths></key>");
                         if number == 1 {
-                            let _ = writeln!(x, "        <time><beats>{}</beats><beat-type>{}</beat-type></time>", time.0, time.1);
+                            let _ = writeln!(x, "        <time{time_attr}><beats>{}</beats><beat-type>{}</beat-type></time>", time.0, time.1);
                         }
                         if let Some(c) = clef.or(if number == 1 { Some(Clef::Treble) } else { None }) {
                             let (sign, line) = match c {
@@ -923,6 +966,14 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                         _ => {
                             let d = (measure_q * DIV as f64).round() as i64;
                             let _ = writeln!(x, "      <note><rest measure=\"yes\"/><duration>{d}</duration></note>");
+                        }
+                    }
+                    // Strophenblock unter der letzten Zeile der Seite: am Anfang ihres ersten Takts
+                    // (dort beginnt der Text auch im Druck), weit unter der untersten Stimme
+                    let last_sys = si + 1 == page.systems.len() && mi == 0;
+                    if last_sys && p + 1 == sys.staves.len().min(parts) {
+                        if let Some(v) = verses.get(pi).filter(|v| !v.is_empty()) {
+                            let _ = writeln!(x, "      <direction placement=\"below\"><direction-type><words default-y=\"-110\" justify=\"left\" font-size=\"10\">{}</words></direction-type><offset>1</offset></direction>", esc(v));
                         }
                     }
                     // Sprungtexte am Taktende (nur oberste Stimme)

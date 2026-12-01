@@ -231,20 +231,25 @@ fn build_staff(chain: &[SliceHit], mask: &[bool], width: u32, il: f32) -> Staff 
     let last = chain.last().unwrap();
 
     // Linien-Ende suchen: entlang der Mittellinie gehen, solange die Maske Linie zeigt
+    // der Linie folgen (leicht schräge/gebogene Linien in Scans): y wandert mit
     let walk = |start_x: f32, y: f32, dir: i32| -> f32 {
         let mut x = start_x as i64;
         let mut gap = 0i64;
         let mut end = start_x;
-        let max_gap = (il * 1.0) as i64 + 1;
+        let mut yc = y;
+        let max_gap = (il * 1.5) as i64 + 1;
+        let h = (mask.len() / width as usize) as i64;
         while x >= 0 && x < width as i64 {
-            let yy = y.round() as i64;
-            let hit = (-1..=1).any(|dy| {
+            let yy = yc.round() as i64;
+            let hit = [0i64, -1, 1, -2, 2].into_iter().find(|&dy| {
                 let r = yy + dy;
-                r >= 0 && (r as usize) < mask.len() / width as usize && mask[r as usize * width as usize + x as usize]
+                r >= 0 && r < h && mask[r as usize * width as usize + x as usize]
             });
-            if hit {
+            if let Some(dy) = hit {
                 end = x as f32;
                 gap = 0;
+                // langsam nachführen
+                yc += dy as f32 * 0.25;
             } else {
                 gap += 1;
                 if gap > max_gap {
