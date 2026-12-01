@@ -1,11 +1,27 @@
-// Dünne Schicht über Tauri. Ohne Tauri (normaler Browser) läuft eine Demo mit Beispieldaten.
+// Dünne Schicht über das Backend:
+// - in der App: Tauri-Befehle (Rust)
+// - im Browser mit WebAssembly (Ordner pkg/ vorhanden): dieselbe Erkennung im Web Worker (web.js)
+// - sonst: Demo mit Beispieldaten (mock.js)
 
 const T = window.__TAURI__;
 export const isTauri = Boolean(T?.core?.invoke);
 
+async function probeWasm() {
+  if (isTauri) return false;
+  try {
+    const r = await fetch(new URL('../pkg/omr_web_bg.wasm', import.meta.url), { method: 'HEAD' });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+/** Browser-Version mit echter Erkennung (WebAssembly) */
+export const isWeb = await probeWasm();
+if (isWeb) document.documentElement.classList.add('is-web');
+
 let mock = null;
 async function getMock() {
-  mock ??= await import('./mock.js');
+  mock ??= await import(isWeb ? './web.js' : './mock.js');
   return mock;
 }
 
@@ -37,6 +53,7 @@ export async function onProgress(handler) {
 
 /** Dateien, die aufs Fenster gezogen werden (native Pfade). */
 export async function onFileDrop({ over, leave, drop }) {
+  if (isWeb) return (await getMock()).onFileDrop({ over, leave, drop });
   if (!isTauri) return () => {};
   const win = T.webviewWindow?.getCurrentWebviewWindow?.() ?? T.window?.getCurrentWindow?.();
   if (!win?.onDragDropEvent) return () => {};
@@ -57,7 +74,7 @@ export function fileUrl(path) {
 
 /** Nativer Datei-öffnen-Dialog. */
 export async function pickFile({ title, filters, directory = false } = {}) {
-  if (!isTauri) return (await getMock()).pickFile();
+  if (!isTauri) return (await getMock()).pickFile({ title, filters });
   const options = { title, multiple: false, directory, filters };
   const res = T.dialog?.open
     ? await T.dialog.open(options)
@@ -67,6 +84,7 @@ export async function pickFile({ title, filters, directory = false } = {}) {
 
 /** Nativer Speichern-Dialog. */
 export async function pickSavePath({ title, defaultPath, filters } = {}) {
+  if (isWeb) return defaultPath; // Browser: wird als Download gespeichert
   if (!isTauri) return null;
   const options = { title, defaultPath, filters };
   return T.dialog?.save

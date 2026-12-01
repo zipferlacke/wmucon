@@ -1,6 +1,6 @@
 // WMucon – Oberfläche: Startseite → Fortschritt → Viewer.
 
-import { api, fileUrl, isTauri, onFileDrop, onProgress, pickFile, pickSavePath } from './api.js';
+import { api, fileUrl, isTauri, isWeb, onFileDrop, onProgress, pickFile, pickSavePath } from './api.js';
 import { Legend } from './legend.js';
 import { categoryLabel, kindLabel, roleLabel, shapeLabel } from './labels.js';
 import { notify } from './notify.js';
@@ -52,9 +52,10 @@ async function init() {
   }
   const sysLang = isTauri ? await api.systemLanguage().catch(() => navigator.language) : navigator.language;
   state.sysLang = sysLang;
+  if (isWeb) document.querySelector('#btn-musescore [data-i18n]').dataset.i18n = 'toolbar.musescoreWeb';
   setLang(state.settings.language ?? 'auto', sysLang);
   applyConfidence();
-  if (!isTauri) notify(t('demo'), 'info', 6000);
+  if (!isTauri && !isWeb) notify(t('demo'), 'info', 6000);
   refreshEngines();
 
   await onProgress(handleProgress);
@@ -140,7 +141,7 @@ function renderEngines() {
 async function startAnalysis(path) {
   setView('progress');
   $('#progress-title').textContent = t('progress.title');
-  $('#progress-file').textContent = path;
+  $('#progress-file').textContent = typeof path === 'string' ? path : (path?.name ?? '');
   $('#progress-stage').textContent = t('progress.starting');
   $('#progress-log').textContent = '';
   const bar = $('#progress-bar');
@@ -323,8 +324,10 @@ async function onRegionChoice(e) {
         res.added ? 'success' : 'warning',
         5000,
       );
-    } else {
+    } else if (hint === 'nothing') {
       notify(res.removed ? t('region.removed', { n: res.removed }) : t('region.nothingThere'), 'info', 3500);
+    } else {
+      notify(t('region.corrected'), 'success', 3000);
     }
   } catch (err) {
     notify(String(err), 'error', 8000);
@@ -393,7 +396,7 @@ function showDetails(sym) {
     <header>
       <span class="swatch" style="display:inline-block;width:.9rem;height:.9rem;border-radius:.2rem;background:${cat?.color ?? '#666'}"></span>
       <h3>${escapeXml(sym.text ? (roleLabel(sym.role) ?? kindLabel(sym.kind)) : shapeLabel(sym.shape, sym.kind))}</h3>
-      <button type="button" class="btn-ghost icon-only" data-fallback="✕" id="details-close" title="${t('details.close')}"><span class="material-symbols-rounded">close</span></button>
+      <button type="button" class="btn-ghost icon-only" data-fallback="✕" id="details-close" title="${t('details.close')}"><span class="msr">close</span></button>
     </header>
     <dl>
       <dt>${t('details.category')}</dt><dd>${escapeXml(categoryLabel(cat) ?? sym.category)}</dd>
@@ -416,7 +419,8 @@ function showDetails(sym) {
 // ====================================================================== Export
 async function openInMusescore() {
   try {
-    await api.openInMusescore(state.result.jobId);
+    const name = await api.openInMusescore(state.result.jobId);
+    if (isWeb) notify(t('web.openHint', { p: name }), 'info', 9000);
   } catch (e) {
     notify(String(e), 'error', 8000);
   }
@@ -436,7 +440,7 @@ async function onExportClick(e) {
     });
     if (!dest) return;
     const written = await api.exportMusicxml(state.result.jobId, dest);
-    notify(t('export.saved', { p: written }), 'success', 6000);
+    notify(t(isWeb ? 'web.downloaded' : 'export.saved', { p: written }), 'success', 6000);
   } catch (err) {
     notify(String(err), 'error', 8000);
   }
@@ -451,6 +455,7 @@ function initSettingsDialog() {
     const s = state.settings;
     f.musescorePath.value = s.musescorePath ?? '';
     f.ocr.checked = s.ocr !== false;
+    f.ai.checked = s.ai !== false;
     f.cyrillic.checked = s.cyrillic !== false;
     f.language.value = s.language ?? 'auto';
     api.modelStatus().then((m) => {
@@ -479,6 +484,7 @@ function initSettingsDialog() {
       ...state.settings,
       musescorePath: val('musescorePath'),
       ocr: f.ocr.checked,
+      ai: f.ai.checked,
       cyrillic: f.cyrillic.checked,
       language: f.language.value,
     };

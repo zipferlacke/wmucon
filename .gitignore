@@ -2,7 +2,10 @@
 /node_modules
 /src-tauri/gen
 /src/libs/wuefl-libs
-/web/pkg
-/web/logo.svg
 /flatpak/cargo-sources.json
 /flatpak/.flatpak-builder
+/dist-web
+/wmucon-web.zip
+/wmucon-web
+/.vscode
+*.patch

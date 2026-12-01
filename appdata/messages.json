@@ -7,6 +7,13 @@
 
     "changelog":[
         {
+            "date":"2026-12-01",
+            "version":"0.0.2",
+            "changes":[
+                "Verbesserte Erkennung mit KI"
+            ]
+        },
+        {
             "date":"2026-11-30",
             "version":"0.0.1",
             "changes":[

@@ -24,7 +24,18 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let pages = load(std::path::Path::new(&args[1])).unwrap();
     let a = analyze_page(&pages[0]).unwrap();
-    let r = recognize(&a).unwrap();
+    // WMUCON_AI=modell.onnx: mit KI-Köpfen
+    let r = match std::env::var("WMUCON_AI") {
+        Ok(m) => {
+            let cache = std::path::PathBuf::from(format!("{}.karte", args[1]));
+            let map = omr_engine::ai::cached(&cache, || {
+                let model = omr_engine::ai::SegModel::load(std::path::Path::new(&m)).unwrap();
+                omr_engine::recognize::segment(&a, &model)
+            });
+            omr_engine::recognize::recognize_full(&a, &[], map.as_ref()).unwrap()
+        }
+        Err(_) => recognize(&a).unwrap(),
+    };
     let mut img = image::DynamicImage::ImageLuma8(a.image.clone()).to_rgb8();
     for s in &r.symbols.overlay {
         let c = match s.category {

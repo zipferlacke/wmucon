@@ -13,13 +13,16 @@
 //! Die KI-Modelle (ONNX) kommen in späteren Schritten als zweite Meinung dazu.
 
 pub mod input;
+pub mod ai;
 pub mod music;
+pub mod nav;
 pub mod ocr;
 pub mod page;
 pub mod raster;
 pub mod recognize;
 pub mod preprocess;
 pub mod scale;
+pub mod session;
 pub mod staves;
 pub mod symbols;
 

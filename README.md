@@ -17,31 +17,35 @@ und sagen, was dort ist – die Seite wird mit diesem Hinweis neu erkannt.
 | Maßstab | Linienstärke + Linienabstand aus Lauflängen-Histogrammen (wie Audiveris' SCALE) |
 | Notenlinien | Projektion in Streifen, 5er-Gruppen, Verkettung (gebogene Linien ok) |
 | Linien entfernen | Notenlinien + Hilfslinien, Symbole darauf bleiben erhalten |
-| Notenköpfe | gefüllt: Maxima der Distanztransformation + Formprüfung; hohl/ganz: eingeschlossene Weißflächen (durch Linien geteilte Löcher werden zusammengefügt) |
-| Hälse, Taktstriche | senkrechte Striche; Taktstriche verbinden Notenzeilen zu Systemen (Klaviersystem) |
-| Balken/Fähnchen, Punkte | Läufe am Halsende zählen; kleine runde Flecken rechts vom Kopf |
+| Notenköpfe | **KI** (Segmentierungsnetz aus oemer, auf echten Scans trainiert, läuft über rten auch im Browser) – zerlegt Akkorde in einzelne Köpfe; ohne KI klassisch: Distanztransformation, eingeschlossene Weißflächen, Ellipsen-Ring am Halsende |
+| Hälse, Taktstriche | senkrechte Striche; Taktstriche verbinden Notenzeilen zu Systemen (Klaviersystem); auch Mensurstriche (nur zwischen den Zeilen, vom Liedtext unterbrochen) |
+| Balken/Fähnchen, Punkte | Läufe am Halsende zählen (Achtel, Sechzehntel, 32tel; abgerissene Fähnchen in Scans); kleine runde Flecken rechts vom Kopf |
+| Wiederholungen & Sprünge | Wiederholungsstriche mit Punkten, Volten (1./2. Klammer), Segno, Coda, Faulenzer (Takt wiederholen); Texte D.C./D.S./Fine/To Coda über die Texterkennung |
+| Mehrstimmigkeit | zwei Stimmen pro Zeile (Hälse oben/unten, z. B. Chorsatz auf zwei Systemen) |
 | Schlüssel | Violin-, Bass-, Altschlüssel aus Lage/Größe am Zeilenanfang |
 | Tonart, Taktart | Vorzeichen nach dem Schlüssel; Taktart-Ziffern erkannt, Taktart aus den Taktlängen abgeleitet |
 | Vorzeichen | Kreuz/Be/Auflöser über Loch-Lage und Ecken; gelten bis Taktende |
-| Pausen | ganze, halbe, Viertel |
-| Texte | ocrs (reines Rust, ONNX-Modelle), Rollen: Titel, Spielanweisung, Liedtext |
-| Ausgabe | MusicXML 4.0 (partwise), eine Stimme pro Notenzeile, „In MuseScore öffnen“ |
+| Pausen | ganze, halbe, Viertel, Achtel, Sechzehntel, 32tel |
+| Texte | PaddleOCR-Modelle über rten (reines Rust); Rollen: Titel, Komponist, Spielanweisung, Liedtext, Strophenblock, Sprungtexte |
+| Ausgabe | MusicXML 4.0 (partwise) mit Seitenlayout, Wiederholungen/Volten/Sprüngen, zwei Stimmen pro Zeile, „In MuseScore öffnen“ |
 
 ### Trefferquote (gemessen)
 
-`tools/gen_score.py` erzeugt Testseiten **mit Lösung** (Klaviersysteme, Tonarten, Akkorde,
-Vorzeichen, punktierte Noten, Balken, Pausen, Hilfslinien). Gemessen auf 18 ungesehenen Seiten
-(Tonhöhe **und** Dauer richtig, pro Ereignis):
+`tools/gen_score.py` erzeugt Testseiten **mit Lösung** (Klaviersysteme, Chorsätze, Tonarten,
+Akkorde, Vorzeichen, punktierte Noten, Sechzehntel mit Fähnchen und Balken, kurze Pausen,
+Wiederholungen, Volten, Segno/Coda, D.C./D.S., Faulenzer, Liedtext in 4 Sprachen).
+`tools/make_evalset.sh` macht daraus PDF, Scan und Foto und misst. Stand Dezember 2026, 8 ungesehene
+Seiten (Tonhöhe **und** Dauer richtig, pro Note/Pause):
 
-| Variante | Trefferquote |
-|---|---|
-| Vektor-PDF | ~95 % |
-| Scan (200 DPI, JPEG) | ~92 % |
-| „Handyfoto“ (schief, Schatten, Rauschen, unscharf) | ~93 % |
+| Variante | gesamt | Sechzehntel | Achtel |
+|---|---|---|---|
+| Vektor-PDF | 98 % | 99 % | 98 % |
+| Scan (150 DPI, JPEG) | 94 % | 89 % | 98 % |
+| „Handyfoto“ (perspektivisch, ungleiches Licht, unscharf) | 81 % | 75 % | 78 % |
 
-Notenzeilen, Systeme, Schlüssel, Tonart, Taktart und Taktanzahl werden auf diesen Seiten
-praktisch immer richtig erkannt. **Echte Noten sind vielfältiger** (andere Schriften, Bögen,
-Mehrstimmigkeit, Triolen …) – dort wird die Quote niedriger liegen. Die Takt-Ampel zeigt, wo.
+Wiederholungen/Volten/Segno/Coda/Sprungtexte (PDF, mit Texterkennung): 30 von 31 richtig, keine
+Fehlalarme. **Echte Noten sind vielfältiger** (alte Drucke, Bögen, Triolen …) – dort liegt die
+Quote niedriger. Die Takt-Ampel zeigt, wo nachzusehen ist.
 
 ```bash
 # eigene Messung
@@ -52,12 +56,35 @@ cargo run --release -p omr-engine --example debug -- seite.pdf overlay.png      
 ```
 
 ### Noch nicht erkannt
-Bögen/Haltebögen, Dynamik, Artikulation, Triolen, mehrere Stimmen in einer Zeile,
-Sechzehntel-Balken in komplexen Gruppen, Wiederholungen/Volten, Handschrift.
+Bögen/Haltebögen, Dynamik, Artikulation, Triolen, mehr als zwei Stimmen pro Zeile, Generalbass-
+Ziffern, Handschrift. Gelesene Taktangaben (Ziffern) fließen noch nicht ein – die Taktart wird aus
+den Taktlängen bestimmt (6/8 und 3/4 sind so nicht unterscheidbar).
+
+## Selbst korrigieren
+
+„Bereich prüfen“ (Taste R): Rechteck um eine Stelle ziehen und sagen, was dort ist – Note
+(gefüllt/hohl, Tonhöhe ergibt sich aus der Lage), ♭/♯/♮ für die Note rechts daneben, Pause (ganze
+bis Sechzehntel), Taktstrich, „hier ist nichts“ (Erkanntes löschen) oder „hier ist eine
+Notenzeile“. Die Korrekturen bleiben bei jeder neuen Berechnung der Seite erhalten; Takte und
+MusicXML werden sofort neu gerechnet.
+
+## KI-Notenerkennung
+
+In den Einstellungen an (Standard). Das Modell (~38 MB, oemer, MIT-Lizenz) wird beim ersten Mal
+geladen. Rechenzeit etwa 30–100 s pro Seite je nach Rechner (nur die Streifen um die Notenzeilen
+werden gerechnet); bei „Bereich prüfen“ wird die Karte wiederverwendet. Ohne Modell läuft die
+klassische Erkennung.
+
+## Browser-Version
+
+Dieselbe Oberfläche wie die App, die Erkennung läuft als WebAssembly im Browser (nichts verlässt
+den Rechner): `tools/build-web.sh` baut `wmucon-web.zip` (Oberfläche, WebAssembly, Modelle für die
+Texterkennung, `.htaccess`). Auf einen Webspace entpacken – fertig. Unterschiede zur App: MuseScore
+kann nicht direkt gestartet werden (die MusicXML-Datei wird heruntergeladen), kein Arbeitsordner.
 
 ## Texterkennung (Modelle)
 
-Die zwei ocrs-Modelle (~10 MB) werden bei der ersten Erkennung automatisch nach
+Die PaddleOCR-Modelle (~31 MB, für Kyrillisch +~8 MB) werden bei der ersten Erkennung automatisch nach
 `<App-Daten>/models` geladen (Quelle in `src-tauri/src/models.rs`, weitere Spiegel – z. B. die
 GitHub-Releases dieses Repos – dort eintragen). Ohne Internet läuft alles weiter, nur ohne Texte.
 Abschaltbar in den Einstellungen.
@@ -87,7 +114,9 @@ crates/omr-engine/   Erkennung (reines Rust)
   raster.rs          Linien entfernen, Distanztransformation, Komponenten
   symbols.rs         Köpfe, Hälse, Balken, Taktstriche, Schlüssel, Tonart, Vorzeichen, Pausen
   music.rs           Systeme, Takte, Akkorde, Tonhöhen, Dauern, Taktart, MusicXML
-  ocr.rs             Texterkennung (ocrs) + Rollen
+  ocr.rs             Texterkennung (PaddleOCR über rten) + Rollen
+  nav.rs             Wiederholungen, Volten, Segno/Coda, Sprungtexte
+  session.rs         gemeinsamer Ablauf für App und Browser (Bericht, Bereich prüfen, MusicXML)
 crates/omr-core/     Datenmodell, Bericht fürs Frontend, MusicXML-Leser
 src-tauri/           Tauri-Backend: Durchlauf, Modelle, Export, MuseScore
 src/                 Vanilla-JS-Frontend, nested CSS, wuefl-libs

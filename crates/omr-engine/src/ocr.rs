@@ -164,7 +164,7 @@ impl Ocr {
             let text: String = chars.iter().map(|c| c.0).collect();
             let char_x: Vec<f64> = chars.iter().map(|c| c.1).collect();
             let (x, y, wf, hf) = (x0 as f64, y0 as f64, w as f64, h as f64);
-            let role = role_of(x, y, wf, hf, img.width() as f64, staves);
+            let role = role_of(Some(&text), x, y, wf, hf, img.width() as f64, staves);
             // Im Liedtext zählt jede Box (einzelne Buchstaben, Silbenstriche „-“); sonst ≥ 2 Zeichen
             let enough = if role == "Lyrics" { !text.is_empty() } else { text.chars().filter(|c| c.is_alphanumeric()).count() >= 2 };
             if !enough || conf < 0.5 {
@@ -178,6 +178,22 @@ impl Ocr {
             out.push(TextBox { role, text, x, y, w: wf, h: hf, conf, script, char_x });
         }
         out.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        // Titel = größte Schrift über der ersten Notenzeile (auch linksbündig); übrige Kopftexte
+        // (Komponist, Dichter, Instrumentnamen) sind freie Texte, keine Spielanweisungen
+        if let Some(first_top) = staves.iter().map(|s| s.top).reduce(f64::min) {
+            let il = (staves[0].bottom - staves[0].top) / 4.0;
+            let head: Vec<usize> = (0..out.len()).filter(|&i| out[i].y + out[i].h < first_top - 1.5 * il && out[i].role != "Nav").collect();
+            if let Some(&big) = head.iter().max_by(|&&a, &&b| out[a].h.total_cmp(&out[b].h)) {
+                if out[big].h > 1.1 * il && !out.iter().any(|t| t.role == "Title" && t.h > out[big].h) {
+                    for &i in &head {
+                        if out[i].role == "Title" {
+                            out[i].role = "Text";
+                        }
+                    }
+                    out[big].role = "Title";
+                }
+            }
+        }
         add_lyric_dashes(img, &mut out);
         out
     }
@@ -471,9 +487,15 @@ impl Recognizer {
 }
 
 /// Rolle aus Lage und Größe ableiten.
-fn role_of(x: f64, y: f64, w: f64, h: f64, page_w: f64, staves: &[Staff]) -> &'static str {
+fn role_of(text: Option<&str>, x: f64, y: f64, w: f64, h: f64, page_w: f64, staves: &[Staff]) -> &'static str {
     let il = staves.first().map(|s| (s.bottom - s.top) / 4.0).unwrap_or(20.0);
     let first_top = staves.iter().map(|s| s.top).fold(f64::MAX, f64::min);
+    // Sprungtexte (D.C., Fine …) und Volta-Zahlen gehören zu den Takten, nicht zum Liedtext
+    if let Some(t) = text {
+        if crate::nav::nav_kind(t).is_some() && !staves.is_empty() && y < staves.iter().map(|s| s.bottom).fold(f64::MIN, f64::max) + 6.0 * il {
+            return "Nav";
+        }
+    }
     let last_bottom = staves.iter().map(|s| s.bottom).fold(f64::MIN, f64::max);
     // Strophen als Textblock unter den Noten (oder Seite ohne Noten)
     if staves.is_empty() || y > last_bottom + 6.0 * il {

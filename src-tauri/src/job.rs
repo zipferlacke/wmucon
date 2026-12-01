@@ -2,13 +2,10 @@
 //! Seite aufbereiten → Notenlinien → (Texte) → Symbole → Musik → Bericht + MusicXML.
 //! Danach können einzelne Bereiche mit einem Hinweis des Nutzers neu geprüft werden.
 
-use omr_core::omr::{OmrBook, OmrSheet, Stack, Staff, Symbol, System};
-use omr_core::report::{build_report, Report};
-use omr_engine::music::{infer_time, measure_status, to_musicxml, PageLayout, PageMusic, ScoreMeta};
-use omr_engine::ocr::{TextBox, TextLang};
-use omr_engine::recognize::recognize_with_text;
-use omr_engine::scale::Scale;
-use omr_engine::{analyze_page, rebuild, recheck_region, Hint, PageAnalysis, Region};
+use omr_core::report::Report;
+use omr_engine::ocr::TextLang;
+use omr_engine::session::{self, make_report, PageState};
+use omr_engine::{analyze_page, Hint, Region};
 use crate::i18n::{t2, tr};
 use rayon::prelude::*;
 use serde::Serialize;
@@ -25,25 +22,13 @@ pub struct Progress {
     pub log: Option<String>,
 }
 
-/// Zustand einer Seite (wird bei „Bereich prüfen“ verändert).
-#[derive(Clone)]
-pub struct PageState {
-    pub image: PathBuf,
-    pub width: u32,
-    pub height: u32,
-    pub scale: Option<Scale>,
-    pub staves: Vec<Staff>,
-    pub notes: Vec<String>,
-    pub texts: Vec<TextBox>,
-    pub symbols: Vec<Symbol>,
-    pub music: PageMusic,
-}
-
 #[derive(Clone)]
 pub struct JobInfo {
     pub dir: PathBuf,
     pub title: String,
     pub pages: Vec<PageState>,
+    /// aufbereitete Seitenbilder (PNG im Arbeitsordner)
+    pub images: Vec<PathBuf>,
     pub musicxml: Option<PathBuf>,
 }
 
@@ -70,6 +55,8 @@ pub struct Ctx<'a> {
     pub cache_dir: PathBuf,
     /// Texterkennung (bereits geladen) – `None` = ohne Texte
     pub ocr: Option<&'a omr_engine::ocr::Ocr>,
+    /// KI-Notenerkennung (bereits geladen) – `None` = nur klassisch
+    pub ai: Option<&'a omr_engine::ai::SegModel>,
     /// Sprache der Texte (`auto` = alle Zeichen, beide Schriften)
     pub text_lang: TextLang,
     pub cancel: &'a AtomicBool,
@@ -103,7 +90,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
     ctx.say("analyze", t2("Erkenne {} Seite(n) …", "Recognizing {} page(s) …", &[&n.to_string()]), Some(0.05));
 
     let done = AtomicUsize::new(0);
-    let pages: Vec<Result<PageState, String>> = sources
+    let pages: Vec<Result<(PageState, PathBuf), String>> = sources
         .par_iter()
         .enumerate()
         .map(|(i, src)| {
@@ -113,7 +100,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             let a = analyze_page(src).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
             let image = pages_dir.join(format!("page-{}.png", i + 1));
             a.image.save(&image).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
-            let state = recognize_page(&a, ctx.ocr, ctx.text_lang, image, a.notes.clone());
+            let state = session::recognize_page_ai(&a, ctx.ocr, ctx.text_lang, ctx.ai);
             let k = done.fetch_add(1, Ordering::SeqCst) + 1;
             let heads: usize = state.symbols.iter().filter(|s| s.kind == "head").count();
             (ctx.emit)(Progress {
@@ -132,74 +119,33 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
                     ],
                 )),
             });
-            Ok(state)
+            Ok((state, image))
         })
         .collect();
-    let pages: Vec<PageState> = pages.into_iter().collect::<Result<_, _>>()?;
+    let (pages, images): (Vec<PageState>, Vec<PathBuf>) = pages.into_iter().collect::<Result<Vec<_>, _>>()?.into_iter().unzip();
 
     let input_name = input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let title = pages
-        .iter()
-        .flat_map(|p| p.texts.iter())
-        .find(|t| t.role == "Title")
-        .map(|t| t.text.clone())
-        .unwrap_or_else(|| input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-    let mut job = JobInfo { dir, title, pages, musicxml: None };
+    let title = session::title_of(&pages).unwrap_or_else(|| input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    let mut job = JobInfo { dir, title, pages, images, musicxml: None };
     write_musicxml(&mut job);
 
     let result = AnalysisResult {
         job_id: job_id.clone(),
         input_name,
         report: make_report(&job.pages),
-        page_images: job.pages.iter().map(|p| Some(p.image.display().to_string())).collect(),
+        page_images: job.images.iter().map(|p| Some(p.display().to_string())).collect(),
         has_musicxml: job.musicxml.is_some(),
     };
     ctx.say("done", tr("Fertig.", "Done."), Some(1.0));
     Ok((job_id, job, result))
 }
 
-/// Texte lesen, Symbole und Musik erkennen.
-fn recognize_page(a: &PageAnalysis, ocr: Option<&omr_engine::ocr::Ocr>, lang: TextLang, image: PathBuf, notes: Vec<String>) -> PageState {
-    let texts = ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default();
-    let rec = recognize_with_text(a, &texts);
-    let (symbols, music) = match rec {
-        Some(r) => (r.symbols.overlay, r.music),
-        None => (vec![], PageMusic::default()),
-    };
-    PageState {
-        image,
-        width: a.image.width(),
-        height: a.image.height(),
-        scale: a.scale,
-        staves: a.staves.clone(),
-        notes,
-        texts,
-        symbols,
-        music,
-    }
-}
-
 /// MusicXML neu schreiben (nach dem Durchlauf und nach jeder Korrektur).
 pub fn write_musicxml(job: &mut JobInfo) {
-    let music: Vec<PageMusic> = job.pages.iter().map(|p| p.music.clone()).collect();
-    if music.iter().all(|m| m.systems.is_empty()) {
-        job.musicxml = None;
-        return;
-    }
-    let layout = job
-        .pages
-        .iter()
-        .map(|p| PageLayout {
-            width: p.width as f64,
-            height: p.height as f64,
-            interline: p.scale.map(|s| s.interline as f64).unwrap_or(20.0),
-            staves: &p.staves,
-            texts: &p.texts,
-        })
-        .collect();
-    let xml = to_musicxml(&music, &ScoreMeta { title: &job.title, layout });
-    let path = job.dir.join("noten.musicxml");
-    job.musicxml = std::fs::write(&path, xml).ok().map(|_| path);
+    job.musicxml = session::musicxml(&job.title, &job.pages).and_then(|xml| {
+        let path = job.dir.join("noten.musicxml");
+        std::fs::write(&path, xml).ok().map(|_| path)
+    });
 }
 
 /// „Schau hier nochmal“: Bereich mit Hinweis neu prüfen und die Seite neu erkennen.
@@ -212,163 +158,11 @@ pub fn recheck(
     lang: TextLang,
 ) -> Result<RecheckResult, String> {
     let st = job.pages.get(page).ok_or(tr("Seite gibt es nicht", "Page does not exist"))?.clone();
-    let mut staves = st.staves.clone();
-    let inside = |s: &Staff| {
-        let cx = (s.left + s.right) / 2.0;
-        let cy = (s.top + s.bottom) / 2.0;
-        cx >= region.x && cx <= region.x + region.w && cy >= region.y && cy <= region.y + region.h
-    };
-    let img = image::open(&st.image).map_err(|e| e.to_string())?.to_luma8();
-
-    let before = staves.len();
-    let mut scale = st.scale;
-    let (added, removed) = match hint {
-        Hint::Nothing => {
-            staves.retain(|s| !inside(s));
-            (0, before - staves.len())
-        }
-        Hint::Staff => {
-            let r = recheck_region(&img, region, hint, st.scale);
-            let overlaps = |a: &Staff, b: &Staff| {
-                let v = a.bottom.min(b.bottom) - a.top.max(b.top);
-                let h = a.right.min(b.right) - a.left.max(b.left);
-                v > 0.0 && h > 0.0
-            };
-            let mut removed = 0;
-            for f in &r.staves {
-                let len = staves.len();
-                staves.retain(|s| !overlaps(s, f));
-                removed += len - staves.len();
-            }
-            let added = r.staves.len();
-            staves.extend(r.staves);
-            if scale.is_none() {
-                scale = r.scale;
-            }
-            (added, removed)
-        }
-    };
-    staves.sort_by(|a, b| a.top.total_cmp(&b.top));
-    // Seite mit neuen Notenlinien komplett neu erkennen (Texte bleiben, OCR nur falls neu nötig)
-    let a = rebuild(img, scale, staves);
-    // Texte neu lesen (Rollen hängen von den Notenzeilen ab), dann Noten mit den Texten erkennen
-    let mut new_state = recognize_page(&a, ocr, lang, st.image.clone(), st.notes.clone());
-    if ocr.is_none() {
-        new_state.texts = st.texts;
-    }
+    let img = image::open(&job.images[page]).map_err(|e| e.to_string())?.to_luma8();
+    let (new_state, added, removed) = session::recheck_page(&st, img, region, hint, ocr, lang);
     job.pages[page] = new_state;
     write_musicxml(job);
     Ok(RecheckResult { report: make_report(&job.pages), added, removed })
-}
-
-/// Bericht für die Oberfläche aus dem aktuellen Seitenzustand bauen.
-pub fn make_report(pages: &[PageState]) -> Report {
-    let music: Vec<PageMusic> = pages.iter().map(|p| p.music.clone()).collect();
-    let time = infer_time(&music);
-
-    let book = OmrBook {
-        sheets: pages
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let mut staves = p.staves.clone();
-                for (k, s) in staves.iter_mut().enumerate() {
-                    s.id = k as i64 + 1;
-                }
-                // Systeme aus der Musik-Erkennung (sonst: jede Notenzeile allein)
-                let mut systems: Vec<System> = Vec::new();
-                if p.music.systems.is_empty() {
-                    for s in staves.iter_mut() {
-                        s.system_id = s.id;
-                        systems.push(System { id: s.id, staff_ids: vec![s.id], stacks: vec![], top: s.top, bottom: s.bottom });
-                    }
-                } else {
-                    for (si, sys) in p.music.systems.iter().enumerate() {
-                        let id = si as i64 + 1;
-                        for &k in &sys.staves {
-                            staves[k].system_id = id;
-                        }
-                        let top = sys.staves.iter().map(|&k| staves[k].top).fold(f64::MAX, f64::min);
-                        let bottom = sys.staves.iter().map(|&k| staves[k].bottom).fold(f64::MIN, f64::max);
-                        let stacks = sys
-                            .measures
-                            .iter()
-                            .map(|m| Stack { id: None, left: m.left, right: m.right, abnormal: false })
-                            .collect();
-                        systems.push(System {
-                            id,
-                            staff_ids: sys.staves.iter().map(|&k| k as i64 + 1).collect(),
-                            stacks,
-                            top,
-                            bottom,
-                        });
-                    }
-                }
-                let mut symbols = p.symbols.clone();
-                for (j, s) in symbols.iter_mut().enumerate() {
-                    s.id = j as i64 + 1;
-                }
-                for t in &p.texts {
-                    symbols.push(Symbol {
-                        id: symbols.len() as i64 + 1,
-                        kind: if t.role == "Lyrics" { "lyric-item".into() } else { "sentence".into() },
-                        shape: "TEXT".into(),
-                        category: "text",
-                        grade: Some(0.8),
-                        x: t.x,
-                        y: t.y,
-                        w: t.w,
-                        h: t.h,
-                        text: Some(t.text.clone()),
-                        role: Some(t.role.to_string()),
-                        ..Default::default()
-                    });
-                }
-                OmrSheet {
-                    number: i as u32 + 1,
-                    width: p.width,
-                    height: p.height,
-                    interline: p.scale.map(|s| s.interline.round() as i64),
-                    staves,
-                    systems,
-                    symbols,
-                    image_kind: Some("gray".into()),
-                    image_png: None,
-                }
-            })
-            .collect(),
-    };
-    let mut report = build_report(book, None, vec![]);
-
-    // Takt-Ampel: passt die Taktlänge zur (erkannten) Taktart?
-    let (mut agree, mut partial, mut differ) = (0, 0, 0);
-    for (page, state) in report.pages.iter_mut().zip(pages) {
-        let measures: Vec<_> = state.music.systems.iter().flat_map(|s| s.measures.iter()).collect();
-        if measures.len() == page.measures.len() {
-            let mut number = 0;
-            for (mb, m) in page.measures.iter_mut().zip(measures) {
-                number += 1;
-                let (status, share) = measure_status(m, time);
-                mb.status = status;
-                mb.agreement = share;
-                mb.number = Some(number.to_string());
-                match status {
-                    "agree" => agree += 1,
-                    "partial" => partial += 1,
-                    "differ" => differ += 1,
-                    _ => {}
-                }
-            }
-        }
-        page.warnings.splice(0..0, state.notes.iter().cloned());
-    }
-    report.summary.agree = agree;
-    report.summary.partial = partial;
-    report.summary.differ = differ;
-    if let Some((b, t)) = time {
-        report.warnings.push(t2("Taktart erkannt: {}/{}.", "Time signature: {}/{}.", &[&b.to_string(), &t.to_string()]));
-    }
-    report
 }
 
 #[cfg(test)]
@@ -386,7 +180,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let events = Mutex::new(Vec::<Progress>::new());
         let emit = |p: Progress| events.lock().unwrap().push(p);
-        let ctx = Ctx { cache_dir: tmp.clone(), ocr: None, text_lang: TextLang::Auto, cancel: &cancel, emit: &emit };
+        let ctx = Ctx { cache_dir: tmp.clone(), ocr: None, ai: None, text_lang: TextLang::Auto, cancel: &cancel, emit: &emit };
 
         let (_, mut job, res) = run(&ctx, &fixture("score1.pdf")).expect("Durchlauf");
         let p = &res.report.pages[0];

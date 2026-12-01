@@ -2,7 +2,8 @@
 //! geprüft und im App-Datenordner abgelegt. Weitere Quellen (z. B. GitHub-Releases des
 //! WMucon-Repos) einfach in `urls` ergänzen – es wird die erste funktionierende genommen.
 //!
-//! Modelle: PaddleOCR (Apache-2.0), als ONNX von RapidOCR bereitgestellt.
+//! Modelle: PaddleOCR (Apache-2.0), als ONNX von RapidOCR bereitgestellt; Noten-Segmentierung aus
+//! oemer (MIT).
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -57,11 +58,21 @@ pub const CYRILLIC: [ModelFile; 2] = [
     },
 ];
 
+/// KI-Segmentierung der Noten (oemer, MIT-Lizenz): Notenköpfe, Hälse, Schlüssel auf echten Scans
+pub const AI: [ModelFile; 1] = [ModelFile {
+    file: "oemer_seg_net.onnx",
+    label: "Notenerkennung (KI)",
+    label_en: "Music recognition (AI)",
+    urls: &["https://github.com/BreezeWhite/oemer/releases/download/checkpoints/2nd_model.onnx"],
+    sha256: Some("ed2e1a86ea75712ee6cdc740e96f7a36753543cf9bb980227c071c9256d9d82e"),
+}];
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelStatus {
     pub latin_ready: bool,
     pub cyrillic_ready: bool,
+    pub ai_ready: bool,
     pub dir: String,
 }
 
@@ -74,6 +85,7 @@ pub fn status(data_dir: &Path) -> ModelStatus {
     ModelStatus {
         latin_ready: LATIN.iter().all(|m| d.join(m.file).is_file()),
         cyrillic_ready: CYRILLIC.iter().all(|m| d.join(m.file).is_file()),
+        ai_ready: AI.iter().all(|m| d.join(m.file).is_file()),
         dir: d.display().to_string(),
     }
 }
