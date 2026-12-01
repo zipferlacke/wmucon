@@ -187,14 +187,16 @@ jobs:
           arch: ${{ matrix.arch }}
           cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
 
-  # Die Erkennung als WebAssembly: Ordner mit index.html, logo.svg und pkg/ —
-  # einfach auf den eigenen Webspace hochladen (.wasm als application/wasm ausliefern).
+  # Browser-Version: dieselbe Oberfläche wie die App, die Erkennung als WebAssembly, dazu die
+  # Modelle für die Texterkennung. Ergebnis: wmucon-web.zip – auf dem Webspace entpacken, fertig.
   web:
     name: Web
     needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/wuefl-libs
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -208,11 +210,7 @@ jobs:
         run: curl -sSf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh
 
       - name: Bauen
-        run: |
-          wasm-pack build crates/omr-web --release --target web --out-dir ../../web/pkg
-          cp src/logo.svg web/logo.svg
-          rm -f web/pkg/.gitignore web/pkg/package.json web/pkg/README.md
-          cd web && zip -qr ../wmucon-web.zip .
+        run: tools/build-web.sh dist-web
 
       - uses: actions/upload-artifact@v4
         with:

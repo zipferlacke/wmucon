@@ -57,3 +57,39 @@ fn musicxml_roundtrip() {
     assert!(notes > 60);
     std::fs::write(std::env::temp_dir().join("wmucon-test.musicxml"), xml).unwrap();
 }
+
+/// Sechzehntel, kurze Pausen, Wiederholungen, Volten, Segno/Coda, Faulenzer (Texte wie D.S. brauchen die Texterkennung)
+fn marks(img: &str, json: &str) -> (usize, usize, usize) {
+    let s = eval_common::evaluate_paths(&fixture(img), &fixture(json));
+    (s.marks_truth, s.marks_ok, s.marks_found)
+}
+
+#[test]
+fn sixteenths_and_repeats() {
+    assert!(rate("score4_volta.pdf", "score4_volta.json") >= 0.95);
+    assert!(rate("score5_segno.pdf", "score5_segno.json") >= 0.95);
+    assert!(rate("score6_repeat.pdf", "score6_repeat.json") >= 0.95);
+    assert!(rate("score4_volta_scan.jpg", "score4_volta.json") >= 0.85);
+    // Wiederholungen + Volten vollständig, ohne Fehlalarme
+    let (t, ok, found) = marks("score4_volta.pdf", "score4_volta.json");
+    assert_eq!((ok, found), (t, t));
+    let (t, ok, found) = marks("score6_repeat.pdf", "score6_repeat.json");
+    assert_eq!((ok, found), (t, t));
+    // Segno, Coda und Faulenzer (ohne Texterkennung fehlen nur „To Coda“ und „D.S. al Coda“)
+    let (_, ok, found) = marks("score5_segno.pdf", "score5_segno.json");
+    assert_eq!((ok, found), (3, 3));
+}
+
+#[test]
+fn musicxml_repeats() {
+    use omr_engine::music::{to_musicxml, PageLayout, ScoreMeta};
+    let pages = omr_engine::input::load(&fixture("score4_volta.pdf")).unwrap();
+    let a = omr_engine::page::analyze_page(&pages[0]).unwrap();
+    let r = omr_engine::recognize::recognize(&a).unwrap();
+    let layout = vec![PageLayout { width: a.image.width() as f64, height: a.image.height() as f64, interline: a.scale.unwrap().interline as f64, staves: &a.staves, texts: &[] }];
+    let xml = to_musicxml(&[r.music.clone()], &ScoreMeta { title: "Volta", layout });
+    assert!(xml.contains("<repeat direction=\"forward\"/>") && xml.contains("<repeat direction=\"backward\"/>"));
+    assert!(xml.contains("<ending number=\"1\" type=\"start\">") && xml.contains("<ending number=\"2\" type=\"start\">"));
+    assert!(xml.contains("<type>16th</type>"));
+    omr_core::musicxml::parse_musicxml(xml.as_bytes()).expect("gültiges MusicXML");
+}

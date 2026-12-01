@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Baut die Browser-Version von WMucon: dieselbe Oberfläche wie die App (src/), die Erkennung
+# als WebAssembly (crates/omr-web) und die Modelle für die Texterkennung.
+#
+#   tools/build-web.sh [ausgabe-ordner]          (Standard: dist-web, dazu wmucon-web.zip)
+#
+# Ergebnis einfach auf einen Webspace entpacken – statisches Hosting reicht. Der Server muss
+# .wasm als application/wasm ausliefern (bei Apache erledigt das die mitgelieferte .htaccess).
+#
+# Benötigt: Rust mit Ziel wasm32-unknown-unknown, wasm-pack, curl, sha256sum, zip.
+# SKIP_MODELS=1 lässt die Texterkennungs-Modelle weg (Noten werden trotzdem erkannt).
+# wuefl-libs: liegt sie unter src/libs/wuefl-libs, wird sie mitkopiert.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=$(realpath -m "${1:-$root/dist-web}")
+rm -rf "$out"
+mkdir -p "$out"
+
+# 1. Oberfläche (genau die der App)
+cp -rL "$root/src/." "$out/"
+
+# 2. Erkennung als WebAssembly (SIMD für die Texterkennung)
+RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
+  wasm-pack build "$root/crates/omr-web" --release --target web --out-dir "$out/pkg" 2>&1 | grep -v "^\[INFO\]" || true
+test -f "$out/pkg/omr_web_bg.wasm" || { echo "WebAssembly-Bau fehlgeschlagen" >&2; exit 1; }
+rm -f "$out/pkg/.gitignore" "$out/pkg/package.json" "$out/pkg/README.md"
+
+# 3. Modelle für die Texterkennung (mit Prüfsumme)
+if [ -z "${SKIP_MODELS:-}" ]; then
+  mkdir -p "$out/models"
+  base=https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0
+  get() { # datei url sha256|-
+    curl -fsSL --retry 3 -o "$out/models/$1" "$2"
+    if [ "$3" != "-" ]; then echo "$3  $out/models/$1" | sha256sum -c --quiet; fi
+  }
+  get PP-OCRv6_det_small.onnx "$base/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx" 090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f
+  get PP-OCRv6_rec_small.onnx "$base/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx" 6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884
+  get eslav_PP-OCRv5_rec_mobile.onnx "$base/onnx/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile.onnx" 08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab
+  get ppocrv5_eslav_dict.txt "$base/paddle/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile/ppocrv5_eslav_dict.txt" -
+fi
+
+# 4. Server-Einstellungen für Apache (MIME-Typ, Zwischenspeicher)
+cat > "$out/.htaccess" <<'HT'
+AddType application/wasm .wasm
+AddType application/octet-stream .onnx
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType application/octet-stream "access plus 30 days"
+</IfModule>
+HT
+
+(cd "$out" && rm -f ../wmucon-web.zip && zip -qr ../wmucon-web.zip . && echo "Fertig: $out und $(dirname "$out")/wmucon-web.zip")

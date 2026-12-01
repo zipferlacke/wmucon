@@ -15,7 +15,7 @@
       <img src="logo.svg" alt="" width="28" height="28">
       <strong>WMucon</strong>
     </div>
-    <nav class="engines" id="engines">
+    <nav class="engines" id="engines" data-desktop-only>
       <span class="chip" data-state="ok" data-i18n="app.recognitionBuiltin" data-i18n-title="app.recognitionBuiltinTitle">Erkennung eingebaut</span>
       <span class="chip" data-engine="musescore">MuseScore</span>
     </nav>
@@ -128,7 +128,7 @@
           <summary class="btn-ghost"><span class="material-symbols-rounded" aria-hidden="true">download</span><span data-i18n="toolbar.export">Export</span></summary>
           <div class="menu-list">
             <button type="button" data-export="musicxml" data-i18n="export.musicxml">MusicXML speichern …</button>
-            <button type="button" data-export="folder" data-i18n="export.folder">Arbeitsordner öffnen</button>
+            <button type="button" data-export="folder" data-desktop-only data-i18n="export.folder">Arbeitsordner öffnen</button>
           </div>
         </details>
       </div>
@@ -165,8 +165,8 @@
         <span data-i18n="settings.cyrillic"></span>
       </label>
       <small id="model-status" class="muted"></small>
-      <p class="muted small" data-i18n="settings.musescoreHint"></p>
-      <label>
+      <p class="muted small" data-desktop-only data-i18n="settings.musescoreHint"></p>
+      <label data-desktop-only>
         <span>MuseScore</span>
         <span class="path-row">
           <input type="text" name="musescorePath" data-i18n-placeholder="settings.musescorePlaceholder">

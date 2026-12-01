@@ -1,72 +1,63 @@
-//! WMucon im Browser. Dieselbe Erkennung wie in der App, nur ohne Dateisystem:
-//! Datei als Bytes rein, Overlay-Daten (JSON), Seitenbild (PNG) und MusicXML raus.
+//! WMucon im Browser: dieselbe Erkennung wie in der App, als WebAssembly. Die Oberfläche der App
+//! (src/) ruft statt der Tauri-Befehle diese Funktionen auf (über einen Web Worker, siehe
+//! src/js/worker.js). Alles bleibt im Browser – keine Datei verlässt den Rechner.
 //!
 //! ```js
 //! import init, { Session } from './pkg/omr_web.js';
 //! await init();
-//! const s = new Session(new Uint8Array(await file.arrayBuffer()));
-//! for (let i = 0; i < s.pageCount(); i++) { const page = JSON.parse(s.analyze(i)); … }
-//! const xml = s.musicxml('Titel');
+//! const s = new Session(bytes, 'lied.pdf');
+//! for (let i = 0; i < s.pageCount(); i++) s.analyze(i);
+//! const result = JSON.parse(s.result());   // Bericht wie AnalysisResult der App
 //! ```
-use std::io::Cursor;
-
-use omr_core::omr::{Staff, Symbol};
+use image::GrayImage;
 use omr_engine::input::{load_bytes, PageSource};
-use omr_engine::music::{to_musicxml, PageLayout, PageMusic, ScoreMeta};
-use omr_engine::ocr::{Ocr, TextBox, TextLang};
+use omr_engine::ocr::{Ocr, TextLang};
 use omr_engine::page::analyze_page;
-use omr_engine::recognize::recognize_with_text;
+use omr_engine::session::{self, PageState};
+use omr_engine::{Hint, Region};
 use serde::Serialize;
+use std::io::Cursor;
 use wasm_bindgen::prelude::*;
 
-struct Page {
-    width: u32,
-    height: u32,
-    interline: f64,
-    png: Vec<u8>,
-    staves: Vec<Staff>,
-    texts: Vec<TextBox>,
-    music: PageMusic,
+fn js_err(e: impl std::fmt::Display) -> JsError {
+    JsError::new(&e.to_string())
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PageJson<'a> {
-    width: u32,
-    height: u32,
-    interline: f64,
-    staves: &'a [Staff],
-    symbols: &'a [Symbol],
-    texts: Vec<TextJson<'a>>,
-    notes: &'a [String],
+struct ResultJson {
+    job_id: String,
+    input_name: String,
+    report: omr_core::report::Report,
+    has_musicxml: bool,
 }
 
 #[derive(Serialize)]
-struct TextJson<'a> {
-    text: &'a str,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    role: String,
+#[serde(rename_all = "camelCase")]
+struct RecheckJson {
+    report: omr_core::report::Report,
+    added: usize,
+    removed: usize,
 }
 
 #[wasm_bindgen]
 pub struct Session {
+    name: String,
     sources: Vec<PageSource>,
-    pages: Vec<Option<Page>>,
+    images: Vec<Option<GrayImage>>,
+    pages: Vec<Option<PageState>>,
     ocr: Option<Ocr>,
     lang: TextLang,
 }
 
 #[wasm_bindgen]
 impl Session {
-    /// PDF oder Bild (PNG, JPEG, TIFF, WebP …) als Bytes.
+    /// PDF oder Bild (PNG, JPEG, TIFF, WebP …) als Bytes, dazu der Dateiname.
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: Vec<u8>) -> Result<Session, JsError> {
-        let sources = load_bytes(bytes).map_err(|e| JsError::new(&e.to_string()))?;
-        let pages = sources.iter().map(|_| None).collect();
-        Ok(Session { sources, pages, ocr: None, lang: TextLang::Auto })
+    pub fn new(bytes: Vec<u8>, name: String) -> Result<Session, JsError> {
+        let sources = load_bytes(bytes).map_err(js_err)?;
+        let n = sources.len();
+        Ok(Session { name, sources, images: vec![None; n], pages: vec![None; n], ocr: None, lang: TextLang::Auto })
     }
 
     #[wasm_bindgen(js_name = pageCount)]
@@ -74,11 +65,16 @@ impl Session {
         self.sources.len()
     }
 
-    /// Texterkennung aktivieren (ONNX-Modelle per `fetch` geladen). `cyrillic`/`dict` optional.
+    /// Sprache der Meldungen: `de`, `en` oder `auto` (mit Browsersprache).
+    #[wasm_bindgen(js_name = setUiLanguage)]
+    pub fn set_ui_language(&self, lang: &str, browser: &str) {
+        omr_core::i18n::set(lang, browser);
+    }
+
+    /// Texterkennung aktivieren (ONNX-Modelle, per `fetch` geladen). Kyrillisch optional.
     #[wasm_bindgen(js_name = loadOcr)]
     pub fn load_ocr(&mut self, det: Vec<u8>, latin: Vec<u8>, cyrillic: Option<Vec<u8>>, dict: Option<String>) -> Result<(), JsError> {
-        let ocr = Ocr::from_bytes(det, latin, cyrillic.map(|m| (m, dict))).map_err(|e| JsError::new(&e.to_string()))?;
-        self.ocr = Some(ocr);
+        self.ocr = Some(Ocr::from_bytes(det, latin, cyrillic.map(|m| (m, dict))).map_err(js_err)?);
         Ok(())
     }
 
@@ -88,66 +84,70 @@ impl Session {
         self.lang = TextLang::parse(lang);
     }
 
-    /// Seite erkennen → JSON mit Notenzeilen, Symbolen (Overlay) und Texten.
+    /// Eine Seite erkennen. Liefert eine Zeile fürs Protokoll.
     pub fn analyze(&mut self, index: usize) -> Result<String, JsError> {
-        let src = self.sources.get(index).ok_or_else(|| JsError::new("Seite gibt es nicht"))?;
-        let a = analyze_page(src).map_err(|e| JsError::new(&e.to_string()))?;
-        let texts = self.ocr.as_ref().map(|o| o.read_lang(&a.image, &a.staves, self.lang)).unwrap_or_default();
-        let rec = recognize_with_text(&a, &texts);
-        let mut png = Vec::new();
-        a.image
-            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
-            .map_err(|e| JsError::new(&e.to_string()))?;
-        let symbols = rec.as_ref().map(|r| r.symbols.overlay.clone()).unwrap_or_default();
-        let page = Page {
-            width: a.image.width(),
-            height: a.image.height(),
-            interline: a.scale.map(|s| s.interline as f64).unwrap_or(20.0),
-            png,
-            staves: a.staves.clone(),
-            texts,
-            music: rec.map(|r| r.music).unwrap_or_default(),
-        };
-        let json = serde_json::to_string(&PageJson {
-            width: page.width,
-            height: page.height,
-            interline: page.interline,
-            staves: &page.staves,
-            symbols: &symbols,
-            texts: page
-                .texts
-                .iter()
-                .map(|t| TextJson { text: &t.text, x: t.x, y: t.y, w: t.w, h: t.h, role: format!("{:?}", t.role) })
-                .collect(),
-            notes: &a.notes,
-        })?;
-        self.pages[index] = Some(page);
-        Ok(json)
+        let src = self.sources.get(index).ok_or_else(|| js_err("Seite gibt es nicht"))?;
+        let a = analyze_page(src).map_err(js_err)?;
+        let st = session::recognize_page(&a, self.ocr.as_ref(), self.lang);
+        let heads = st.symbols.iter().filter(|s| s.kind == "head").count();
+        let log = omr_core::i18n::t2(
+            "Seite {}: {} Notenzeile(n), {} Noten, {} Textzeile(n){}",
+            "Page {}: {} staves, {} notes, {} text line(s){}",
+            &[
+                &(index + 1).to_string(),
+                &st.staves.len().to_string(),
+                &heads.to_string(),
+                &st.texts.len().to_string(),
+                &if st.notes.is_empty() { String::new() } else { format!(" – {}", st.notes.join(" ")) },
+            ],
+        );
+        self.images[index] = Some(a.image);
+        self.pages[index] = Some(st);
+        Ok(log)
     }
 
-    /// Aufbereitetes Seitenbild (PNG) – alle Koordinaten aus `analyze` beziehen sich darauf.
+    fn done(&self) -> Vec<PageState> {
+        self.pages.iter().flatten().cloned().collect()
+    }
+
+    fn title(&self) -> String {
+        session::title_of(&self.done()).unwrap_or_else(|| self.name.rsplit_once('.').map(|p| p.0.to_string()).unwrap_or(self.name.clone()))
+    }
+
+    /// Ergebnis wie in der App (`AnalysisResult` ohne Seitenbilder) als JSON.
+    pub fn result(&self) -> Result<String, JsError> {
+        let pages = self.done();
+        let r = ResultJson {
+            job_id: "web".into(),
+            input_name: self.name.clone(),
+            has_musicxml: pages.iter().any(|p| !p.music.systems.is_empty()),
+            report: session::make_report(&pages),
+        };
+        serde_json::to_string(&r).map_err(js_err)
+    }
+
+    /// Aufbereitetes Seitenbild (PNG) – alle Koordinaten im Bericht beziehen sich darauf.
     #[wasm_bindgen(js_name = pagePng)]
     pub fn page_png(&self, index: usize) -> Option<Vec<u8>> {
-        self.pages.get(index)?.as_ref().map(|p| p.png.clone())
+        let img = self.images.get(index)?.as_ref()?;
+        let mut png = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+        Some(png)
     }
 
-    /// MusicXML aller bisher erkannten Seiten.
-    pub fn musicxml(&self, title: &str) -> Option<String> {
-        let done: Vec<&Page> = self.pages.iter().flatten().collect();
-        if done.iter().all(|p| p.music.systems.is_empty()) {
-            return None;
-        }
-        let music: Vec<PageMusic> = done.iter().map(|p| p.music.clone()).collect();
-        let layout = done
-            .iter()
-            .map(|p| PageLayout {
-                width: p.width as f64,
-                height: p.height as f64,
-                interline: p.interline,
-                staves: &p.staves,
-                texts: &p.texts,
-            })
-            .collect();
-        Some(to_musicxml(&music, &ScoreMeta { title, layout }))
+    /// „Bereich prüfen“: `hint` = `staff` (hier ist eine Notenzeile) oder `nothing` (hier ist nichts).
+    pub fn recheck(&mut self, page: usize, x: f64, y: f64, w: f64, h: f64, hint: &str) -> Result<String, JsError> {
+        let st = self.pages.get(page).and_then(|p| p.clone()).ok_or_else(|| js_err("Seite gibt es nicht"))?;
+        let img = self.images[page].clone().ok_or_else(|| js_err("Seitenbild fehlt"))?;
+        let hint = if hint == "nothing" { Hint::Nothing } else { Hint::Staff };
+        let (new_state, added, removed) = session::recheck_page(&st, img, Region { x, y, w, h }, hint, self.ocr.as_ref(), self.lang);
+        self.pages[page] = Some(new_state);
+        let r = RecheckJson { report: session::make_report(&self.done()), added, removed };
+        serde_json::to_string(&r).map_err(js_err)
+    }
+
+    /// MusicXML aller erkannten Seiten.
+    pub fn musicxml(&self) -> Option<String> {
+        session::musicxml(&self.title(), &self.done())
     }
 }

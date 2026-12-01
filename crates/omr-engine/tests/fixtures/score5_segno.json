@@ -1,0 +1,922 @@
+{
+ "title": "Kleines Menuett",
+ "beats": 4,
+ "key": -1,
+ "lang": "fr",
+ "systems": [
+  {
+   "clefs": [
+    "treble"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "r",
+       "dur": 0.5
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "\u00e7a",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        -3
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "No\u00ebl",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "est",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        6
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "\u00e7a",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "No\u00ebl",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "fe",
+        "syl": "begin"
+       }
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "n\u00ea",
+        "syl": "middle"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "tre",
+        "syl": "end"
+       }
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    120
+   ],
+   "kind": "single",
+   "marks": [
+    [
+     1,
+     "segno"
+    ]
+   ]
+  },
+  {
+   "clefs": [
+    "treble",
+    "bass"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 3.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 1.0,
+       "acc": [
+        "flat"
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 2.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        8,
+        10
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 2.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        8,
+        10
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        -1
+       ],
+       "dur": 3.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        0,
+        2
+       ],
+       "dur": 2.0,
+       "acc": [
+        null,
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "r",
+       "dur": 1.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 2.0,
+       "acc": [
+        "natural"
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 0.5
+      },
+      {
+       "t": "n",
+       "steps": [
+        6
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "r",
+       "dur": 1.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 2.0,
+       "acc": [
+        "natural"
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 0.5
+      },
+      {
+       "t": "n",
+       "steps": [
+        6
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 1.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 0.25
+      },
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "r",
+       "dur": 0.5
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ]
+      },
+      {
+       "t": "n",
+       "steps": [
+        0,
+        2
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        null
+       ]
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    264.0,
+    342.0
+   ],
+   "kind": "grand",
+   "marks": [
+    [
+     0,
+     "tocoda"
+    ],
+    [
+     2,
+     "simile"
+    ]
+   ]
+  },
+  {
+   "clefs": [
+    "treble",
+    "treble"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "r",
+       "dur": 1.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 0.75,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "chan",
+        "syl": "begin"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "t\u00e9",
+        "syl": "end"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 1.5,
+       "acc": [
+        "sharp"
+       ],
+       "lyric": {
+        "text": "est",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 0.5,
+       "acc": [
+        "natural"
+       ],
+       "lyric": {
+        "text": "\u00e7a",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "c\u0153ur",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "chan",
+        "syl": "begin"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        9
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "t\u00e9",
+        "syl": "end"
+       }
+      },
+      {
+       "t": "r",
+       "dur": 0.25
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "fe",
+        "syl": "begin"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "n\u00ea",
+        "syl": "middle"
+       }
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 0.75,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "tr\u00e8s",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        0
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "fe",
+        "syl": "begin"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        8
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "n\u00ea",
+        "syl": "middle"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 1.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "tre",
+        "syl": "end"
+       }
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "tr\u00e8s",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        7
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "tr\u00e8s",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 0.25,
+       "acc": [
+        "flat"
+       ],
+       "lyric": {
+        "text": "\u00e7a",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        3
+       ],
+       "dur": 0.25,
+       "acc": [
+        "sharp"
+       ],
+       "lyric": {
+        "text": "O\u00f9",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        3
+       ],
+       "dur": 3.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "bien",
+        "syl": "single"
+       }
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    466.0,
+    556.0
+   ],
+   "kind": "choir",
+   "marks": []
+  },
+  {
+   "clefs": [
+    "treble"
+   ],
+   "staves": [
+    [
+     [
+      {
+       "t": "r",
+       "dur": 1.0
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 1.5,
+       "acc": [
+        "natural"
+       ],
+       "lyric": {
+        "text": "tre",
+        "syl": "end"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        -3
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "chan",
+        "syl": "begin"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        3
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "t\u00e9",
+        "syl": "end"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        1
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "c\u0153ur",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        2
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "O\u00f9",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        5
+       ],
+       "dur": 0.25,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "chan",
+        "syl": "begin"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        0,
+        2
+       ],
+       "dur": 1.0,
+       "acc": [
+        null,
+        null
+       ],
+       "lyric": {
+        "text": "t\u00e9",
+        "syl": "end"
+       }
+      }
+     ],
+     [
+      {
+       "t": "n",
+       "steps": [
+        4
+       ],
+       "dur": 1.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "est",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        -2
+       ],
+       "dur": 0.5,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "bien",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "n",
+       "steps": [
+        -3
+       ],
+       "dur": 2.0,
+       "acc": [
+        null
+       ],
+       "lyric": {
+        "text": "bien",
+        "syl": "single"
+       }
+      },
+      {
+       "t": "r",
+       "dur": 1.0
+      }
+     ]
+    ]
+   ],
+   "tops": [
+    700.0
+   ],
+   "kind": "single",
+   "marks": [
+    [
+     0,
+     "ds"
+    ],
+    [
+     1,
+     "coda"
+    ]
+   ]
+  }
+ ],
+ "form": "ds"
+}

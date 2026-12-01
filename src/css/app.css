@@ -901,3 +901,8 @@
     }
   }
 }
+
+/* Browser-Version: Dinge, die nur die App kann (Programme starten, Ordner öffnen) */
+.is-web [data-desktop-only] {
+  display: none !important;
+}

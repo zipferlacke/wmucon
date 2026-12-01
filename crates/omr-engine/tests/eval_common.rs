@@ -67,6 +67,12 @@ pub struct Score {
     pub systems_ok: bool,
     pub lyr_truth: usize,
     pub lyr_ok: usize,
+    /// Wiederholungen/Sprünge (rep_start, ending1, segno, dc …): soll / richtig / gefunden
+    pub marks_truth: usize,
+    pub marks_ok: usize,
+    pub marks_found: usize,
+    /// nach Notenwert: (Dauer in 16teln, soll, richtig gefunden)
+    pub by_dur: Vec<(i64, usize, usize)>,
 }
 
 /// Texterkennung laden, falls WMUCON_MODELS auf einen Ordner mit den Modellen zeigt.
@@ -114,7 +120,24 @@ pub fn evaluate_paths(img: &Path, json: &Path) -> Score {
     let sys_sizes: Vec<usize> = r.music.systems.iter().map(|s| s.staves.len()).collect();
     let truth_sizes: Vec<usize> = truth["systems"].as_array().unwrap().iter().map(|s| s["staves"].as_array().unwrap().len()).collect();
 
-    let mut sc = Score { truth: 0, found: 0, full: 0, pitch: 0, systems_ok: sys_sizes == truth_sizes, lyr_truth: 0, lyr_ok: 0 };
+    let mut sc = Score {
+        truth: 0, found: 0, full: 0, pitch: 0, systems_ok: sys_sizes == truth_sizes, lyr_truth: 0, lyr_ok: 0,
+        marks_truth: 0, marks_ok: 0, marks_found: 0, by_dur: vec![],
+    };
+    // Wiederholungen/Sprünge je System vergleichen
+    for (si, sys) in truth["systems"].as_array().unwrap().iter().enumerate() {
+        let t: Vec<(i64, String)> = sys["marks"].as_array().map(|v| v.iter().map(|m| (m[0].as_i64().unwrap(), m[1].as_str().unwrap().to_string())).collect()).unwrap_or_default();
+        let d: Vec<(i64, String)> = r.music.systems.get(si).map(|s| {
+            s.measures.iter().enumerate().flat_map(|(mi, m)| m.marks.iter().map(move |k| (mi as i64, k.to_string()))).collect()
+        }).unwrap_or_default();
+        sc.marks_truth += t.len();
+        sc.marks_found += d.len();
+        let ok = t.iter().filter(|x| d.contains(x)).count();
+        sc.marks_ok += ok;
+        if std::env::var("OMR_DIFF").is_ok() && (ok < t.len() || d.len() > ok) {
+            eprintln!("  Zeichen System {si}: soll {t:?}\n                   ist  {d:?}");
+        }
+    }
     // Liedtext: pro Notenzeile die Silbenfolge der Noten vergleichen
     let mut det_lyr: Vec<Vec<String>> = vec![vec![]; a.staves.len()];
     for sys in &r.music.systems {
@@ -172,6 +195,20 @@ pub fn evaluate_paths(img: &Path, json: &Path) -> Score {
         sc.truth += t.len();
         sc.found += d.len();
         sc.full += lcs(&t, &d);
+        // nach Notenwert: pro Takt die gefundenen Ereignisse gleicher Dauer zählen (Mehrfachmenge)
+        for (mi, tm) in tmeas.iter().enumerate() {
+            let mut dm: Vec<Tok> = dmeas.get(mi).cloned().unwrap_or_default();
+            for tok in tm {
+                let hit = dm.iter().position(|x| x == tok);
+                if let Some(i) = hit {
+                    dm.remove(i);
+                }
+                match sc.by_dur.iter_mut().find(|e| e.0 == tok.1) {
+                    Some(e) => { e.1 += 1; e.2 += hit.is_some() as usize; }
+                    None => sc.by_dur.push((tok.1, 1, hit.is_some() as usize)),
+                }
+            }
+        }
         let tp: Vec<_> = t.iter().map(|x| x.0.clone()).collect();
         let dp: Vec<_> = d.iter().map(|x| x.0.clone()).collect();
         sc.pitch += lcs(&tp, &dp);

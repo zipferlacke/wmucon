@@ -5,12 +5,16 @@ Ausgabe: <name>.svg und <name>.json (Lösung). Mit rsvg-convert wird daraus PNG/
 
 Inhalt: Titel, Tempo-Text, Systeme mit Violin- oder Klaviersystem (Violin + Bass),
 Tonart (0/1 Kreuz/1 Be), Taktart 3/4 oder 4/4, Noten (ganze, halbe, punktierte, Viertel,
-Achtel mit Fähnchen oder Balken), Akkorde, Vorzeichen, Pausen, Hilfslinien, Liedtext.
+Achtel und Sechzehntel mit Fähnchen oder Balken), Akkorde, Vorzeichen, Pausen (bis Sechzehntel),
+Hilfslinien, Liedtext, Wiederholungen, Volten (1./2. Klammer), Segno/Coda, D.C./D.S./Fine/To Coda,
+Faulenzer (Takt wiederholen).
 
 Lösung pro System → Notenzeile → Takt → Ereignisse:
   {"t": "n", "steps": [s, ...], "dur": 1.0, "acc": [null|"sharp"|"flat"|"natural", ...]}
   {"t": "r", "dur": 1.0}
 `steps` = Position in halben Linienabständen, 0 = unterste Linie, 8 = oberste Linie.
+Pro System zusätzlich "marks": [[takt, "rep_start"|"rep_end"|"ending1"|"ending2"|"segno"|"coda"|
+"fine"|"dc"|"ds"|"tocoda"|"simile"], ...] (Takt = Index im System).
 """
 import json
 import random
@@ -48,6 +52,9 @@ def main(seed: int, name: str):
     # jede Stimme (1./2. Notenzeile eines Systems) hat ihren eigenen, fortlaufenden Text
     lyr = [Lyrics(WORDS[lang], rnd), Lyrics(WORDS[lang], rnd)]
 
+    # Form der Seite: Wiederholung, Volten, Da capo oder Dal segno
+    form = rnd.choice(["repeat", "volta", "dc", "ds"])
+    truth["form"] = form
     y = 120
     sysno = 0
     while y < H - 120:
@@ -60,16 +67,58 @@ def main(seed: int, name: str):
             clefs, tops = ["treble"], [y]
         if tops[-1] + 4 * IL > H - 60:
             break
-        sys_truth = {"clefs": clefs, "staves": [[] for _ in clefs], "tops": tops, "kind": kind}
-        draw_staves(add, tops, kind, clefs, key, beats, sysno == 0, rnd, sys_truth, lyr if kind != "grand" else None)
-        truth["systems"].append(sys_truth)
-        y = tops[-1] + 4 * IL + (110 if kind != "grand" else 90)
+        sys_truth = {"clefs": clefs, "staves": [[] for _ in clefs], "tops": tops, "kind": kind, "marks": []}
+        truth["systems"].append((tops, kind, clefs, sys_truth))
+        y = tops[-1] + 4 * IL + (120 if kind != "grand" else 100)
         sysno += 1
+    systems = truth["systems"]
+    truth["systems"] = []
+    for si, (tops, kind, clefs, sys_truth) in enumerate(systems):
+        n_meas = 2 if kind != "grand" else 4
+        plan = plan_marks(form, si, len(systems), n_meas, rnd, kind)
+        draw_staves(add, tops, kind, clefs, key, beats, si == 0, rnd, sys_truth, lyr if kind != "grand" else None, plan)
+        truth["systems"].append(sys_truth)
     add("</svg>")
     with open(name + ".svg", "w") as f:
         f.write("".join(o))
     with open(name + ".json", "w") as f:
         json.dump(truth, f, indent=1)
+
+
+def plan_marks(form, si, n_sys, n_meas, rnd, kind):
+    """Zeichen je Takt: {takt: set(...)} – passend zur Form der Seite."""
+    plan = {m: set() for m in range(n_meas)}
+    last = n_sys - 1
+    if form in ("repeat", "volta") and si < 2:
+        a = rnd.choice([0, 1]) if n_meas > 2 else 0
+        plan[a].add("rep_start")
+        if form == "volta" and n_meas - a >= 3:
+            plan[n_meas - 2] |= {"ending1", "rep_end"}
+            plan[n_meas - 1].add("ending2")
+        else:
+            plan[n_meas - 1].add("rep_end")
+    if form == "dc":
+        if si == min(1, last):
+            plan[n_meas - 1].add("fine")
+        if si == last:
+            plan[n_meas - 1].add("dc")
+    if form == "ds":
+        if si == 0:
+            plan[min(1, n_meas - 1)].add("segno")
+        if si == min(1, last) and si != last:
+            plan[0].add("tocoda")
+        if si == last:
+            if n_meas >= 2:
+                plan[n_meas - 2].add("ds")
+                plan[n_meas - 1].add("coda")
+            else:
+                plan[0].add("ds")
+    # Faulenzer: Takt wie der vorige (nur im Klaviersystem ohne Liedtext)
+    if kind == "grand" and rnd.random() < 0.5:
+        free = [m for m in range(1, n_meas) if not plan[m] and not plan[m - 1] & {"rep_end"}]
+        if free:
+            plan[rnd.choice(free)].add("simile")
+    return plan
 
 
 def line_y(top, s):
@@ -93,7 +142,7 @@ class Lyrics:
         return self.queue.pop(0)
 
 
-def draw_staves(add, tops, kind, clefs, key, beats, first, rnd, truth, lyr):
+def draw_staves(add, tops, kind, clefs, key, beats, first, rnd, truth, lyr, plan=None):
     grand = kind == "grand"
     bot = tops[-1] + 4 * IL
     for top in tops:
@@ -131,18 +180,110 @@ def draw_staves(add, tops, kind, clefs, key, beats, first, rnd, truth, lyr):
     start = x0 + IL * 6.5 + (IL * 2.4 if key else 0) + (IL * 3 if first else 0)
     # mit Liedtext weiter setzen (wie im echten Notensatz: Platz für die Silben)
     n_meas = 2 if lyr is not None else 4
-    mw = (RIGHT - start) / n_meas
+    plan = plan or {}
+    # Rhythmen vorab, Taktbreite nach Notenmenge (wie im echten Notensatz)
+    rhythms = [[rhythm(beats, rnd) for _ in tops] for _ in range(n_meas)]
+    weight = [max(sum(WIDTH_OF.get(g[0], 1) for g in r) for r in rm) + 2.5 for rm in rhythms]
     for m in range(n_meas):
-        mx = start + m * mw
+        if "simile" in plan.get(m, set()):
+            weight[m] = 4
+    lefts = [start]
+    for wgt in weight:
+        lefts.append(lefts[-1] + (RIGHT - start) * wgt / sum(weight))
+
+    def bar(bx, style):
+        """Taktstrich: thin, final (dünn+dick), rep_end, rep_start, rep_both"""
+        spans = [(tops[0], bot)] if grand else [(t, t + 4 * IL) for t in tops]
+        for y1, y2 in spans:
+            def thin(x):
+                add(f'<line x1="{x}" y1="{y1}" x2="{x}" y2="{y2}" stroke="black" stroke-width="0.9"/>')
+
+            def thick(x):
+                add(f'<rect x="{x - IL*0.25}" y="{y1}" width="{IL*0.5}" height="{y2 - y1}" fill="black"/>')
+            if style == "thin":
+                thin(bx)
+            elif style in ("final", "rep_end"):
+                thick(bx - IL * 0.25)
+                thin(bx - IL * 1.1)
+            elif style == "rep_start":
+                thick(bx + IL * 0.25)
+                thin(bx + IL * 1.1)
+        for t in tops:
+            for dy in (1.5, 2.5):
+                if style == "rep_end":
+                    add(f'<circle cx="{bx - IL*1.9}" cy="{t + dy*IL}" r="{IL*0.3}"/>')
+                if style == "rep_start":
+                    add(f'<circle cx="{bx + IL*1.9}" cy="{t + dy*IL}" r="{IL*0.3}"/>')
+
+    vy = tops[0] - IL * 6.0      # Volten und Zeichen über der Zeile
+    for m in range(n_meas):
+        mx = lefts[m]
+        mw = lefts[m + 1] - mx
         bx = mx + mw
-        if grand:
-            add(f'<line x1="{bx}" y1="{tops[0]}" x2="{bx}" y2="{bot}" stroke="black" stroke-width="0.9"/>')
-        else:
-            for top in tops:
-                add(f'<line x1="{bx}" y1="{top}" x2="{bx}" y2="{top+4*IL}" stroke="black" stroke-width="0.9"/>')
+        p = plan.get(m, set())
+        for mk in sorted(p):
+            truth["marks"].append([m, mk])
+        lpad, rpad = 1.8, 2.6
+        if "rep_start" in p:
+            # am Zeilenanfang direkt hinter dem Kopf, sonst statt des vorigen Taktstrichs
+            bar(mx + (IL * 0.4 if m == 0 else 0), "rep_start")
+            lpad += 2.2
+        if "rep_end" in p:
+            bar(bx, "rep_end")
+            rpad += 2.0
+        elif m == n_meas - 1 and ("dc" in p or "coda" in p):
+            bar(bx, "final")
+            rpad += 1.0
+        elif not ("rep_start" in plan.get(m + 1, set())):
+            bar(bx, "thin")
+        if "ending1" in p or "ending2" in p:
+            num = "1." if "ending1" in p else "2."
+            x1 = bx - IL * 0.6 if "ending1" in p else bx - IL * 1.5
+            add(f'<path d="M {mx + IL*0.5} {vy + IL*1.6} V {vy} H {x1}' + (f' V {vy + IL*1.6}' if "ending1" in p else '') +
+                f'" fill="none" stroke="black" stroke-width="{IL*0.14}"/>')
+            add(f'<text x="{mx + IL*1.0}" y="{vy + IL*1.5}" font-size="{IL*1.5}" font-family="{FONT}">{num}</text>')
+        if "segno" in p:
+            draw_segno(add, mx + IL * 1.6, vy + IL * 0.6)
+        if "coda" in p:
+            draw_coda(add, mx + IL * 1.6, vy + IL * 0.6)
+        for mk, word in (("fine", "Fine"), ("dc", "D.C. al Fine"), ("ds", "D.S. al Coda"), ("tocoda", "To Coda")):
+            if mk in p:
+                wy = vy + IL * 1.6 if lyr is not None else bot + IL * 3.2
+                add(f'<text x="{bx - IL*0.3}" y="{wy}" font-size="{IL*1.6}" font-style="italic" font-weight="bold" '
+                    f'text-anchor="end" font-family="{FONT}">{word}</text>')
+        if "simile" in p:
+            import copy
+            for k, top in enumerate(tops):
+                cx, s1, s2 = mx + mw / 2, line_y(top, 1), line_y(top, 7)
+                d = IL * 0.25
+                add(f'<polygon points="{cx - 0.8*IL - d},{s1} {cx - 0.8*IL + d},{s1} {cx + 0.8*IL + d},{s2} {cx + 0.8*IL - d},{s2}" fill="black"/>')
+                add(f'<circle cx="{cx - 0.9*IL}" cy="{line_y(top, 5)}" r="{IL*0.3}"/>')
+                add(f'<circle cx="{cx + 0.9*IL}" cy="{line_y(top, 3)}" r="{IL*0.3}"/>')
+                truth["staves"][k].append(copy.deepcopy(truth["staves"][k][-1]))
+            continue
         for k, (top, clef) in enumerate(zip(tops, clefs)):
-            events = draw_measure(add, top, mx + IL * 1.8, mw - IL * 2.6, beats, rnd, key, clef, lyr[k] if lyr else None)
+            events = draw_measure(add, top, mx + IL * lpad, mw - IL * (lpad + rpad - 1.8), rhythms[m][k], rnd, key, clef, lyr[k] if lyr else None)
             truth["staves"][k].append(events)
+
+
+def draw_segno(add, cx, cy):
+    """Segno: S mit Schrägstrich und zwei Punkten (Mitte cx, cy)"""
+    s = IL
+    add(f'<path d="M {cx + 0.7*s} {cy - 0.9*s} C {cx + 0.4*s} {cy - 1.4*s} {cx - 0.9*s} {cy - 1.3*s} {cx - 0.7*s} {cy - 0.5*s} '
+        f'C {cx - 0.5*s} {cy + 0.1*s} {cx + 0.8*s} {cy - 0.1*s} {cx + 0.7*s} {cy + 0.7*s} '
+        f'C {cx + 0.6*s} {cy + 1.4*s} {cx - 0.5*s} {cy + 1.4*s} {cx - 0.8*s} {cy + 0.8*s}" '
+        f'fill="none" stroke="black" stroke-width="{0.32*s}"/>')
+    add(f'<line x1="{cx - 1.0*s}" y1="{cy + 1.3*s}" x2="{cx + 1.0*s}" y2="{cy - 1.3*s}" stroke="black" stroke-width="{0.16*s}"/>')
+    add(f'<circle cx="{cx - 1.3*s}" cy="{cy - 0.35*s}" r="{0.26*s}"/>')
+    add(f'<circle cx="{cx + 1.3*s}" cy="{cy + 0.35*s}" r="{0.26*s}"/>')
+
+
+def draw_coda(add, cx, cy):
+    """Coda: Kreis mit Kreuz"""
+    s = IL
+    add(f'<ellipse cx="{cx}" cy="{cy}" rx="{0.8*s}" ry="{1.0*s}" fill="none" stroke="black" stroke-width="{0.28*s}"/>')
+    add(f'<line x1="{cx - 1.3*s}" y1="{cy}" x2="{cx + 1.3*s}" y2="{cy}" stroke="black" stroke-width="{0.16*s}"/>')
+    add(f'<line x1="{cx}" y1="{cy - 1.5*s}" x2="{cx}" y2="{cy + 1.5*s}" stroke="black" stroke-width="{0.16*s}"/>')
 
 
 def rhythm(beats, rnd):
@@ -150,7 +291,8 @@ def rhythm(beats, rnd):
     left = float(beats)
     out = []
     while left > 0:
-        opts = [("n", 1.0), ("n", 1.0), ("beam", 1.0), ("r", 1.0)]
+        opts = [("n", 1.0), ("n", 1.0), ("beam", 1.0), ("r", 1.0),
+                ("b16", 1.0), ("b8_16", 1.0), ("dot8", 1.0), ("r8n", 1.0), ("r16", 1.0)]
         if left >= 2: opts += [("n", 2.0), ("n", 2.0)]
         if left >= 3: opts += [("n", 3.0)]
         if left >= 4: opts += [("n", 4.0), ("r", 4.0)]
@@ -164,9 +306,11 @@ def rhythm(beats, rnd):
     return out
 
 
-def draw_measure(add, top, x, width, beats, rnd, key, clef, lyr=None):
-    groups = rhythm(beats, rnd)
-    slots = sum(2 if g[0] in ("beam", "dotq") else 1 for g in groups)
+WIDTH_OF = {"beam": 2, "dotq": 2, "b16": 4, "b8_16": 3, "dot8": 2, "r8n": 2, "r16": 3}
+
+
+def draw_measure(add, top, x, width, groups, rnd, key, clef, lyr=None):
+    slots = sum(WIDTH_OF.get(g[0], 1) for g in groups)
     step_x = width / max(slots, 1)
     events = []
     measure_acc = {}
@@ -188,7 +332,8 @@ def draw_measure(add, top, x, width, beats, rnd, key, clef, lyr=None):
             else:
                 add(f'<ellipse cx="{nx}" cy="{ny}" rx="{IL*0.58}" ry="{IL*0.38}" transform="rotate(-20 {nx} {ny})" fill="white" stroke="black" stroke-width="{IL*0.16}"/>')
             acc = None
-            if rnd.random() < 0.12:
+            # Vorzeichen nur mit Platz davor (Notensatz rückt sonst auseinander)
+            if rnd.random() < 0.12 and step_x >= 3.4 * IL:
                 acc = rnd.choice(["sharp", "flat", "natural"])
                 glyph = {"sharp": "♯", "flat": "♭", "natural": "♮"}[acc]
                 dy = IL * (0.6 if acc == "flat" else 1.05)
@@ -203,9 +348,10 @@ def draw_measure(add, top, x, width, beats, rnd, key, clef, lyr=None):
             else:
                 y1, y2 = (hi, lo - IL * 3.4) if up else (lo, hi + IL * 3.4)
             add(f'<line x1="{sx}" y1="{y1}" x2="{sx}" y2="{y2}" stroke="black" stroke-width="0.7"/>')
-            if flag:
-                d = 1 if up else -1
-                add(f'<path d="M {sx} {y2} q {IL*0.2} {IL*1.6*d} {IL*1.3} {IL*2.6*d} q {IL*-0.2} {IL*-1.2*d} {IL*-1.3} {IL*-1.9*d} z" fill="black"/>')
+            d = 1 if up else -1
+            for fi in range(flag):
+                fy = y2 + fi * IL * 0.9 * d
+                add(f'<path d="M {sx} {fy} q {IL*0.2} {IL*1.6*d} {IL*1.3} {IL*2.6*d} q {IL*-0.2} {IL*-1.2*d} {IL*-1.3} {IL*-1.9*d} z" fill="black"/>')
         return accs
 
     def sing(nx, ev):
@@ -218,10 +364,89 @@ def draw_measure(add, top, x, width, beats, rnd, key, clef, lyr=None):
             add(f'<text x="{nx + step_x/2}" y="{ly}" font-size="{IL*1.55}" text-anchor="middle" font-family="{FONT}">-</text>')
         ev["lyric"] = {"text": text, "syl": syl}
 
+    def short_rest(nx, n):
+        """Achtel- (n=1) oder Sechzehntelpause (n=2): Schrägstrich mit n Köpfchen"""
+        ytop = line_y(top, 5.6)
+        ybot = line_y(top, 5.6 - 2 * (n + 1))
+        sx_top, sx_bot = nx + IL * 0.55, nx + IL * 0.55 - (ybot - ytop) * 0.25
+        add(f'<line x1="{sx_top}" y1="{ytop}" x2="{sx_bot}" y2="{ybot}" stroke="black" stroke-width="{IL*0.24}" stroke-linecap="round"/>')
+        for j in range(n):
+            hy = line_y(top, 5 - 2 * j)
+            sx = sx_top - (hy - ytop) * 0.25
+            hx = sx - IL * 0.85
+            add(f'<circle cx="{hx}" cy="{hy}" r="{IL*0.3}"/>')
+            add(f'<path d="M {hx} {hy} Q {hx + IL*0.4} {hy + IL*0.35} {sx} {hy - IL*0.35}" fill="none" stroke="black" stroke-width="{IL*0.2}"/>')
+
+    def beam_group(xs, ss, durs):
+        """Noten mit Balken; durs 0.5 = Achtel, 0.25 = Sechzehntel, 0.75 = punktierte Achtel"""
+        up = min(ss) < 3          # Balken unten nur, wenn alle Noten hoch liegen (sonst in den Text)
+        ys = [line_y(top, q) for q in ss]
+        yb = (min(ys) - IL * 3.6) if up else (max(ys) + IL * 3.6)
+        sxs = [xx + (IL * 0.55 if up else -IL * 0.55) for xx in xs]
+        t = IL * 0.5 * (1 if up else -1)
+        evs = []
+        for xx, q, du in zip(xs, ss, durs):
+            a = note(xx, [q], du, stem_dir=up, stem_to=yb)
+            if du == 0.75:
+                dy = line_y(top, q) - (IL / 2 if q % 2 == 0 else 0)
+                add(f'<circle cx="{xx + IL*1.2}" cy="{dy}" r="{IL*0.2}"/>')
+            evs.append({"t": "n", "steps": [q], "dur": du, "acc": a})
+        add(f'<polygon points="{sxs[0]},{yb} {sxs[-1]},{yb} {sxs[-1]},{yb+t} {sxs[0]},{yb+t}" fill="black"/>')
+        # zweiter Balken für Sechzehntel (über benachbarte, sonst als Stummel)
+        y2 = yb + t * 1.6
+        for j, du in enumerate(durs):
+            if du != 0.25:
+                continue
+            if j + 1 < len(durs) and durs[j + 1] == 0.25:
+                a, b = sxs[j], sxs[j + 1]
+            elif j > 0 and durs[j - 1] == 0.25:
+                continue
+            elif j > 0:
+                a, b = sxs[j] - IL * 1.1, sxs[j]
+            else:
+                a, b = sxs[j], sxs[j] + IL * 1.1
+            add(f'<polygon points="{a},{y2} {b},{y2} {b},{y2+t} {a},{y2+t}" fill="black"/>')
+        for xx, e in zip(xs, evs):
+            sing(xx, e)
+        return evs
+
     i = 0
     for kind, d in groups:
         nx = x + step_x * (i + 0.5)
         lo_s, hi_s = (-3, 10) if clef == "treble" else (-2, 9)
+        rand_s = lambda: rnd.randint(0, 8)   # Balkengruppen/kurze Werte: in der Zeile (Balken nicht in den Text)
+        if kind == "b16":
+            events += beam_group([nx + step_x * j for j in range(4)], [rand_s() for _ in range(4)], [0.25] * 4)
+            i += 4
+            continue
+        if kind == "b8_16":
+            events += beam_group([nx + step_x * j for j in range(3)], [rand_s() for _ in range(3)], [0.5, 0.25, 0.25])
+            i += 3
+            continue
+        if kind == "dot8":
+            events += beam_group([nx, nx + step_x], [rand_s(), rand_s()], [0.75, 0.25])
+            i += 2
+            continue
+        if kind == "r8n":
+            short_rest(nx, 1)
+            events.append({"t": "r", "dur": 0.5})
+            q = rand_s()
+            e = {"t": "n", "steps": [q], "dur": 0.5, "acc": note(nx + step_x, [q], 0.5, flag=1)}
+            sing(nx + step_x, e)
+            events.append(e)
+            i += 2
+            continue
+        if kind == "r16":
+            short_rest(nx, 2)
+            events.append({"t": "r", "dur": 0.25})
+            q1, q2 = rand_s(), rand_s()
+            e1 = {"t": "n", "steps": [q1], "dur": 0.25, "acc": note(nx + step_x, [q1], 0.25, flag=2)}
+            sing(nx + step_x, e1)
+            e2 = {"t": "n", "steps": [q2], "dur": 0.5, "acc": note(nx + 2 * step_x, [q2], 0.5, flag=1)}
+            sing(nx + 2 * step_x, e2)
+            events += [e1, e2]
+            i += 3
+            continue
         if kind == "r":
             ry = line_y(top, 4)
             if d == 1.0:
