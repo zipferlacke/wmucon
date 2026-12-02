@@ -42,6 +42,8 @@ pub struct Event {
     pub arcs: Vec<Arc>,
     /// Rechts daneben liegt vielleicht ein Punkt (für die Takt-Reparatur)
     pub dot_hint: bool,
+    /// Dauer vom Nutzer festgelegt – die Takt-Reparatur lässt sie in Ruhe
+    pub fixed: bool,
 }
 
 /// Bogen-Anfang oder -Ende an einer Note.
@@ -346,6 +348,9 @@ pub fn repair_rhythm(page: &mut PageMusic, il: f64) {
     let valid = |d: f64| VALID.iter().any(|v| (v - d).abs() < 1e-6);
     let dotted = |d: f64| VALID.iter().any(|v| (v * 1.5 - d).abs() < 1e-6) && ![1.0, 2.0, 4.0, 8.0, 0.5, 0.25].contains(&d);
     let edits = |e: &Event| -> Vec<(f64, f64)> {
+        if e.fixed {
+            return vec![];
+        }
         let d = e.dur;
         let rest = matches!(e.kind, EventKind::Rest { .. });
         let extra = if rest { 0.4 } else { 0.0 };
@@ -764,7 +769,17 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
             (false, Some(_)) => 2.0,
             (false, None) => 4.0,
         } };
-        if members.iter().any(|&j| sym.heads[j].dot) {
+        // Nutzer-Korrektur: fester Notenwert / Punkt
+        let forced = members.iter().find_map(|&j| sym.heads[j].forced);
+        if let Some(v) = forced {
+            dur = v;
+        }
+        let dotted = match members.iter().find_map(|&j| sym.heads[j].forced_dot) {
+            Some(d) => d,
+            None => members.iter().any(|&j| sym.heads[j].dot),
+        };
+        let fixed = forced.is_some() || members.iter().any(|&j| sym.heads[j].forced_dot.is_some());
+        if dotted {
             dur *= 1.5;
         }
         let mut pitches = Vec::new();
@@ -789,7 +804,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
         }
         dirs.push((stem.map(|st| st.up), h.y));
         let dot_hint = !members.iter().any(|&j| sym.heads[j].dot) && members.iter().any(|&j| sym.heads[j].dot_maybe);
-        events.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint });
+        events.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint, fixed });
     }
     // Zwei Stimmen in einer Zeile: gleichzeitige Noten mit Hals oben und Hals unten
     let mid = (staves_mid)(k, (l + r) / 2.0);
@@ -845,7 +860,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
                     pitches.sort_by_key(|p| p.diatonic);
                     let top = pitches.pop().unwrap();
                     let rest = std::mem::take(pitches);
-                    extra.push(Event { x: e.x, dur: e.dur, kind: EventKind::Note { pitches: rest, conf: *conf }, lyrics: vec![], voice: 2, arcs: vec![], dot_hint: false });
+                    extra.push(Event { x: e.x, dur: e.dur, kind: EventKind::Note { pitches: rest, conf: *conf }, lyrics: vec![], voice: 2, arcs: vec![], dot_hint: false, fixed: false });
                     *pitches = vec![top];
                     e.voice = 1;
                 }
@@ -856,7 +871,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
     for rest in sym.rests.iter().filter(|rs| rs.staff == k && rs.x >= l && rs.x < r) {
         let ry = rest.bbox.1 + rest.bbox.3 / 2.0;
         let voice = if two && ry > mid { 2 } else { 1 };
-        events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![], voice, arcs: vec![], dot_hint: false });
+        events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![], voice, arcs: vec![], dot_hint: false, fixed: false });
     }
     events.sort_by(|a, b| a.voice.cmp(&b.voice).then(a.x.total_cmp(&b.x)));
     events
@@ -1939,7 +1954,7 @@ mod tests_verses {
     use super::*;
 
     fn note(x: f64, dur: f64, lyrics: Vec<Lyric>) -> Event {
-        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics, voice: 1, arcs: vec![], dot_hint: false }
+        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics, voice: 1, arcs: vec![], dot_hint: false, fixed: false }
     }
     fn ly(verse: u8, syllabic: &'static str, text: &str) -> Lyric {
         Lyric { verse, syllabic, text: text.into() }

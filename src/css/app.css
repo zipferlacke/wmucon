@@ -909,6 +909,18 @@
 
 /* Bereich prüfen: Symbol-Korrekturen in einer Reihe */
 .region-menu {
+  & .region-suggest {
+    display: grid;
+    gap: 0.25rem;
+    margin-bottom: 0.4rem;
+
+    & button {
+      justify-content: flex-start;
+      text-align: left;
+      font-weight: 600;
+    }
+    & p { margin: 0; }
+  }
   & .region-symbols {
     display: flex;
     flex-wrap: wrap;
@@ -1006,3 +1018,6 @@
     white-space: nowrap;
   }
 }
+
+.canvas.is-picking,
+.canvas.is-picking * { cursor: crosshair !important; }

@@ -121,12 +121,14 @@ async function init() {
     if (document.body.dataset.view !== 'viewer' || e.target.closest('input, textarea, dialog')) return;
     if (e.key === 'r' || e.key === 'R') setRegionMode(!viewer.regionMode);
     if (e.key === 'n' || e.key === 'N') gotoCheck(e.shiftKey ? -1 : 1);
+    if (e.key === 'Escape') viewer.cancelPick();
     if (e.key === 'Escape') {
       hideRegionMenu();
       setRegionMode(false);
     }
   });
   $('#region-menu').addEventListener('click', onRegionChoice);
+  $('#region-suggest').addEventListener('click', onSuggestion);
   $('#btn-check-next').addEventListener('click', () => gotoCheck(1));
   $('#btn-check-next2').addEventListener('click', () => gotoCheck(1));
   $('#btn-check-prev').addEventListener('click', () => gotoCheck(-1));
@@ -362,8 +364,10 @@ function showRegionMenu(region, at, check = null) {
   pendingCheck = check;
   const issue = $('#region-issue');
   issue.hidden = !check;
-  issue.innerHTML = check ? checkText(check) : '';
+  issue.innerHTML = check ? checkText(check).replace(/<br><span class="muted">.*<\/span>$/, '') : '';
   $('#region-ok').hidden = !check;
+  $('#region-ok').querySelector('[data-i18n]').textContent = t(check?.kind === 'unknown' ? 'check.irrelevant' : 'region.ok');
+  renderSuggestions(check);
   const m = $('#region-menu');
   m.hidden = false;
   const r = m.getBoundingClientRect();
@@ -376,6 +380,65 @@ function hideRegionMenu() {
   viewer.clearRegion();
   pendingRegion = null;
   pendingCheck = null;
+}
+
+// ---------------------------------------------------------------------- Vorschläge an Prüfstellen
+const VALUE_NAMES = { 4: 'Whole', 2: 'Half', 1: 'Quarter', 0.5: 'Eighth', 0.25: 'Sixteenth' };
+
+/** Passende Schnell-Korrekturen für eine Prüfstelle (z. B. „fehlende Achtel als Pause einfügen“). */
+function renderSuggestions(check) {
+  const box = $('#region-suggest');
+  const items = [];
+  if (check?.kind === 'gap' && check.missing > 0) {
+    const v = VALUE_NAMES[check.missing];
+    const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+    const d0 = t(`dur.${{ 4: 'whole', 2: 'half', 1: 'quarter', 0.5: 'eighth', 0.25: 'sixteenth' }[check.missing] ?? 'quarter'}`);
+    const d = d0;
+    if (v) {
+      items.push(`<button type="button" data-suggest="rest" data-h="rest${v}"><span class="msr" aria-hidden="true">add</span>${cap(t('suggest.rest', { d }))}</button>`);
+      items.push(`<button type="button" data-suggest="note" data-h="note${v}"><span class="msr" aria-hidden="true">touch_app</span>${cap(t('suggest.note', { d }))}</button>`);
+    }
+    items.push(`<button type="button" data-suggest="dot"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.dot')}</button>`);
+    items.push(`<button type="button" data-suggest="pick"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.value')}</button>`);
+  } else if (check?.kind === 'overfull') {
+    items.push(`<button type="button" data-suggest="pick"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.value')}</button>`);
+    items.push(`<button type="button" data-suggest="dot"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.undot')}</button>`);
+  } else if (check?.kind === 'unknown') {
+    items.push(`<p class="small">${t('suggest.relevant')}</p>`);
+  }
+  box.innerHTML = items.join('');
+  box.hidden = !items.length;
+}
+
+/** Wartet auf einen Klick ins Notenbild und liefert einen kleinen Bereich um die Stelle. */
+async function pickSpot(message) {
+  notify(message, 'info', 6000);
+  const p = await viewer.pick();
+  if (!p) return null;
+  const il = state.result.report.pages[state.pageIndex].interline ?? 20;
+  return { x: p.x - 0.6 * il, y: p.y - 0.45 * il, w: 1.2 * il, h: 0.9 * il };
+}
+
+async function onSuggestion(e) {
+  const b = e.target.closest('[data-suggest]');
+  if (!b || !pendingRegion) return;
+  const region = pendingRegion;
+  const kind = b.dataset.suggest;
+  hideRegionMenu();
+  if (kind === 'rest') return applyHint(region, b.dataset.h);
+  if (kind === 'note') {
+    const r = await pickSpot(t('suggest.pickPitch'));
+    if (r) await applyHint(r, b.dataset.h);
+  } else if (kind === 'dot') {
+    const r = await pickSpot(t('suggest.pickNote'));
+    if (r) await applyHint(r, 'dot');
+  } else if (kind === 'pick') {
+    const r = await pickSpot(t('suggest.pickNote'));
+    if (r) {
+      const at = viewer.svg?.getBoundingClientRect();
+      showRegionMenu(r, { x: (at?.left ?? 0) + innerWidth / 2, y: innerHeight / 3 });
+    }
+  }
 }
 
 async function onRegionChoice(e) {
@@ -393,7 +456,11 @@ async function onRegionChoice(e) {
     renderChecksNav();
     return;
   }
+  await applyHint(region, hint);
+}
 
+/** Korrektur anwenden: Bereich mit Hinweis neu erkennen lassen, Ansicht aktualisieren. */
+async function applyHint(region, hint) {
   const before = state.result.report.pages[state.pageIndex].staves.map((s) => `${Math.round(s.top)}:${Math.round(s.left)}`);
   try {
     const res = await api.recheckRegion(state.result.jobId, state.pageIndex, region, hint);

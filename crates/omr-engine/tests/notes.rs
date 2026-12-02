@@ -120,3 +120,34 @@ fn user_corrections() {
     });
     assert!(has_flat);
 }
+
+#[test]
+fn notenwert_und_punkt_korrigieren() {
+    use omr_engine::page::{Hint, Region};
+    use omr_engine::session::{recheck_page, recognize_page};
+    let pages = omr_engine::input::load(&fixture("score4_volta.pdf")).unwrap();
+    let a = omr_engine::page::analyze_page(&pages[0]).unwrap();
+    let st = recognize_page(&a, None, omr_engine::ocr::TextLang::Auto);
+    let h = st.symbols.iter().find(|x| x.kind == "head").unwrap().clone();
+    let (cx, cy) = (h.x + h.w / 2.0, h.y + h.h / 2.0);
+    let r = Region { x: h.x - 2.0, y: h.y - 2.0, w: h.w + 4.0, h: h.h + 4.0 };
+    let dur_at = |s: &omr_engine::session::PageState| {
+        s.music
+            .systems
+            .iter()
+            .flat_map(|s| &s.measures)
+            .flat_map(|m| &m.staves)
+            .flatten()
+            .filter(|e| matches!(e.kind, omr_engine::music::EventKind::Note { .. }))
+            .min_by(|a, b| (a.x - cx).abs().total_cmp(&(b.x - cx).abs()))
+            .map(|e| e.dur)
+            .unwrap()
+    };
+    let _ = cy;
+    let (eighth, _, _) = recheck_page(&st, a.image.clone(), r, Hint::NoteEighth, None, omr_engine::ocr::TextLang::Auto);
+    assert_eq!(dur_at(&eighth), 0.5);
+    let (dotted, _, _) = recheck_page(&eighth, a.image.clone(), r, Hint::Dot, None, omr_engine::ocr::TextLang::Auto);
+    assert_eq!(dur_at(&dotted), 0.75);
+    let (undotted, _, _) = recheck_page(&dotted, a.image.clone(), r, Hint::Dot, None, omr_engine::ocr::TextLang::Auto);
+    assert_eq!(dur_at(&undotted), 0.5);
+}

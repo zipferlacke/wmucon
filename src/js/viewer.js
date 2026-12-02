@@ -18,6 +18,7 @@ export class Viewer {
     this.onZoom = onZoom ?? (() => {});
     this.onRegion = onRegion ?? (() => {});
     this.onCheck = onCheck ?? (() => {});
+    this.pickHandler = null;
     this.regionMode = false;
     this.zoom = 1;
     this.page = null;
@@ -109,6 +110,23 @@ export class Viewer {
     } else {
       this.fit();
     }
+  }
+
+  /** Auf den nächsten Klick ins Notenbild warten (Seitenkoordinaten); `null` bei Abbruch (Esc). */
+  pick() {
+    this.cancelPick();
+    this.canvas.classList.add('is-picking');
+    return new Promise((resolve) => {
+      this.pickHandler = resolve;
+    });
+  }
+
+  cancelPick() {
+    if (!this.pickHandler) return;
+    const done = this.pickHandler;
+    this.pickHandler = null;
+    this.canvas.classList.remove('is-picking');
+    done(null);
   }
 
   /** Prüfstelle anfahren (zoomen, zentrieren, hervorheben) und ihre Position auf dem Bildschirm liefern. */
@@ -315,6 +333,13 @@ export class Viewer {
       const wasClick = !drag.moved;
       drag = null;
       c.classList.remove('is-panning');
+      if (wasClick && this.pickHandler) {
+        const done = this.pickHandler;
+        this.pickHandler = null;
+        c.classList.remove('is-picking');
+        done(this.#toPage(e));
+        return;
+      }
       if (wasClick) {
         const el = this.#elementAt(e);
         if (el?.classList?.contains('check')) {
@@ -399,10 +424,15 @@ export function checkText(c) {
     return k ? t(`dur.${k}`) : t('dur.quarters', { n: Math.abs(q) });
   };
   const m = c.measure != null ? t('check.inMeasure', { n: c.measure + 1 }) : '';
+  const hint = `<br><span class="muted">${t('check.clickToFix')}</span>`;
+  // vermutliche Ursache je nach fehlender Länge
+  const dottedGap = [0.375, 0.75, 1.5, 3].includes(Math.abs(c.missing ?? 0));
   switch (c.kind) {
-    case 'gap': return `<b>${t('check.title')}</b><br>${t('check.gap', { d: dur(c.missing) })}${m}`;
-    case 'overfull': return `<b>${t('check.title')}</b><br>${t('check.overfull', { d: dur(c.missing) })}${m}`;
-    case 'unknown': return `<b>${t('check.title')}</b><br>${t('check.unknown')}`;
+    case 'gap':
+      return `<b>${t('check.title')}</b><br>${t('check.gap', { d: dur(c.missing) })}${m}<br>${t(dottedGap ? 'check.causeDot' : 'check.causeGap', { d: dur(c.missing) })}${hint}`;
+    case 'overfull':
+      return `<b>${t('check.title')}</b><br>${t('check.overfull', { d: dur(c.missing) })}${m}<br>${t('check.causeOver')}${hint}`;
+    case 'unknown': return `<b>${t('check.title')}</b><br>${t('check.unknown')}${hint}`;
     case 'auto': return `<b>${t('check.titleAuto')}</b><br>${t('check.auto')}`;
     default: return t('check.title');
   }

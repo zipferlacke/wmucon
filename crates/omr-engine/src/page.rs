@@ -135,6 +135,28 @@ pub enum Hint {
     RestQuarter,
     RestEighth,
     RestSixteenth,
+    /// Note mit festem Notenwert (Kopf im Bereich bekommt diese Dauer, sonst wird einer gesetzt)
+    NoteWhole,
+    NoteHalf,
+    NoteQuarter,
+    NoteEighth,
+    NoteSixteenth,
+    /// Punkt an der Note im Bereich (verlängert um die Hälfte); nochmal = Punkt weg
+    Dot,
+}
+
+impl Hint {
+    /// Notenwert in Vierteln für die Noten-Korrekturen
+    pub fn note_value(self) -> Option<f64> {
+        match self {
+            Hint::NoteWhole => Some(4.0),
+            Hint::NoteHalf => Some(2.0),
+            Hint::NoteQuarter => Some(1.0),
+            Hint::NoteEighth => Some(0.5),
+            Hint::NoteSixteenth => Some(0.25),
+            _ => None,
+        }
+    }
 }
 
 impl Hint {

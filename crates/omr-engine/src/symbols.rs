@@ -57,6 +57,10 @@ pub struct Head {
     /// Kein sicherer Punkt gefunden, aber rechts neben dem Kopf liegt ein punktartiger Fleck
     /// (z. B. auf einer Notenlinie) – Hinweis für die Takt-Reparatur
     pub dot_maybe: bool,
+    /// vom Nutzer festgelegter Notenwert (Viertel, ohne Punkt)
+    pub forced: Option<f64>,
+    /// vom Nutzer festgelegt: punktiert ja/nein
+    pub forced_dot: Option<bool>,
     pub conf: f64,
 }
 
@@ -275,7 +279,7 @@ pub fn detect_with(
                 continue;
             }
             let conf = (0.55 + (d as f64 / il - 0.3) * 1.5 + (fill - 0.85)).clamp(0.3, 0.99);
-            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, conf });
+            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf });
         }
     }
 
@@ -354,7 +358,7 @@ pub fn detect_with(
         while ox1 + 1.0 < bin.width as f64 && bin.get((ox1 + 1.0) as u32, fy as u32) && ox1 - x1 < 0.6 * il {
             ox1 += 1.0;
         }
-        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.75 });
+        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.75 });
     }
 
     // ------------------------------------------------------------ 4. Senkrechte Striche
@@ -416,7 +420,7 @@ pub fn detect_with(
     }
     for (fx, fy, k, _) in kept {
         // schmale Außenbreite: ohne Hals fällt der Kopf später wieder weg (keine ganze Note)
-        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.6 });
+        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.6 });
     }
     // KI-Karte vorhanden: Notenköpfe aus der Karte (Akkorde werden in einzelne Köpfe zerlegt)
     if let Some(map) = ai {
@@ -518,7 +522,7 @@ pub fn detect_with(
                         stem: None,
                         dot: false,
                         acc: None,
-                        breve: false, dot_maybe: false,
+                        breve: false, dot_maybe: false, forced: None, forced_dot: None,
                         conf: 0.9,
                     });
                 }
@@ -550,6 +554,27 @@ pub fn detect_with(
     for (r, h) in corr {
         match h {
             Hint::Erase => heads.retain(|hd| !inside(r, hd.x, hd.y)),
+            h if h.note_value().is_some() => {
+                let v = h.note_value().unwrap();
+                let inner: Vec<usize> = (0..heads.len()).filter(|&i| inside(r, heads[i].x, heads[i].y)).collect();
+                if inner.is_empty() {
+                    // keine Note im Bereich: eine setzen (auf Linie/Zwischenraum eingerastet)
+                    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                    if let Some(k) = staff_of(cx, cy) {
+                        let sp = steps_of(k, cx, cy);
+                        let bottom = line_y(&staves[k], 4, cx);
+                        let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
+                        let fy = bottom - sp as f64 * half;
+                        heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: v < 2.0, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: Some(v), forced_dot: None, conf: 1.0 });
+                    }
+                } else {
+                    for i in inner {
+                        heads[i].forced = Some(v);
+                        heads[i].filled = v < 2.0;
+                        heads[i].breve = false;
+                    }
+                }
+            }
             Hint::Head | Hint::Hollow | Hint::Breve => {
                 let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
                 if let Some(k) = staff_of(cx, cy) {
@@ -559,7 +584,7 @@ pub fn detect_with(
                     let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
                     let fy = bottom - sp as f64 * half;
                     heads.retain(|hd| !((hd.x - cx).abs() < 0.6 * il && (hd.y - fy).abs() < 0.4 * il));
-                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: *h == Hint::Breve, dot_maybe: false, conf: 1.0 });
+                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: *h == Hint::Breve, dot_maybe: false, forced: None, forced_dot: None, conf: 1.0 });
                 }
             }
             _ => {}
@@ -658,7 +683,7 @@ pub fn detect_with(
                 if let Some(k) = staff_of(cx, cy) {
                     if cx > headers[k].end + 0.3 * il && !heads.iter().any(|h| (h.x - cx).abs() < 0.6 * il && (h.y - cy).abs() < 0.4 * il) {
                         let idx = stems.len();
-                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.6 });
+                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.6 });
                         stems.push(Stem { x: sg.x, y0: sg.y0, y1: sg.y1, up, heads: vec![heads.len() - 1], flags: 0, beamed: false });
                         continue;
                     }
@@ -687,7 +712,7 @@ pub fn detect_with(
             let cx = st.x + if st.up { -0.55 * il } else { 0.55 * il };
             if let Some((hx, hy, f, _)) = head_near(bin, &clean, cx, cy, il, 2.0) {
                 if f == filled && !heads.iter().any(|h| (h.x - hx).abs() < 0.6 * il && (h.y - hy).abs() < 0.4 * il) {
-                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.55 });
+                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.55 });
                     stems[si].heads.push(heads.len() - 1);
                 }
             }
@@ -875,6 +900,26 @@ pub fn detect_with(
         {
             h.dot = true;
             overlay.push(sym("augmentation-dot", "AUGMENTATION_DOT", "dots", c.x0 as f64, c.y0 as f64, cw, ch, 0.7, h.staff));
+        }
+    }
+    // Korrektur „Punkt“: Note im Bereich (oder links daneben, wenn nur der Punkt markiert wurde)
+    for (r, h) in corr {
+        if *h != Hint::Dot {
+            continue;
+        }
+        let mut hit: Vec<usize> = (0..heads.len()).filter(|&i| inside(r, heads[i].x, heads[i].y)).collect();
+        if hit.is_empty() {
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            if let Some(i) = (0..heads.len())
+                .filter(|&i| cx - heads[i].x > 0.3 * il && cx - heads[i].x < 2.2 * il && (cy - heads[i].y).abs() < 0.9 * il)
+                .min_by(|&a, &b| (cx - heads[a].x).total_cmp(&(cx - heads[b].x)))
+            {
+                hit.push(i);
+            }
+        }
+        for i in hit {
+            let now = heads[i].forced_dot.unwrap_or(heads[i].dot);
+            heads[i].forced_dot = Some(!now);
         }
     }
     // unsichere Punkte: dunkler Fleck rechts neben dem Kopf, darüber/darunter hell
@@ -1097,7 +1142,7 @@ pub fn detect_with(
             if have.iter().any(|&s| (s - sp).abs() < 2) {
                 continue;
             }
-            heads.push(Head { outer_w: cw, x: cx, y, filled: false, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: true, dot_maybe: false, conf: 0.7 });
+            heads.push(Head { outer_w: cw, x: cx, y, filled: false, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: true, dot_maybe: false, forced: None, forced_dot: None, conf: 0.7 });
         }
     }
 
