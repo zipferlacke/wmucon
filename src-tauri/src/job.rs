@@ -142,7 +142,12 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
 
 /// MusicXML neu schreiben (nach dem Durchlauf und nach jeder Korrektur).
 pub fn write_musicxml(job: &mut JobInfo) {
-    job.musicxml = session::musicxml(&job.title, &job.pages).and_then(|xml| {
+    write_musicxml_with(job, session::VerseLayout::Auto);
+}
+
+/// MusicXML mit gewünschter Strophen-Anordnung schreiben (beim Export/Öffnen in MuseScore).
+pub fn write_musicxml_with(job: &mut JobInfo, verses: session::VerseLayout) {
+    job.musicxml = session::musicxml(&job.title, &job.pages, verses).and_then(|xml| {
         let path = job.dir.join("noten.musicxml");
         std::fs::write(&path, xml).ok().map(|_| path)
     });

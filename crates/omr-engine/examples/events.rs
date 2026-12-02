@@ -27,7 +27,7 @@ fn main() {
             let s: Vec<String> = ev
                 .iter()
                 .map(|e| match &e.kind {
-                    EventKind::Note { pitches, .. } => format!("v{}:{}/{}{}", e.voice, pitches.iter().map(|p| format!("{}{}{}", p.step(), match p.alter { 1 => "#", -1 => "b", _ => "" }, p.octave())).collect::<Vec<_>>().join("+"), e.dur, format!("{}{}", e.arcs.iter().map(|a| match (a.tie, a.start) { (true, true) => "~", (true, false) => "~|", (false, true) => "(", (false, false) => ")" }).collect::<String>(), e.lyrics.iter().filter(|l| l.verse == 1).map(|l| format!("[{}]", l.text)).collect::<String>())),
+                    EventKind::Note { pitches, .. } => format!("v{}:{}/{}{}", e.voice, pitches.iter().map(|p| format!("{}{}{}", p.step(), match p.alter { 1 => "#", -1 => "b", _ => "" }, p.octave())).collect::<Vec<_>>().join("+"), e.dur, format!("{}{}{}", if e.dot_hint { "•?" } else { "" }, e.arcs.iter().map(|a| match (a.tie, a.start) { (true, true) => "~", (true, false) => "~|", (false, true) => "(", (false, false) => ")" }).collect::<String>(), e.lyrics.iter().filter(|l| l.verse == 1).map(|l| format!("[{}]", l.text)).collect::<String>())),
                     EventKind::Rest => format!("v{}:R/{}", e.voice, e.dur),
                 })
                 .collect();

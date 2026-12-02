@@ -136,6 +136,12 @@
           <div class="menu-list">
             <button type="button" data-export="musicxml" data-i18n="export.musicxml">MusicXML speichern …</button>
             <button type="button" data-export="folder" data-desktop-only data-i18n="export.folder">Arbeitsordner öffnen</button>
+            <fieldset class="verse-layout" id="verse-layout" hidden>
+              <legend data-i18n="verses.title">Weitere Strophen</legend>
+              <label><input type="radio" name="verse-layout" value="auto"><span data-i18n="verses.auto">wie im Original</span></label>
+              <label><input type="radio" name="verse-layout" value="notes"><span data-i18n="verses.notes">alle unter die Noten</span></label>
+              <label><input type="radio" name="verse-layout" value="block"><span data-i18n="verses.block">als Textblock am Ende</span></label>
+            </fieldset>
           </div>
         </details>
       </div>

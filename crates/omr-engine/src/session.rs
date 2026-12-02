@@ -2,6 +2,7 @@
 //! Oberfläche bauen, MusicXML schreiben. Ohne Dateisystem – Bilder und Texte liegen im Speicher.
 
 use crate::music::{infer_time, measure_status, to_musicxml, PageLayout, PageMusic, ScoreMeta};
+pub use crate::music::VerseLayout;
 use crate::ocr::{Ocr, TextBox, TextLang};
 use crate::page::{rebuild, recheck_region, Hint, PageAnalysis, Region};
 use crate::ai::{SegMap, SegModel};
@@ -152,7 +153,7 @@ pub fn title_of(pages: &[PageState]) -> Option<String> {
 }
 
 /// MusicXML aller Seiten (`None`, wenn nirgends Noten erkannt wurden).
-pub fn musicxml(title: &str, pages: &[PageState]) -> Option<String> {
+pub fn musicxml(title: &str, pages: &[PageState], verses: VerseLayout) -> Option<String> {
     let music: Vec<PageMusic> = pages.iter().map(|p| p.music.clone()).collect();
     if music.iter().all(|m| m.systems.is_empty()) {
         return None;
@@ -167,7 +168,7 @@ pub fn musicxml(title: &str, pages: &[PageState]) -> Option<String> {
             texts: &p.texts,
         })
         .collect();
-    Some(to_musicxml(&music, &ScoreMeta { title, layout }))
+    Some(to_musicxml(&music, &ScoreMeta { title, verses, layout }))
 }
 
 /// „Schau hier nochmal“: Bereich mit Hinweis neu prüfen und die Seite neu erkennen.
@@ -342,6 +343,15 @@ pub fn make_report(pages: &[PageState]) -> Report {
     report.summary.agree = agree;
     report.summary.partial = partial;
     report.summary.differ = differ;
+    report.summary.verse_block = pages.iter().any(|p| p.texts.iter().any(|t| t.role == "Verse"));
+    report.summary.lyric_verses = pages
+        .iter()
+        .flat_map(|p| p.music.systems.iter())
+        .flat_map(|s| s.measures.iter())
+        .flat_map(|m| m.staves.iter().flatten())
+        .flat_map(|e| e.lyrics.iter().map(|l| l.verse))
+        .max()
+        .unwrap_or(0);
     if let Some((b, t)) = time {
         report.warnings.push(t2("Taktart erkannt: {}/{}.", "Time signature: {}/{}.", &[&b.to_string(), &t.to_string()]));
     }

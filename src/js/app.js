@@ -105,6 +105,17 @@ async function init() {
       notify(t('settings.saveFailed', { e: err }), 'error');
     }
   });
+  // Strophen-Anordnung in der Ausgabe (Export-Menü), wird gespeichert
+  for (const r of document.querySelectorAll('input[name="verse-layout"]')) {
+    r.addEventListener('change', async () => {
+      state.settings = { ...state.settings, verseLayout: r.value };
+      try {
+        await api.saveSettings(state.settings);
+      } catch (err) {
+        notify(t('settings.saveFailed', { e: err }), 'error');
+      }
+    });
+  }
   $('#btn-region').addEventListener('click', () => setRegionMode(!viewer.regionMode));
   document.addEventListener('keydown', (e) => {
     if (document.body.dataset.view !== 'viewer' || e.target.closest('input, textarea, dialog')) return;
@@ -204,6 +215,10 @@ function renderSummary() {
   const s = report.summary;
   const el = $('#summary');
   el.classList.add('summary');
+  // Strophen-Auswahl nur anbieten, wenn es weitere Strophen gibt
+  $('#verse-layout').hidden = !(s.verseBlock || s.lyricVerses >= 2);
+  const vl = state.settings.verseLayout ?? 'auto';
+  for (const r of document.querySelectorAll('input[name="verse-layout"]')) r.checked = r.value === vl;
 
   const compared = s.agree + s.partial + s.differ + s.unconfirmed;
   const bar = compared

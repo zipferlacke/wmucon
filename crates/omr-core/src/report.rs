@@ -36,6 +36,10 @@ pub struct Summary {
     pub unconfirmed: usize,
     pub missing_staves: usize,
     pub homr_used: bool,
+    /// Strophenblock (weitere Strophen als Text unter dem Stück) erkannt
+    pub verse_block: bool,
+    /// höchste Strophennummer, die unter den Noten steht
+    pub lyric_verses: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]

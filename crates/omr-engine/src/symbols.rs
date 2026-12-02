@@ -54,6 +54,9 @@ pub struct Head {
     pub acc: Option<Acc>,
     /// Brevis (Doppelganze: hohler Kopf zwischen senkrechten Strichen)
     pub breve: bool,
+    /// Kein sicherer Punkt gefunden, aber rechts neben dem Kopf liegt ein punktartiger Fleck
+    /// (z. B. auf einer Notenlinie) – Hinweis für die Takt-Reparatur
+    pub dot_maybe: bool,
     pub conf: f64,
 }
 
@@ -118,7 +121,8 @@ pub struct StaffHeader {
 
 pub struct PageSymbols {
     /// Klammern links (eckig/geschweift): verbinden Notenzeilen first..=last zu einem System
-    pub brackets: Vec<(usize, usize)>,
+    /// Klammern links am System: erste/letzte Notenzeile, `bracket` | `brace`
+    pub brackets: Vec<(usize, usize, &'static str)>,
     pub headers: Vec<StaffHeader>,
     pub heads: Vec<Head>,
     pub stems: Vec<Stem>,
@@ -271,7 +275,7 @@ pub fn detect_with(
                 continue;
             }
             let conf = (0.55 + (d as f64 / il - 0.3) * 1.5 + (fill - 0.85)).clamp(0.3, 0.99);
-            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, conf });
+            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, conf });
         }
     }
 
@@ -350,7 +354,7 @@ pub fn detect_with(
         while ox1 + 1.0 < bin.width as f64 && bin.get((ox1 + 1.0) as u32, fy as u32) && ox1 - x1 < 0.6 * il {
             ox1 += 1.0;
         }
-        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, conf: 0.75 });
+        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.75 });
     }
 
     // ------------------------------------------------------------ 4. Senkrechte Striche
@@ -412,7 +416,7 @@ pub fn detect_with(
     }
     for (fx, fy, k, _) in kept {
         // schmale Außenbreite: ohne Hals fällt der Kopf später wieder weg (keine ganze Note)
-        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, conf: 0.6 });
+        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.6 });
     }
     // KI-Karte vorhanden: Notenköpfe aus der Karte (Akkorde werden in einzelne Köpfe zerlegt)
     if let Some(map) = ai {
@@ -514,7 +518,7 @@ pub fn detect_with(
                         stem: None,
                         dot: false,
                         acc: None,
-                        breve: false,
+                        breve: false, dot_maybe: false,
                         conf: 0.9,
                     });
                 }
@@ -555,7 +559,7 @@ pub fn detect_with(
                     let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
                     let fy = bottom - sp as f64 * half;
                     heads.retain(|hd| !((hd.x - cx).abs() < 0.6 * il && (hd.y - fy).abs() < 0.4 * il));
-                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: *h == Hint::Breve, conf: 1.0 });
+                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: *h == Hint::Breve, dot_maybe: false, conf: 1.0 });
                 }
             }
             _ => {}
@@ -654,7 +658,7 @@ pub fn detect_with(
                 if let Some(k) = staff_of(cx, cy) {
                     if cx > headers[k].end + 0.3 * il && !heads.iter().any(|h| (h.x - cx).abs() < 0.6 * il && (h.y - cy).abs() < 0.4 * il) {
                         let idx = stems.len();
-                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, breve: false, conf: 0.6 });
+                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.6 });
                         stems.push(Stem { x: sg.x, y0: sg.y0, y1: sg.y1, up, heads: vec![heads.len() - 1], flags: 0, beamed: false });
                         continue;
                     }
@@ -683,7 +687,7 @@ pub fn detect_with(
             let cx = st.x + if st.up { -0.55 * il } else { 0.55 * il };
             if let Some((hx, hy, f, _)) = head_near(bin, &clean, cx, cy, il, 2.0) {
                 if f == filled && !heads.iter().any(|h| (h.x - hx).abs() < 0.6 * il && (h.y - hy).abs() < 0.4 * il) {
-                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, conf: 0.55 });
+                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, conf: 0.55 });
                     stems[si].heads.push(heads.len() - 1);
                 }
             }
@@ -777,9 +781,36 @@ pub fn detect_with(
             let mut run = 0.0f64;
             let mut gap = f64::MAX;
             let mut y = tip - 0.3 * il * dir;
-            let end = tip + 2.6 * il * dir;
-            let close = |run: f64, n: &mut u8| {
-                if run >= 0.2 * il && run <= 1.4 * il {
+            // nicht bis in den Kopf hinein zählen (kurze Hälse!)
+            let head_end = st
+                .heads
+                .iter()
+                .map(|&h| heads[h].y)
+                .min_by(|a, b| ((a - tip) * dir).total_cmp(&((b - tip) * dir)))
+                .map(|hy| hy - 0.65 * il * dir);
+            let end = match head_end {
+                Some(he) if (he - tip) * dir < 2.6 * il => he,
+                _ => tip + 2.6 * il * dir,
+            };
+            // Reste von Noten-/Hilfslinien neben dem Hals sind keine Fähnchen
+            let staff = st.heads.first().map(|&h| heads[h].staff);
+            let lt = scale.line as f64;
+            let on_line = |yc: f64, run: f64| -> bool {
+                let Some(k) = staff else { return false };
+                if run > 2.2 * lt + 1.0 {
+                    return false;
+                }
+                let top = line_y(&staves[k], 0, cx);
+                let r = (yc - top) / il;
+                (r - r.round()).abs() * il <= lt + 1.5 && r.round() >= -5.0 && r.round() <= 9.0
+            };
+            let dbgx = std::env::var("OMR_FLAGS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|x| (st.x - x).abs() < 3.0 * il).is_some();
+            let close = |run: f64, yend: f64, n: &mut u8| {
+                let yc = yend - dir * run / 2.0;
+                if dbgx {
+                    eprintln!("   Lauf {run} bei y {yc:.0} Seite {side} Linie {} (lt {lt})", on_line(yc, run));
+                }
+                if run >= 0.2 * il && run <= 1.4 * il && !on_line(yc, run) {
                     *n += 1;
                 }
             };
@@ -793,7 +824,7 @@ pub fn detect_with(
                     gap = 0.0;
                 } else {
                     if run > 0.0 {
-                        close(run, &mut n);
+                        close(run, y, &mut n);
                         run = 0.0;
                     }
                     gap += 1.0;
@@ -801,7 +832,7 @@ pub fn detect_with(
                 y += dir;
             }
             if run > 0.0 {
-                close(run, &mut n);
+                close(run, y, &mut n);
             }
             if off > 0.6 {
                 // weiter außen nur Fähnchen zählen (Balken wurden bei 0,55 schon erfasst)
@@ -816,6 +847,13 @@ pub fn detect_with(
                 beam = true;
             }
             best = best.max(n.min(4));
+        }
+        if let Ok(v) = std::env::var("OMR_FLAGS") {
+            if let Ok(x) = v.parse::<f64>() {
+                if (st.x - x).abs() < 3.0 * il {
+                    eprintln!("Hals x {:.0} y {:.0}..{:.0} oben {} Fähnchen {best} Balken {beam}", st.x, st.y0, st.y1, st.up);
+                }
+            }
         }
         st.flags = best;
         st.beamed = beam;
@@ -837,6 +875,55 @@ pub fn detect_with(
         {
             h.dot = true;
             overlay.push(sym("augmentation-dot", "AUGMENTATION_DOT", "dots", c.x0 as f64, c.y0 as f64, cw, ch, 0.7, h.staff));
+        }
+    }
+    // unsichere Punkte: dunkler Fleck rechts neben dem Kopf, darüber/darunter hell
+    let head_pos: Vec<(f64, f64)> = heads.iter().map(|h| (h.x, h.y)).collect();
+    let stem_x: Vec<(f64, f64, f64)> = stems.iter().map(|s| (s.x, s.y0.min(s.y1), s.y0.max(s.y1))).collect();
+    for h in heads.iter_mut().filter(|h| !h.dot) {
+        let r = 0.12 * il;
+        let step = 0.08 * il;
+        let mut best: f64 = 0.0;
+        let mut dy = -0.75 * il;
+        while dy <= 0.75 * il {
+            let mut dx = 0.7 * il;
+            while dx <= 1.9 * il {
+                let (px, py) = (h.x + dx, h.y + dy);
+                dx += step;
+                let core = fill_ratio(bin, px - r, py - r, px + r, py + r);
+                if core < 0.8 {
+                    continue;
+                }
+                let other = head_pos.iter().any(|&(x, y)| (x - px).abs() < 0.75 * il && (y - py).abs() < 0.6 * il)
+                    || stem_x.iter().any(|&(x, y0, y1)| (x - px).abs() < 0.4 * il && py > y0 - 0.3 * il && py < y1 + 0.3 * il);
+                if other {
+                    continue;
+                }
+                // ringsum hell: oben/unten und schräg; waagrecht darf eine Notenlinie liegen
+                let o = 0.4 * il;
+                let ring = [
+                    fill_ratio(bin, px - r, py - o - r, px + r, py - o + r),
+                    fill_ratio(bin, px - r, py + o - r, px + r, py + o + r),
+                    fill_ratio(bin, px - o - r, py - o - r, px - o + r, py - o + r),
+                    fill_ratio(bin, px + o - r, py + o - r, px + o + r, py + o + r),
+                    fill_ratio(bin, px + o - r, py - o - r, px + o + r, py - o + r),
+                    fill_ratio(bin, px - o - r, py + o - r, px - o + r, py + o + r),
+                ];
+                let ring_max = ring.iter().copied().fold(0.0, f64::max);
+                // links/rechts auf Punkthöhe: nicht durchgehend schwarz (sonst Balken/Strich)
+                let side = fill_ratio(bin, px - 0.6 * il, py - 0.04 * il, px - 0.35 * il, py + 0.04 * il)
+                    .min(fill_ratio(bin, px + 0.35 * il, py - 0.04 * il, px + 0.6 * il, py + 0.04 * il));
+                if ring_max < 0.35 && side < 0.9 {
+                    best = best.max(core - ring_max);
+                }
+            }
+            dy += step;
+        }
+        if std::env::var("OMR_DOTS").ok().and_then(|v| v.parse::<f64>().ok()).is_some_and(|x| (h.x - x).abs() < 30.0) {
+            eprintln!("Punktprobe Kopf {:.0},{:.0} beste {best:.2}", h.x, h.y);
+        }
+        if best >= 0.6 {
+            h.dot_maybe = true;
         }
     }
     // Vorzeichen links neben Köpfen
@@ -1010,7 +1097,7 @@ pub fn detect_with(
             if have.iter().any(|&s| (s - sp).abs() < 2) {
                 continue;
             }
-            heads.push(Head { outer_w: cw, x: cx, y, filled: false, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: true, conf: 0.7 });
+            heads.push(Head { outer_w: cw, x: cx, y, filled: false, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: true, dot_maybe: false, conf: 0.7 });
         }
     }
 
@@ -1053,7 +1140,7 @@ pub fn detect_with(
     let bar_groups = crate::nav::bar_groups(&clean, &bcomps, staves, &barlines, il, &mut overlay);
     let nav = crate::nav::find_signs(raw, staves, il, &mut overlay);
 
-    let brackets = find_brackets(&bcomps, staves, il, &mut overlay);
+    let brackets = find_brackets(&bcomps, &blab, clean.width as usize, staves, il, &mut overlay);
     let starts: Vec<f64> = headers.iter().map(|h| h.end).collect();
     let mut curves = crate::curves::find(bin, staves, scale, &heads, &stems, &starts, &mut overlay);
     curves.retain(|c| !corr.iter().any(|(r, h)| matches!(h, Hint::Erase) && inside(r, (c.x0 + c.x1) / 2.0, c.bbox.1 + c.bbox.3 / 2.0)));
@@ -1110,31 +1197,99 @@ pub fn detect_with(
 
 /// Eckige und geschweifte Klammern links vor den Notenzeilen. Sie gruppieren Zeilen zu Systemen,
 /// auch wenn die Taktstriche nicht durchgezogen sind (Chor, Orchester).
-fn find_brackets(comps: &[Comp], staves: &[Staff], il: f64, overlay: &mut Vec<Symbol>) -> Vec<(usize, usize)> {
+fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f64, overlay: &mut Vec<Symbol>) -> Vec<(usize, usize, &'static str)> {
     let mut out = Vec::new();
     if staves.len() < 2 {
         return out;
     }
-    for c in comps {
+    let staff_at = |y: f64, top: bool| -> Option<usize> {
+        if top {
+            staves.iter().position(|s| (s.top - y).abs() < 2.5 * il)
+        } else {
+            staves.iter().rposition(|s| (s.bottom - y).abs() < 2.5 * il)
+        }
+    };
+    for (ci, c) in comps.iter().enumerate() {
         let (x0, x1, y0, y1) = (c.x0 as f64, c.x1 as f64, c.y0 as f64, c.y1 as f64);
         let h = y1 - y0;
-        if h < 6.0 * il || c.w() as f64 > 2.5 * il || c.w() as f64 > h * 0.3 {
+        if h < 3.5 * il || c.w() as f64 > 2.5 * il || c.w() as f64 > h * 0.3 {
             continue;
         }
-        // Lage: rechts endet die Klammer an (oder kurz vor) den Notenzeilen
-        // Haken der eckigen Klammer ragen über die oberste/unterste Linie und etwas nach rechts
-        let Some(first) = staves.iter().position(|s| (s.top - y0).abs() < 2.5 * il && x1 <= s.left + 1.4 * il && x0 >= s.left - 3.5 * il && x0 < s.left) else {
-            continue;
-        };
-        let Some(last) = staves.iter().rposition(|s| (s.bottom - y1).abs() < 2.5 * il) else { continue };
-        if last <= first {
+        // links von den Notenzeilen
+        if !staves.iter().any(|s| x1 <= s.left + 1.4 * il && x0 >= s.left - 3.5 * il && x0 < s.left && y0 < s.bottom && y1 > s.top) {
             continue;
         }
-        // geschweift: Breite schwankt stark über die Höhe; eckig: senkrechter Balken + Haken
-        let shape = if c.fill() < 0.35 { "BRACE" } else { "BRACKET" };
-        let kind = if shape == "BRACE" { "brace" } else { "bracket" };
-        overlay.push(sym(kind, shape, "barlines", x0, y0, c.w() as f64, h, 0.75, first));
-        out.push((first, last));
+        // Zeilenprofil: Breite und Mitte der Schwärzung je Zeile
+        let id = ci as u32 + 1;
+        let mut rows: Vec<(f64, f64, f64)> = Vec::new(); // y, Breite, Mitte
+        for y in c.y0..=c.y1 {
+            let (mut n, mut sx) = (0.0, 0.0);
+            for x in c.x0..=c.x1 {
+                if lab[y as usize * lw + x as usize] == id {
+                    n += 1.0;
+                    sx += x as f64;
+                }
+            }
+            if n > 0.0 {
+                rows.push((y as f64, n, sx / n));
+            }
+        }
+        // Form: Akkolade = gebogen (Mitte wandert), an den Enden spitz; eckige Klammer = gerader,
+        // dicker Balken mit Haken; Systemlinie = dünner gerader Strich
+        let n = rows.len();
+        let mid = &rows[n / 10..n - n / 10];
+        let cmin = mid.iter().map(|r| r.2).fold(f64::MAX, f64::min);
+        let cmax = mid.iter().map(|r| r.2).fold(f64::MIN, f64::max);
+        let mut ws: Vec<f64> = mid.iter().map(|r| r.1).collect();
+        ws.sort_by(f64::total_cmp);
+        let wmed = ws[ws.len() / 2];
+        let wmax = ws.last().copied().unwrap_or(0.0);
+        let ends = rows[..n / 12 + 1].iter().chain(rows[n - n / 12 - 1..].iter()).map(|r| r.1).fold(0.0, f64::max);
+        if std::env::var("OMR_BRACKET").is_ok() {
+            eprintln!("   Mitte wandert {:.2} LA, Breite median {:.2} max {:.2} Enden {:.2}", (cmax - cmin) / il, wmed / il, wmax / il, ends / il);
+        }
+        let brace = cmax - cmin > 0.35 * il && wmax >= 0.3 * il && ends < 0.6 * wmax;
+        if brace {
+            if let (Some(f), Some(l)) = (staff_at(y0, true), staff_at(y1, false)) {
+                if l > f {
+                    overlay.push(sym("brace", "BRACE", "barlines", x0, y0, c.w() as f64, h, 0.75, f));
+                    out.push((f, l, "brace"));
+                }
+            }
+            continue;
+        }
+        let thick: Vec<&(f64, f64, f64)> = rows.iter().filter(|r| r.1 >= 0.45 * il).collect();
+        let thin_line = rows.iter().filter(|r| r.1 < 0.45 * il).count() as f64 > 0.3 * n as f64;
+        if thin_line {
+            if let (Some(f), Some(l)) = (staff_at(y0, true), staff_at(y1, false)) {
+                if l > f {
+                    out.push((f, l, "line"));
+                }
+            }
+        }
+        if thick.len() as f64 >= 2.5 * il {
+            // längster zusammenhängender dicker Abschnitt (Lücken bis 0,5 LA) = Klammerbalken
+            let mut best: (f64, f64) = (0.0, 0.0);
+            let mut cur: (f64, f64) = (thick[0].0, thick[0].0);
+            for w in thick.windows(2) {
+                if w[1].0 - w[0].0 <= 0.5 * il {
+                    cur.1 = w[1].0;
+                } else {
+                    cur = (w[1].0, w[1].0);
+                }
+                if cur.1 - cur.0 > best.1 - best.0 {
+                    best = cur;
+                }
+            }
+            if best.1 - best.0 >= 2.5 * il {
+                if let (Some(f), Some(l)) = (staff_at(best.0, true), staff_at(best.1, false)) {
+                    if l > f {
+                        overlay.push(sym("bracket", "BRACKET", "barlines", x0, best.0, c.w() as f64, best.1 - best.0, 0.75, f));
+                        out.push((f, l, "bracket"));
+                    }
+                }
+            }
+        }
     }
     out
 }

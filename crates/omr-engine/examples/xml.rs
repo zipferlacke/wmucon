@@ -22,11 +22,14 @@ fn main() {
         })
         .collect();
     let rep = session::make_report(&pages);
+    if let Ok(path) = std::env::var("OMR_REPORT") {
+        std::fs::write(path, serde_json::to_string(&rep).unwrap()).unwrap();
+    }
     for p in &rep.pages {
         for c in &p.checks {
             eprintln!("Prüfen: {} Zeile {} Takt {:?} fehlt {:?} bei {:.0},{:.0}", c.kind, c.staff, c.measure, c.missing, c.x, c.y);
         }
     }
     let title = session::title_of(&pages).unwrap_or("Noten".into());
-    std::fs::write(&a[1], session::musicxml(&title, &pages).expect("keine Noten")).unwrap();
+    std::fs::write(&a[1], session::musicxml(&title, &pages, session::VerseLayout::parse(&std::env::var("OMR_VERSES").unwrap_or_default())).expect("keine Noten")).unwrap();
 }

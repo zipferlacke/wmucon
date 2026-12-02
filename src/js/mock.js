@@ -149,7 +149,7 @@ function makeResult() {
         pages: 2,
         symbols: pages.reduce((n, p) => n + p.symbols.length, 0),
         measures: pages.reduce((n, p) => n + p.measures.length, 0),
-        agree: count('agree'), partial: count('partial'), differ: count('differ'), unconfirmed: 0,
+        agree: count('agree'), partial: count('partial'), differ: count('differ'), unconfirmed: 0, verseBlock: true, lyricVerses: 1,
         missingStaves: 0,
         homrUsed: false,
       },

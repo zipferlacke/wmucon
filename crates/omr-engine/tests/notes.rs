@@ -43,7 +43,7 @@ fn musicxml_roundtrip() {
     };
     let texts = [verse];
     let layout = vec![PageLayout { width: a.image.width() as f64, height: a.image.height() as f64, interline: a.scale.unwrap().interline as f64, staves: &a.staves, texts: &texts }];
-    let xml = to_musicxml(&[r.music.clone()], &ScoreMeta { title: "Test & <Titel>", layout });
+    let xml = to_musicxml(&[r.music.clone()], &ScoreMeta { title: "Test & <Titel>", verses: Default::default(), layout });
     assert!(xml.contains("<page-layout>") && xml.contains("<system-distance>") && xml.contains(" width=\""));
     assert!(xml.contains(">2. Strophe: Grüße aus Köln</words>"), "Strophentext als Text unter der letzten Zeile");
     assert!(xml.contains("<beats>3</beats>"));
@@ -87,7 +87,7 @@ fn musicxml_repeats() {
     let a = omr_engine::page::analyze_page(&pages[0]).unwrap();
     let r = omr_engine::recognize::recognize(&a).unwrap();
     let layout = vec![PageLayout { width: a.image.width() as f64, height: a.image.height() as f64, interline: a.scale.unwrap().interline as f64, staves: &a.staves, texts: &[] }];
-    let xml = to_musicxml(&[r.music.clone()], &ScoreMeta { title: "Volta", layout });
+    let xml = to_musicxml(&[r.music.clone()], &ScoreMeta { title: "Volta", verses: Default::default(), layout });
     assert!(xml.contains("<repeat direction=\"forward\"/>") && xml.contains("<repeat direction=\"backward\"/>"));
     assert!(xml.contains("<ending number=\"1\" type=\"start\">") && xml.contains("<ending number=\"2\" type=\"start\">"));
     assert!(xml.contains("<type>16th</type>"));

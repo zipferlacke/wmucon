@@ -219,20 +219,21 @@ async fn recheck_region(
     .map_err(|e| e.to_string())?
 }
 
-fn job_info(state: &State<AppState>, id: &str) -> Result<JobInfo, String> {
-    state
-        .jobs
-        .lock()
-        .unwrap()
-        .get(id)
-        .cloned()
-        .ok_or_else(|| i18n::tr("Unbekannter Durchlauf – bitte Datei erneut erkennen lassen.", "Unknown run – please recognize the file again.").into())
+/// MusicXML mit den aktuellen Einstellungen (Strophen-Anordnung) neu schreiben und den Stand liefern.
+fn fresh_job(app: &AppHandle, state: &State<AppState>, id: &str) -> Result<JobInfo, String> {
+    let settings = Settings::load(&config_dir(app)?);
+    let mut jobs = state.jobs.lock().unwrap();
+    let job = jobs
+        .get_mut(id)
+        .ok_or_else(|| i18n::tr("Unbekannter Durchlauf – bitte Datei erneut erkennen lassen.", "Unknown run – please recognize the file again."))?;
+    job::write_musicxml_with(job, omr_engine::session::VerseLayout::parse(&settings.verse_layout));
+    Ok(job.clone())
 }
 
 /// Erkanntes MusicXML an einen Wunschort kopieren.
 #[tauri::command]
-fn export_musicxml(state: State<AppState>, job_id: String, dest: String) -> Result<String, String> {
-    let info = job_info(&state, &job_id)?;
+fn export_musicxml(app: AppHandle, state: State<AppState>, job_id: String, dest: String) -> Result<String, String> {
+    let info = fresh_job(&app, &state, &job_id)?;
     let src = info.musicxml.ok_or(i18n::tr("Es wurden noch keine Noten erkannt.", "No notes have been recognized yet."))?;
     let mut dest = PathBuf::from(dest);
     if dest.extension().is_none() {
@@ -244,7 +245,7 @@ fn export_musicxml(state: State<AppState>, job_id: String, dest: String) -> Resu
 
 #[tauri::command]
 fn open_in_musescore(app: AppHandle, state: State<AppState>, job_id: String) -> Result<(), String> {
-    let info = job_info(&state, &job_id)?;
+    let info = fresh_job(&app, &state, &job_id)?;
     let file = info.musicxml.ok_or(i18n::tr("Es wurden noch keine Noten erkannt.", "No notes have been recognized yet."))?;
     let settings = Settings::load(&config_dir(&app)?);
     match engines::find_musescore(&settings) {
