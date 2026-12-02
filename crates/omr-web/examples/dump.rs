@@ -11,5 +11,5 @@ fn main() {
     }
     std::fs::write(out.join("result.json"), s.result().map_err(|_| "Ergebnis").unwrap()).unwrap();
     std::fs::write(out.join("recheck.json"), s.recheck(0, 0.0, 0.0, 10.0, 10.0, "nothing").map_err(|_| "Prüfen").unwrap()).unwrap();
-    std::fs::write(out.join("score.musicxml"), s.musicxml().unwrap()).unwrap();
+    std::fs::write(out.join("score.musicxml"), s.musicxml(None).unwrap()).unwrap();
 }

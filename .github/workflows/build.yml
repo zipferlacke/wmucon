@@ -29,11 +29,13 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --release
+        with:
+          key: tests
+      # Nur die Erkennung (samt Beispielen) testen – die App selbst bauen die Jobs unten ohnehin.
+      - run: cargo test --release -p omr-core -p omr-engine -p omr-web --all-targets
 
   desktop:
     name: ${{ matrix.name }}
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -98,7 +100,6 @@ jobs:
   # releases/latest/download/… direkt darauf zeigen kann.
   linux:
     name: Linux ${{ matrix.arch }}
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -161,7 +162,6 @@ jobs:
 
   flatpak:
     name: Flatpak ${{ matrix.arch }}
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -191,7 +191,6 @@ jobs:
   # Modelle für die Texterkennung. Ergebnis: wmucon-web.zip – auf dem Webspace entpacken, fertig.
   web:
     name: Web
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -221,8 +220,10 @@ jobs:
   # was fertig wurde, statt ganz auszufallen. Abgebrochene Läufe nicht.
   release:
     name: Release
-    if: startsWith(github.ref, 'refs/tags/') && !cancelled()
-    needs: [desktop, linux, flatpak, web]
+    # Die Builds laufen parallel zu den Tests (spart die Wartezeit); veröffentlicht wird nur,
+    # wenn die Tests grün sind.
+    if: startsWith(github.ref, 'refs/tags/') && !cancelled() && needs.test.result == 'success'
+    needs: [test, desktop, linux, flatpak, web]
     runs-on: ubuntu-latest
     permissions:
       contents: write
