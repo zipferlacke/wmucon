@@ -31,8 +31,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: tests
-      # Nur die Erkennung (samt Beispielen) testen – die App selbst bauen die Jobs unten ohnehin.
-      - run: cargo test --release -p omr-core -p omr-engine -p omr-web --all-targets
+      # Alles testen: Erkennung, Web-Modul und App (inkl. Beispielprogramme)
+      - run: cargo test --workspace --release --all-targets
 
   desktop:
     name: ${{ matrix.name }}
