@@ -1,6 +1,6 @@
 //! Komplette Erkennung einer bereits analysierten Seite (Notenlinien bekannt).
 
-use crate::music::{assemble, attach_lyrics, attach_navigation, PageMusic};
+use crate::music::{assemble, attach_lyrics, attach_navigation, clean_lyrics, PageMusic};
 use crate::ocr::{mask_text, TextBox};
 use crate::page::PageAnalysis;
 use crate::ai::{SegMap, SegModel};
@@ -41,6 +41,7 @@ pub fn recognize_corrected(a: &PageAnalysis, texts: &[TextBox], ai: Option<&SegM
     let mut music = assemble(&symbols, &a.staves, scale.interline as f64);
     attach_lyrics(&mut music, texts, &a.staves, scale.interline as f64);
     attach_navigation(&mut music, texts, &a.staves, scale.interline as f64);
+    clean_lyrics(&mut music);
     Some(Recognition { symbols, music })
 }
 

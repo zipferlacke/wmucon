@@ -909,6 +909,18 @@
 
 /* Bereich prüfen: Symbol-Korrekturen in einer Reihe */
 .region-menu {
+  & .region-suggest {
+    display: grid;
+    gap: 0.25rem;
+    margin-bottom: 0.4rem;
+
+    & button {
+      justify-content: flex-start;
+      text-align: left;
+      font-weight: 600;
+    }
+    & p { margin: 0; }
+  }
   & .region-symbols {
     display: flex;
     flex-wrap: wrap;
@@ -926,3 +938,86 @@
     }
   }
 }
+
+/* „Bitte prüfen“: rote Markierungen im Notenbild, Navigation in der Werkzeugleiste */
+.ov {
+  & .check {
+    fill: var(--clr-differ, #dc2626);
+    fill-opacity: 0.14;
+    stroke: var(--clr-differ, #dc2626);
+    stroke-width: 2.5;
+    stroke-dasharray: 8 5;
+    vector-effect: non-scaling-stroke;
+    cursor: pointer;
+
+    &:hover { fill-opacity: 0.26; }
+    &.auto {
+      fill: var(--clr-partial, #f59e0b);
+      stroke: var(--clr-partial, #f59e0b);
+    }
+    &.is-current {
+      stroke-width: 4;
+      stroke-dasharray: none;
+      fill-opacity: 0.22;
+    }
+    &.is-ok,
+    &.is-ok + .check-label { display: none; }
+  }
+  & .check-label {
+    pointer-events: none;
+    text-anchor: middle;
+    font: 700 26px system-ui, sans-serif;
+    fill: var(--clr-differ, #dc2626);
+    paint-order: stroke;
+    stroke: white;
+    stroke-width: 4px;
+  }
+  &.hide-checks .g-checks { display: none; }
+}
+
+.checks-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.1rem;
+
+  & #btn-check-next {
+    color: var(--clr-differ, #dc2626);
+    font-weight: 600;
+  }
+}
+
+.region-menu {
+  & .region-issue {
+    margin: 0 0 0.3rem;
+    padding: 0.35rem 0.5rem;
+    border-left: 3px solid var(--clr-differ, #dc2626);
+    background: color-mix(in srgb, var(--clr-differ, #dc2626) 8%, transparent);
+    border-radius: 0.25rem;
+  }
+}
+
+/* Export-Menü: Wahl, wohin die weiteren Strophen kommen */
+.menu-list .verse-layout {
+  margin: 0.3rem 0 0;
+  padding: 0.4rem 0.6rem 0.5rem;
+  border: 0;
+  border-top: 1px solid var(--border, #e5e7eb);
+  display: grid;
+  gap: 0.25rem;
+
+  & legend {
+    padding: 0.2rem 0 0;
+    font-size: 0.8rem;
+    color: var(--muted, #6b7280);
+  }
+  & label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+}
+
+.canvas.is-picking,
+.canvas.is-picking * { cursor: crosshair !important; }

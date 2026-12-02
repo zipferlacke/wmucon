@@ -18,11 +18,14 @@ pub struct Settings {
     pub text_language: String,
     /// KI-Erkennung der Notenköpfe (genauer bei Scans, langsamer)
     pub ai: bool,
+    /// Weitere Strophen in der Ausgabe: `auto` (wie im Original), `notes` (alle unter die Noten),
+    /// `block` (als Textblock am Ende)
+    pub verse_layout: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { musescore_path: None, ocr: true, cyrillic: true, language: "auto".into(), text_language: "auto".into(), ai: true }
+        Self { musescore_path: None, ocr: true, cyrillic: true, language: "auto".into(), text_language: "auto".into(), ai: true, verse_layout: "auto".into() }
     }
 }
 

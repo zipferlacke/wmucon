@@ -4,7 +4,7 @@
 import { getLang, t } from './i18n.js';
 
 const KEY = 'wmucon.settings';
-const DEFAULTS = { musescorePath: null, ocr: true, cyrillic: true, language: 'auto', textLanguage: 'auto', ai: true };
+const DEFAULTS = { musescorePath: null, ocr: true, cyrillic: true, language: 'auto', textLanguage: 'auto', ai: true, verseLayout: 'auto' };
 
 let worker = null;
 let seq = 0;
@@ -67,7 +67,7 @@ function download(blob, name) {
 }
 
 async function musicxmlBlob() {
-  const xml = await call('musicxml');
+  const xml = await call('musicxml', { verses: loadSettings().verseLayout ?? 'auto' });
   if (!xml) throw new Error(t('web.noMusic'));
   return new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml' });
 }

@@ -52,6 +52,15 @@ pub struct Head {
     pub stem: Option<usize>,
     pub dot: bool,
     pub acc: Option<Acc>,
+    /// Brevis (Doppelganze: hohler Kopf zwischen senkrechten Strichen)
+    pub breve: bool,
+    /// Kein sicherer Punkt gefunden, aber rechts neben dem Kopf liegt ein punktartiger Fleck
+    /// (z. B. auf einer Notenlinie) – Hinweis für die Takt-Reparatur
+    pub dot_maybe: bool,
+    /// vom Nutzer festgelegter Notenwert (Viertel, ohne Punkt)
+    pub forced: Option<f64>,
+    /// vom Nutzer festgelegt: punktiert ja/nein
+    pub forced_dot: Option<bool>,
     pub conf: f64,
 }
 
@@ -110,11 +119,14 @@ pub struct StaffHeader {
     /// Ende des Kopfbereichs (x)
     pub end: f64,
     pub time_sig: bool,
+    /// Taktzeichen statt Ziffern: `common` (C) oder `cut` (¢, Alla breve)
+    pub time_symbol: Option<&'static str>,
 }
 
 pub struct PageSymbols {
     /// Klammern links (eckig/geschweift): verbinden Notenzeilen first..=last zu einem System
-    pub brackets: Vec<(usize, usize)>,
+    /// Klammern links am System: erste/letzte Notenzeile, `bracket` | `brace`
+    pub brackets: Vec<(usize, usize, &'static str)>,
     pub headers: Vec<StaffHeader>,
     pub heads: Vec<Head>,
     pub stems: Vec<Stem>,
@@ -127,6 +139,12 @@ pub struct PageSymbols {
     pub nav: crate::nav::NavSigns,
     /// Für das Overlay (Audiveris-ähnliche Namen, damit Legende/Labels passen)
     pub overlay: Vec<Symbol>,
+    /// Halte- und Bindebögen
+    pub curves: Vec<crate::curves::Curve>,
+}
+
+pub(crate) fn sym_pub(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f64, conf: f64, staff: usize) -> Symbol {
+    sym(kind, shape, cat, x, y, w, h, conf, staff)
 }
 
 fn sym(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f64, conf: f64, staff: usize) -> Symbol {
@@ -193,11 +211,23 @@ pub fn detect_with(
     };
 
     // ------------------------------------------------------------ 2. Kopfbereich
-    let headers: Vec<StaffHeader> = staves
+    let mut headers: Vec<StaffHeader> = staves
         .iter()
         .enumerate()
         .map(|(k, s)| header(&clean, &bcomps, s, il, k, &mut overlay))
         .collect();
+    // C / ¢ direkt nach Schlüssel und Vorzeichen (zerfällt nach dem Linienentfernen oft in Stücke)
+    {
+        let dist0 = distance(&clean);
+        for (k, st) in staves.iter().enumerate() {
+            if let Some((x1, cut, bbox)) = common_time(&clean, &dist0, st, headers[k].end, il) {
+                headers[k].end = x1;
+                headers[k].time_sig = true;
+                headers[k].time_symbol = Some(if cut { "cut" } else { "common" });
+                overlay.push(sym("time-symbol", if cut { "CUT_TIME" } else { "COMMON_TIME" }, "time", bbox.0, bbox.1, bbox.2, bbox.3, 0.7, k));
+            }
+        }
+    }
 
     // ------------------------------------------------------------ 3. Notenköpfe
     let dist = distance(&clean);
@@ -249,7 +279,7 @@ pub fn detect_with(
                 continue;
             }
             let conf = (0.55 + (d as f64 / il - 0.3) * 1.5 + (fill - 0.85)).clamp(0.3, 0.99);
-            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, conf });
+            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf });
         }
     }
 
@@ -328,7 +358,7 @@ pub fn detect_with(
         while ox1 + 1.0 < bin.width as f64 && bin.get((ox1 + 1.0) as u32, fy as u32) && ox1 - x1 < 0.6 * il {
             ox1 += 1.0;
         }
-        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, conf: 0.75 });
+        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.75 });
     }
 
     // ------------------------------------------------------------ 4. Senkrechte Striche
@@ -390,7 +420,7 @@ pub fn detect_with(
     }
     for (fx, fy, k, _) in kept {
         // schmale Außenbreite: ohne Hals fällt der Kopf später wieder weg (keine ganze Note)
-        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, conf: 0.6 });
+        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.6 });
     }
     // KI-Karte vorhanden: Notenköpfe aus der Karte (Akkorde werden in einzelne Köpfe zerlegt)
     if let Some(map) = ai {
@@ -422,10 +452,40 @@ pub fn detect_with(
                 let ys: Vec<f64> = rows.iter().filter(|r| r.1 > 0).map(|r| r.0).collect();
                 let (Some(&ya), Some(&yb)) = (ys.first(), ys.last()) else { continue };
                 let hh = yb - ya + 1.0 / sc;
-                // Zahl übereinander liegender Köpfe (Terzen: ein Linienabstand Versatz)
-                let n = (((hh - 0.9 * il) / il).round().max(0.0) as usize) + 1;
+                // Köpfe auf Linien-/Zwischenraumhöhen suchen: je Höhe Anteil Kartenpixel in einem Band
+                // von ±0,4 LA; die besten Höhen mit mindestens einer Terz Abstand nehmen
+                let cyb = (ya + yb) / 2.0;
+                let Some(k0) = staff_of((cx0 + cx1) / 2.0, cyb) else { continue };
+                let xm = (cx0 + cx1) / 2.0;
+                let bottom0 = line_y(&staves[k0], 4, xm);
+                let half0 = (bottom0 - line_y(&staves[k0], 0, xm)) / 8.0;
+                let band = |y: f64| -> f64 {
+                    let (my0, my1) = (((y - 0.4 * il) * sc).max(0.0) as u32, ((y + 0.4 * il) * sc) as u32);
+                    let mut n = 0;
+                    let mut tot = 0;
+                    for my in my0..=my1.min(map.height - 1) {
+                        for mx in mx0..=mx1 {
+                            tot += 1;
+                            n += (mlab[(my * map.width + mx) as usize] == ci as u32 + 1) as usize;
+                        }
+                    }
+                    n as f64 / tot.max(1) as f64
+                };
+                let s_lo = ((bottom0 - (yb - 0.3 * il)) / half0).ceil() as i32;
+                let s_hi = ((bottom0 - (ya + 0.3 * il)) / half0).floor() as i32;
+                let mut cand: Vec<(i32, f64)> = (s_lo..=s_hi.max(s_lo)).map(|sp| (sp, band(bottom0 - sp as f64 * half0))).collect();
+                cand.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let best = cand.first().map(|c| c.1).unwrap_or(0.0);
+                let mut picks: Vec<i32> = Vec::new();
+                for (sp, v) in cand {
+                    if v >= 0.6 * best && picks.iter().all(|&q| (q - sp).abs() >= 2) {
+                        picks.push(sp);
+                    }
+                }
+                let _ = hh;
+                let n = picks.len();
                 for j in 0..n {
-                    let fy = if n == 1 { (ya + yb) / 2.0 } else { ya + 0.45 * il + j as f64 * (hh - 0.9 * il) / (n - 1) as f64 };
+                    let fy = bottom0 - picks[j] as f64 * half0;
                     // x-Mitte dieses Kopfes aus den Kartenpixeln seiner Höhe
                     let (mut sx, mut cnt) = (0.0, 0.0);
                     let (my0, my1) = (((fy - 0.35 * il) * sc) as u32, ((fy + 0.35 * il) * sc) as u32);
@@ -445,8 +505,12 @@ pub fn detect_with(
                     if fx < headers[k].end + 0.2 * il {
                         continue;
                     }
-                    // gefüllt oder hohl: Schwärzung innen (ohne Notenlinien)
-                    let (_, inner) = ring_score(bin, &clean, fx, fy, il);
+                    // auf Linie/Zwischenraum einrasten (genauere Mitte für den Füll-Test)
+                    let sp = steps_of(k, fx, fy);
+                    let bottom = line_y(&staves[k], 4, fx);
+                    let fy = bottom - sp as f64 * (bottom - line_y(&staves[k], 0, fx)) / 8.0;
+                    // gefüllt oder hohl: Schwärzung innen (ohne Notenlinien), bestes von drei x-Lagen
+                    let inner = [-0.12, 0.0, 0.12].iter().map(|dx| ring_score(bin, &clean, fx + dx * il, fy, il).1).fold(1.0, f64::min);
                     let filled = inner > 0.55;
                     ai_heads.push(Head {
                         outer_w: 1.3 * il,
@@ -458,12 +522,23 @@ pub fn detect_with(
                         stem: None,
                         dot: false,
                         acc: None,
+                        breve: false, dot_maybe: false, forced: None, forced_dot: None,
                         conf: 0.9,
                     });
                 }
             }
         }
-        heads = ai_heads;
+        // doppelte Köpfe (gleiche Zeile und Höhe, fast gleiche Stelle) zusammenfassen
+        let mut uniq: Vec<Head> = Vec::new();
+        for h in ai_heads {
+            if let Some(u) = uniq.iter_mut().find(|u| u.staff == h.staff && u.steps == h.steps && (u.x - h.x).abs() < 0.8 * il) {
+                u.x = (u.x + h.x) / 2.0;
+                u.filled |= h.filled;
+                continue;
+            }
+            uniq.push(h);
+        }
+        heads = uniq;
     }
     if let Ok(rg) = std::env::var("OMR_SEGS") {
         let (a, b) = rg.split_once('-').unwrap_or(("0", "0"));
@@ -479,7 +554,28 @@ pub fn detect_with(
     for (r, h) in corr {
         match h {
             Hint::Erase => heads.retain(|hd| !inside(r, hd.x, hd.y)),
-            Hint::Head | Hint::Hollow => {
+            h if h.note_value().is_some() => {
+                let v = h.note_value().unwrap();
+                let inner: Vec<usize> = (0..heads.len()).filter(|&i| inside(r, heads[i].x, heads[i].y)).collect();
+                if inner.is_empty() {
+                    // keine Note im Bereich: eine setzen (auf Linie/Zwischenraum eingerastet)
+                    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                    if let Some(k) = staff_of(cx, cy) {
+                        let sp = steps_of(k, cx, cy);
+                        let bottom = line_y(&staves[k], 4, cx);
+                        let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
+                        let fy = bottom - sp as f64 * half;
+                        heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: v < 2.0, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: Some(v), forced_dot: None, conf: 1.0 });
+                    }
+                } else {
+                    for i in inner {
+                        heads[i].forced = Some(v);
+                        heads[i].filled = v < 2.0;
+                        heads[i].breve = false;
+                    }
+                }
+            }
+            Hint::Head | Hint::Hollow | Hint::Breve => {
                 let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
                 if let Some(k) = staff_of(cx, cy) {
                     // auf Linie/Zwischenraum einrasten
@@ -488,7 +584,7 @@ pub fn detect_with(
                     let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
                     let fy = bottom - sp as f64 * half;
                     heads.retain(|hd| !((hd.x - cx).abs() < 0.6 * il && (hd.y - fy).abs() < 0.4 * il));
-                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, conf: 1.0 });
+                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: *h == Hint::Breve, dot_maybe: false, forced: None, forced_dot: None, conf: 1.0 });
                 }
             }
             _ => {}
@@ -574,7 +670,7 @@ pub fn detect_with(
         }
         // Hals ohne erkannten Kopf: Kopf am Ende per Ellipsen-Ring suchen (hohle Köpfe in Scans,
         // deren Loch durch Notenlinien „ausläuft“)
-        if !bar_like && len >= 2.5 * il && len <= 6.0 * il {
+        if ai.is_none() && !bar_like && len >= 2.5 * il && len <= 6.0 * il {
             let mut best: Option<(f64, f64, bool, bool, f64)> = None;
             for up in [true, false] {
                 if let Some((cx, cy, filled, score)) = head_at_stem_end(bin, &clean, sg.x, if up { sg.y1 } else { sg.y0 }, up, il) {
@@ -587,7 +683,7 @@ pub fn detect_with(
                 if let Some(k) = staff_of(cx, cy) {
                     if cx > headers[k].end + 0.3 * il && !heads.iter().any(|h| (h.x - cx).abs() < 0.6 * il && (h.y - cy).abs() < 0.4 * il) {
                         let idx = stems.len();
-                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, conf: 0.6 });
+                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.6 });
                         stems.push(Stem { x: sg.x, y0: sg.y0, y1: sg.y1, up, heads: vec![heads.len() - 1], flags: 0, beamed: false });
                         continue;
                     }
@@ -596,8 +692,8 @@ pub fn detect_with(
         }
         loose.push(sg);
     }
-    // Akkorde: weitere (v. a. hohle) Köpfe am Hals übereinander suchen
-    for si in 0..stems.len() {
+    // Akkorde: weitere (v. a. hohle) Köpfe am Hals übereinander suchen (die KI-Karte kennt sie schon)
+    for si in 0..if ai.is_some() { 0 } else { stems.len() } {
         let st = stems[si].clone();
         let Some(&h0) = st.heads.first() else { continue };
         let k = heads[h0].staff;
@@ -616,7 +712,7 @@ pub fn detect_with(
             let cx = st.x + if st.up { -0.55 * il } else { 0.55 * il };
             if let Some((hx, hy, f, _)) = head_near(bin, &clean, cx, cy, il, 2.0) {
                 if f == filled && !heads.iter().any(|h| (h.x - hx).abs() < 0.6 * il && (h.y - hy).abs() < 0.4 * il) {
-                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, conf: 0.55 });
+                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.55 });
                     stems[si].heads.push(heads.len() - 1);
                 }
             }
@@ -710,9 +806,36 @@ pub fn detect_with(
             let mut run = 0.0f64;
             let mut gap = f64::MAX;
             let mut y = tip - 0.3 * il * dir;
-            let end = tip + 2.6 * il * dir;
-            let close = |run: f64, n: &mut u8| {
-                if run >= 0.2 * il && run <= 1.4 * il {
+            // nicht bis in den Kopf hinein zählen (kurze Hälse!)
+            let head_end = st
+                .heads
+                .iter()
+                .map(|&h| heads[h].y)
+                .min_by(|a, b| ((a - tip) * dir).total_cmp(&((b - tip) * dir)))
+                .map(|hy| hy - 0.65 * il * dir);
+            let end = match head_end {
+                Some(he) if (he - tip) * dir < 2.6 * il => he,
+                _ => tip + 2.6 * il * dir,
+            };
+            // Reste von Noten-/Hilfslinien neben dem Hals sind keine Fähnchen
+            let staff = st.heads.first().map(|&h| heads[h].staff);
+            let lt = scale.line as f64;
+            let on_line = |yc: f64, run: f64| -> bool {
+                let Some(k) = staff else { return false };
+                if run > 2.2 * lt + 1.0 {
+                    return false;
+                }
+                let top = line_y(&staves[k], 0, cx);
+                let r = (yc - top) / il;
+                (r - r.round()).abs() * il <= lt + 1.5 && r.round() >= -5.0 && r.round() <= 9.0
+            };
+            let dbgx = std::env::var("OMR_FLAGS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|x| (st.x - x).abs() < 3.0 * il).is_some();
+            let close = |run: f64, yend: f64, n: &mut u8| {
+                let yc = yend - dir * run / 2.0;
+                if dbgx {
+                    eprintln!("   Lauf {run} bei y {yc:.0} Seite {side} Linie {} (lt {lt})", on_line(yc, run));
+                }
+                if run >= 0.2 * il && run <= 1.4 * il && !on_line(yc, run) {
                     *n += 1;
                 }
             };
@@ -726,7 +849,7 @@ pub fn detect_with(
                     gap = 0.0;
                 } else {
                     if run > 0.0 {
-                        close(run, &mut n);
+                        close(run, y, &mut n);
                         run = 0.0;
                     }
                     gap += 1.0;
@@ -734,7 +857,7 @@ pub fn detect_with(
                 y += dir;
             }
             if run > 0.0 {
-                close(run, &mut n);
+                close(run, y, &mut n);
             }
             if off > 0.6 {
                 // weiter außen nur Fähnchen zählen (Balken wurden bei 0,55 schon erfasst)
@@ -749,6 +872,13 @@ pub fn detect_with(
                 beam = true;
             }
             best = best.max(n.min(4));
+        }
+        if let Ok(v) = std::env::var("OMR_FLAGS") {
+            if let Ok(x) = v.parse::<f64>() {
+                if (st.x - x).abs() < 3.0 * il {
+                    eprintln!("Hals x {:.0} y {:.0}..{:.0} oben {} Fähnchen {best} Balken {beam}", st.x, st.y0, st.y1, st.up);
+                }
+            }
         }
         st.flags = best;
         st.beamed = beam;
@@ -770,6 +900,75 @@ pub fn detect_with(
         {
             h.dot = true;
             overlay.push(sym("augmentation-dot", "AUGMENTATION_DOT", "dots", c.x0 as f64, c.y0 as f64, cw, ch, 0.7, h.staff));
+        }
+    }
+    // Korrektur „Punkt“: Note im Bereich (oder links daneben, wenn nur der Punkt markiert wurde)
+    for (r, h) in corr {
+        if *h != Hint::Dot {
+            continue;
+        }
+        let mut hit: Vec<usize> = (0..heads.len()).filter(|&i| inside(r, heads[i].x, heads[i].y)).collect();
+        if hit.is_empty() {
+            let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            if let Some(i) = (0..heads.len())
+                .filter(|&i| cx - heads[i].x > 0.3 * il && cx - heads[i].x < 2.2 * il && (cy - heads[i].y).abs() < 0.9 * il)
+                .min_by(|&a, &b| (cx - heads[a].x).total_cmp(&(cx - heads[b].x)))
+            {
+                hit.push(i);
+            }
+        }
+        for i in hit {
+            let now = heads[i].forced_dot.unwrap_or(heads[i].dot);
+            heads[i].forced_dot = Some(!now);
+        }
+    }
+    // unsichere Punkte: dunkler Fleck rechts neben dem Kopf, darüber/darunter hell
+    let head_pos: Vec<(f64, f64)> = heads.iter().map(|h| (h.x, h.y)).collect();
+    let stem_x: Vec<(f64, f64, f64)> = stems.iter().map(|s| (s.x, s.y0.min(s.y1), s.y0.max(s.y1))).collect();
+    for h in heads.iter_mut().filter(|h| !h.dot) {
+        let r = 0.12 * il;
+        let step = 0.08 * il;
+        let mut best: f64 = 0.0;
+        let mut dy = -0.75 * il;
+        while dy <= 0.75 * il {
+            let mut dx = 0.7 * il;
+            while dx <= 1.9 * il {
+                let (px, py) = (h.x + dx, h.y + dy);
+                dx += step;
+                let core = fill_ratio(bin, px - r, py - r, px + r, py + r);
+                if core < 0.8 {
+                    continue;
+                }
+                let other = head_pos.iter().any(|&(x, y)| (x - px).abs() < 0.75 * il && (y - py).abs() < 0.6 * il)
+                    || stem_x.iter().any(|&(x, y0, y1)| (x - px).abs() < 0.4 * il && py > y0 - 0.3 * il && py < y1 + 0.3 * il);
+                if other {
+                    continue;
+                }
+                // ringsum hell: oben/unten und schräg; waagrecht darf eine Notenlinie liegen
+                let o = 0.4 * il;
+                let ring = [
+                    fill_ratio(bin, px - r, py - o - r, px + r, py - o + r),
+                    fill_ratio(bin, px - r, py + o - r, px + r, py + o + r),
+                    fill_ratio(bin, px - o - r, py - o - r, px - o + r, py - o + r),
+                    fill_ratio(bin, px + o - r, py + o - r, px + o + r, py + o + r),
+                    fill_ratio(bin, px + o - r, py - o - r, px + o + r, py - o + r),
+                    fill_ratio(bin, px - o - r, py + o - r, px - o + r, py + o + r),
+                ];
+                let ring_max = ring.iter().copied().fold(0.0, f64::max);
+                // links/rechts auf Punkthöhe: nicht durchgehend schwarz (sonst Balken/Strich)
+                let side = fill_ratio(bin, px - 0.6 * il, py - 0.04 * il, px - 0.35 * il, py + 0.04 * il)
+                    .min(fill_ratio(bin, px + 0.35 * il, py - 0.04 * il, px + 0.6 * il, py + 0.04 * il));
+                if ring_max < 0.35 && side < 0.9 {
+                    best = best.max(core - ring_max);
+                }
+            }
+            dy += step;
+        }
+        if std::env::var("OMR_DOTS").ok().and_then(|v| v.parse::<f64>().ok()).is_some_and(|x| (h.x - x).abs() < 30.0) {
+            eprintln!("Punktprobe Kopf {:.0},{:.0} beste {best:.2}", h.x, h.y);
+        }
+        if best >= 0.6 {
+            h.dot_maybe = true;
         }
     }
     // Vorzeichen links neben Köpfen
@@ -828,13 +1027,132 @@ pub fn detect_with(
         }
     }
 
+    // Brevis |o|: hohler Kopf zwischen zwei kurzen senkrechten Strichen (oft doppelt)
+    let breve_dbg = std::env::var("OMR_BREVE").is_ok();
+    let mut breves: Vec<(usize, f64, f64, f64, f64)> = Vec::new(); // Zeile, x0, x1, y0, y1
+    for k in 0..staves.len() {
+        let (z0, z1) = (zones[k].0.max(0.0) as u32, zones[k].1 as u32);
+        let x_start = headers[k].end.max(0.0) as u32;
+        let x_end = (staves[k].right as u32).min(clean.width - 1);
+        // längster senkrechter Lauf je Spalte (Start, Länge)
+        let mut runs: Vec<(u32, u32, u32)> = Vec::new(); // x, y0, y1
+        for x in x_start..=x_end {
+            let (mut best, mut cur, mut st, mut bst) = (0u32, 0u32, 0u32, 0u32);
+            for y in z0..=z1 {
+                if clean.get(x, y) {
+                    if cur == 0 {
+                        st = y;
+                    }
+                    cur += 1;
+                    if cur > best {
+                        best = cur;
+                        bst = st;
+                    }
+                } else {
+                    cur = 0;
+                }
+            }
+            if best as f64 >= 1.0 * il && (best as f64) <= 8.0 * il {
+                runs.push((x, bst, bst + best - 1));
+            }
+        }
+        // zu Strichen gruppieren (benachbarte Spalten, ähnliche Ausdehnung; Doppelstriche zusammen)
+        let mut strokes: Vec<(f64, f64, f64, f64)> = Vec::new(); // x0, x1, y0, y1
+        for (x, y0, y1) in runs {
+            let (fy0, fy1) = (y0 as f64, y1 as f64);
+            if let Some(l) = strokes.iter_mut().rev().take(3).find(|l| {
+                let ov = l.3.min(fy1) - l.2.max(fy0);
+                (x as f64) - l.1 <= 0.35 * il && ov >= 0.5 * (l.3 - l.2).min(fy1 - fy0)
+            }) {
+                {
+                    l.1 = x as f64;
+                    l.2 = l.2.min(y0 as f64);
+                    l.3 = l.3.max(y1 as f64);
+                    continue;
+                }
+            }
+            strokes.push((x as f64, x as f64, y0 as f64, y1 as f64));
+        }
+        strokes.retain(|s| s.1 - s.0 <= 0.8 * il && s.3 - s.2 <= 3.0 * il && s.3 - s.2 >= 1.0 * il);
+        if breve_dbg {
+            eprintln!("Zeile {k} x {x_start}..{x_end} Striche rechts: {:?}", strokes.iter().filter(|s| s.0 > x_end as f64 - 400.0).map(|s| (s.0 as i32, s.1 as i32, s.2 as i32, s.3 as i32)).collect::<Vec<_>>());
+        }
+        for (li, l) in strokes.iter().enumerate() {
+            let Some(r) = strokes[li + 1..].iter().find(|r| {
+                let gap = r.0 - l.1;
+                let ov = l.3.min(r.3) - l.2.max(r.2);
+                let (la, lb) = (l.3 - l.2, r.3 - r.2);
+                (0.8 * il..=2.4 * il).contains(&gap) && ov >= 0.6 * la.min(lb) && la.min(lb) >= 0.5 * la.max(lb) && la.max(lb) >= 1.6 * il
+            }) else { continue };
+            let r = *r;
+            let wd = r.1 - l.0;
+            let cy = (l.2.max(r.2) + l.3.min(r.3)) / 2.0;
+            let fill = fill_ratio(bin, l.1 + 2.0, cy - 0.5 * il, r.0 - 2.0, cy + 0.5 * il);
+            if breve_dbg {
+                eprintln!("Paar {:.0}..{:.0} y {cy:.0} breit {:.2} Füllung {fill:.2}", l.0, r.1, wd / il);
+            }
+            if !(1.9 * il..=2.8 * il).contains(&wd) || !(0.1..=0.85).contains(&fill) {
+                continue;
+            }
+            // keine Hälse und keine schwarzen Köpfe
+            let (y0, y1) = (l.2.min(r.2), l.3.max(r.3));
+            let stem_at = |a: f64, b: f64| stems.iter().any(|st| st.x > a - 0.3 * il && st.x < b + 0.3 * il && st.y0.min(st.y1) < y1 && st.y0.max(st.y1) > y0);
+            if stem_at(l.0, l.1) || stem_at(r.0, r.1) {
+                continue;
+            }
+            if heads.iter().any(|h| h.staff == k && (h.filled || h.stem.is_some()) && h.x > l.0 - 0.6 * il && h.x < r.1 + 0.6 * il && h.y > y0 - 0.5 * il && h.y < y1 + 0.5 * il) {
+                continue;
+            }
+            if rests.iter().any(|re| re.staff == k && re.bbox.0 < r.1 + 0.2 * il && re.bbox.0 + re.bbox.2 > l.0 - 0.2 * il) {
+                continue;
+            }
+            if barlines.iter().any(|b| (b.x - l.0).abs() < 0.5 * il || (b.x - r.1).abs() < 0.5 * il) {
+                continue;
+            }
+            let long = if l.3 - l.2 >= r.3 - r.2 { *l } else { r };
+            breves.push((k, l.0, r.1, long.2, long.3));
+        }
+    }
+    for (k, bx0, bx1, by0, by1) in breves {
+        let (cx, cw) = ((bx0 + bx1) / 2.0, bx1 - bx0);
+        // Kopf in der Mitte der Striche (die Striche stehen symmetrisch um den Kopf)
+        let bottom = line_y(&staves[k], 4, cx);
+        let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
+        let sp = ((bottom - (by0 + by1) / 2.0) / half).round() as i32;
+        let pick = vec![(sp, bottom - sp as f64 * half)];
+        if breve_dbg {
+            eprintln!("Brevis {bx0:.0}..{bx1:.0} Zeile {k} Stufe {sp}");
+        }
+        let mut have: Vec<i32> = Vec::new();
+        for hi in 0..heads.len() {
+            let h = &heads[hi];
+            if h.staff == k && h.x > bx0 - 0.3 * il && h.x < bx1 + 0.3 * il && h.y > by0 - 0.3 * il && h.y < by1 + 0.3 * il {
+                if let Some(si) = h.stem {
+                    stems[si].heads.retain(|&x| x != hi);
+                }
+                let h = &mut heads[hi];
+                h.stem = None;
+                h.breve = true;
+                h.filled = false;
+                h.x = cx;
+                have.push(h.steps);
+            }
+        }
+        for (sp, y) in pick {
+            if have.iter().any(|&s| (s - sp).abs() < 2) {
+                continue;
+            }
+            heads.push(Head { outer_w: cw, x: cx, y, filled: false, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: true, dot_maybe: false, forced: None, forced_dot: None, conf: 0.7 });
+        }
+    }
+
     // Overlay: Köpfe, Hälse, Fähnchen/Balken, Taktstriche
     for h in &heads {
-        let (shape, w, hh) = match (h.filled, h.stem.is_some()) {
+        let (shape, w, hh) = if h.breve { ("BREVE", h.outer_w, 0.95 * il) } else { match (h.filled, h.stem.is_some()) {
             (true, _) => ("NOTEHEAD_BLACK", 1.25 * il, 0.95 * il),
             (false, true) => ("NOTEHEAD_VOID", 1.25 * il, 0.95 * il),
             (false, false) => ("WHOLE_NOTE", 1.4 * il, 0.95 * il),
-        };
+        } };
         overlay.push(sym("head", shape, "notes", h.x - w / 2.0, h.y - hh / 2.0, w, hh, h.conf, h.staff));
     }
     for st in &stems {
@@ -867,37 +1185,156 @@ pub fn detect_with(
     let bar_groups = crate::nav::bar_groups(&clean, &bcomps, staves, &barlines, il, &mut overlay);
     let nav = crate::nav::find_signs(raw, staves, il, &mut overlay);
 
-    let brackets = find_brackets(&bcomps, staves, il, &mut overlay);
-    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay }
+    let brackets = find_brackets(&bcomps, &blab, clean.width as usize, staves, il, &mut overlay);
+    let starts: Vec<f64> = headers.iter().map(|h| h.end).collect();
+    let mut curves = crate::curves::find(bin, staves, scale, &heads, &stems, &starts, &mut overlay);
+    curves.retain(|c| !corr.iter().any(|(r, h)| matches!(h, Hint::Erase) && inside(r, (c.x0 + c.x1) / 2.0, c.bbox.1 + c.bbox.3 / 2.0)));
+
+    // Unbekannte Zeichen: Tinte in einer Notenzeile, die kein erkanntes Symbol erklärt → „Bitte prüfen“
+    let boxes: Vec<(f64, f64, f64, f64)> = overlay.iter().map(|o| (o.x - 0.15 * il, o.y - 0.15 * il, o.x + o.w + 0.15 * il, o.y + o.h + 0.15 * il)).collect();
+    let lw = clean.width as usize;
+    let mut unknown = Vec::new();
+    for (ci, c) in bcomps.iter().enumerate() {
+        let (cw, ch) = (c.w() as f64, c.h() as f64);
+        if (c.area as f64) < 0.3 * il * il || cw.max(ch) < 0.7 * il || cw > 12.0 * il || ch > 6.0 * il {
+            continue;
+        }
+        // Hilfslinien, Bruchstücke von Takt- und Halsstrichen
+        if ch <= 0.4 * il || cw <= 0.5 * il {
+            continue;
+        }
+        let (cx, cy) = (c.cx(), c.cy());
+        let Some(k) = staff_of(cx, cy) else { continue };
+        // kleine Zeichen außerhalb der Linien (Fingersatz, Generalbassziffern, Text) nicht melden
+        let (top, bot) = (line_y(&staves[k], 0, cx), line_y(&staves[k], 4, cx));
+        if (c.y0 as f64 > bot + 0.8 * il || (c.y1 as f64) < top - 0.8 * il) && ch < 2.0 * il && cw < 1.6 * il {
+            continue;
+        }
+        if cx < headers[k].end + 0.5 * il || corr.iter().any(|(r, h)| matches!(h, Hint::Erase) && inside(r, cx, cy)) {
+            continue;
+        }
+        let near: Vec<&(f64, f64, f64, f64)> = boxes.iter().filter(|b| b.0 < c.x1 as f64 && b.2 > c.x0 as f64 && b.1 < c.y1 as f64 && b.3 > c.y0 as f64).collect();
+        let id = ci as u32 + 1;
+        let (mut tot, mut cov) = (0usize, 0usize);
+        for y in c.y0..=c.y1 {
+            for x in c.x0..=c.x1 {
+                if blab[y as usize * lw + x as usize] == id {
+                    tot += 1;
+                    let (fx, fy) = (x as f64, y as f64);
+                    if near.iter().any(|b| fx >= b.0 && fx <= b.2 && fy >= b.1 && fy <= b.3) {
+                        cov += 1;
+                    }
+                }
+            }
+        }
+        if (cov as f64) < 0.35 * tot as f64 {
+            unknown.push((c.x0 as f64, c.y0 as f64, cw, ch, k));
+        }
+    }
+    for &(x, y, w, h, k) in &unknown {
+        if std::env::var("OMR_UNKNOWN").is_ok() {
+            eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
+        }
+        overlay.push(sym("unknown", "UNKNOWN", "other", x, y, w, h, 0.0, k));
+    }
+    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves }
 }
 
 /// Eckige und geschweifte Klammern links vor den Notenzeilen. Sie gruppieren Zeilen zu Systemen,
 /// auch wenn die Taktstriche nicht durchgezogen sind (Chor, Orchester).
-fn find_brackets(comps: &[Comp], staves: &[Staff], il: f64, overlay: &mut Vec<Symbol>) -> Vec<(usize, usize)> {
+fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f64, overlay: &mut Vec<Symbol>) -> Vec<(usize, usize, &'static str)> {
     let mut out = Vec::new();
     if staves.len() < 2 {
         return out;
     }
-    for c in comps {
+    let staff_at = |y: f64, top: bool| -> Option<usize> {
+        if top {
+            staves.iter().position(|s| (s.top - y).abs() < 2.5 * il)
+        } else {
+            staves.iter().rposition(|s| (s.bottom - y).abs() < 2.5 * il)
+        }
+    };
+    for (ci, c) in comps.iter().enumerate() {
         let (x0, x1, y0, y1) = (c.x0 as f64, c.x1 as f64, c.y0 as f64, c.y1 as f64);
         let h = y1 - y0;
-        if h < 6.0 * il || c.w() as f64 > 2.5 * il || c.w() as f64 > h * 0.3 {
+        if h < 3.5 * il || c.w() as f64 > 2.5 * il || c.w() as f64 > h * 0.3 {
             continue;
         }
-        // Lage: rechts endet die Klammer an (oder kurz vor) den Notenzeilen
-        // Haken der eckigen Klammer ragen über die oberste/unterste Linie und etwas nach rechts
-        let Some(first) = staves.iter().position(|s| (s.top - y0).abs() < 2.5 * il && x1 <= s.left + 1.4 * il && x0 >= s.left - 3.5 * il && x0 < s.left) else {
-            continue;
-        };
-        let Some(last) = staves.iter().rposition(|s| (s.bottom - y1).abs() < 2.5 * il) else { continue };
-        if last <= first {
+        // links von den Notenzeilen
+        if !staves.iter().any(|s| x1 <= s.left + 1.4 * il && x0 >= s.left - 3.5 * il && x0 < s.left && y0 < s.bottom && y1 > s.top) {
             continue;
         }
-        // geschweift: Breite schwankt stark über die Höhe; eckig: senkrechter Balken + Haken
-        let shape = if c.fill() < 0.35 { "BRACE" } else { "BRACKET" };
-        let kind = if shape == "BRACE" { "brace" } else { "bracket" };
-        overlay.push(sym(kind, shape, "barlines", x0, y0, c.w() as f64, h, 0.75, first));
-        out.push((first, last));
+        // Zeilenprofil: Breite und Mitte der Schwärzung je Zeile
+        let id = ci as u32 + 1;
+        let mut rows: Vec<(f64, f64, f64)> = Vec::new(); // y, Breite, Mitte
+        for y in c.y0..=c.y1 {
+            let (mut n, mut sx) = (0.0, 0.0);
+            for x in c.x0..=c.x1 {
+                if lab[y as usize * lw + x as usize] == id {
+                    n += 1.0;
+                    sx += x as f64;
+                }
+            }
+            if n > 0.0 {
+                rows.push((y as f64, n, sx / n));
+            }
+        }
+        // Form: Akkolade = gebogen (Mitte wandert), an den Enden spitz; eckige Klammer = gerader,
+        // dicker Balken mit Haken; Systemlinie = dünner gerader Strich
+        let n = rows.len();
+        let mid = &rows[n / 10..n - n / 10];
+        let cmin = mid.iter().map(|r| r.2).fold(f64::MAX, f64::min);
+        let cmax = mid.iter().map(|r| r.2).fold(f64::MIN, f64::max);
+        let mut ws: Vec<f64> = mid.iter().map(|r| r.1).collect();
+        ws.sort_by(f64::total_cmp);
+        let wmed = ws[ws.len() / 2];
+        let wmax = ws.last().copied().unwrap_or(0.0);
+        let ends = rows[..n / 12 + 1].iter().chain(rows[n - n / 12 - 1..].iter()).map(|r| r.1).fold(0.0, f64::max);
+        if std::env::var("OMR_BRACKET").is_ok() {
+            eprintln!("   Mitte wandert {:.2} LA, Breite median {:.2} max {:.2} Enden {:.2}", (cmax - cmin) / il, wmed / il, wmax / il, ends / il);
+        }
+        let brace = cmax - cmin > 0.35 * il && wmax >= 0.3 * il && ends < 0.6 * wmax;
+        if brace {
+            if let (Some(f), Some(l)) = (staff_at(y0, true), staff_at(y1, false)) {
+                if l > f {
+                    overlay.push(sym("brace", "BRACE", "barlines", x0, y0, c.w() as f64, h, 0.75, f));
+                    out.push((f, l, "brace"));
+                }
+            }
+            continue;
+        }
+        let thick: Vec<&(f64, f64, f64)> = rows.iter().filter(|r| r.1 >= 0.45 * il).collect();
+        let thin_line = rows.iter().filter(|r| r.1 < 0.45 * il).count() as f64 > 0.3 * n as f64;
+        if thin_line {
+            if let (Some(f), Some(l)) = (staff_at(y0, true), staff_at(y1, false)) {
+                if l > f {
+                    out.push((f, l, "line"));
+                }
+            }
+        }
+        if thick.len() as f64 >= 2.5 * il {
+            // längster zusammenhängender dicker Abschnitt (Lücken bis 0,5 LA) = Klammerbalken
+            let mut best: (f64, f64) = (0.0, 0.0);
+            let mut cur: (f64, f64) = (thick[0].0, thick[0].0);
+            for w in thick.windows(2) {
+                if w[1].0 - w[0].0 <= 0.5 * il {
+                    cur.1 = w[1].0;
+                } else {
+                    cur = (w[1].0, w[1].0);
+                }
+                if cur.1 - cur.0 > best.1 - best.0 {
+                    best = cur;
+                }
+            }
+            if best.1 - best.0 >= 2.5 * il {
+                if let (Some(f), Some(l)) = (staff_at(best.0, true), staff_at(best.1, false)) {
+                    if l > f {
+                        overlay.push(sym("bracket", "BRACKET", "barlines", x0, best.0, c.w() as f64, best.1 - best.0, 0.75, f));
+                        out.push((f, l, "bracket"));
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -1001,7 +1438,7 @@ fn header(clean: &Binary, comps: &[Comp], s: &Staff, il: f64, k: usize, overlay:
             }
             let cy_ink = if n > 0.0 { sy / n } else { (y0 + y1) / 2.0 };
             let mid = (top + bottom) / 2.0;
-            let clef = if y1 > bottom + 0.3 * il && y0 < top - 0.3 * il {
+            let clef = if (y1 > bottom + 0.3 * il && y0 < top - 0.3 * il) || h >= 4.6 * il {
                 Clef::Treble
             } else if cy_ink < mid - 0.35 * il && y0 > top - 0.6 * il {
                 Clef::Bass
@@ -1119,7 +1556,7 @@ fn header(clean: &Binary, comps: &[Comp], s: &Staff, il: f64, k: usize, overlay:
         }
         break;
     }
-    StaffHeader { clef, key, end, time_sig }
+    StaffHeader { clef, key, end, time_sig, time_symbol: None }
 }
 
 /// Vorzeichen links neben einem Kopf (Abstand 0,8–3 Linienabstände).
@@ -1333,6 +1770,108 @@ fn find_rests(
         }
     }
     (out, similes)
+}
+
+/// C oder ¢ hinter dem Kopfbereich: liefert (rechter Rand, durchgestrichen, Umriss x,y,w,h).
+fn common_time(clean: &Binary, dist: &[f32], st: &Staff, end: f64, il: f64) -> Option<(f64, bool, (f64, f64, f64, f64))> {
+    let (top, bottom) = (st.top, st.bottom);
+    let x_from = (end + 0.1 * il) as u32;
+    let x_to = (end + 3.0 * il) as u32;
+    // Tinte im Fenster sammeln: Spaltengruppen ab dem Kopfende; eine schmale erste Gruppe (übersehenes
+    // Vorzeichen) wird übersprungen
+    let col_ink = |x: u32| ((top - 1.2 * il) as u32..(bottom + 1.2 * il) as u32).filter(|&y| clean.get(x, y)).count();
+    let mut groups: Vec<(u32, u32)> = Vec::new();
+    let mut cur: Option<(u32, u32)> = None;
+    let mut gap = 0;
+    for x in x_from..x_to + (1.5 * il) as u32 {
+        if col_ink(x) > 0 {
+            cur = Some(cur.map_or((x, x), |c| (c.0, x)));
+            gap = 0;
+        } else if let Some(c) = cur {
+            gap += 1;
+            if gap as f64 > 0.3 * il {
+                groups.push(c);
+                cur = None;
+                if groups.len() == 2 {
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(c) = cur {
+        groups.push(c);
+    }
+    for g in groups.iter().take(3).filter(|g| (g.1 - g.0 + 1) as f64 >= 0.8 * il) {
+        if let Some(r) = common_time_at(clean, dist, top, bottom, g.0, g.1, il) {
+            return Some(r);
+        }
+    }
+    None
+}
+
+fn common_time_at(clean: &Binary, dist: &[f32], top: f64, bottom: f64, x0: u32, x1: u32, il: f64) -> Option<(f64, bool, (f64, f64, f64, f64))> {
+    let w = clean.width as usize;
+    let mid = (top + bottom) / 2.0;
+    let bw = (x1 - x0 + 1) as f64;
+    let dbg = std::env::var("OMR_HEADER").is_ok();
+    if dbg {
+        eprintln!("Taktzeichen? Zeile oben {top:.0}: x {x0}-{x1} ({:.1} LA)", bw / il);
+    }
+    if !(0.8 * il..=2.4 * il).contains(&bw) {
+        return None;
+    }
+    let ys: Vec<u32> = ((top - 1.2 * il) as u32..(bottom + 1.2 * il) as u32).filter(|&y| (x0..=x1).any(|x| clean.get(x, y))).collect();
+    let (y0, y1) = (*ys.first()? as f64, *ys.last()? as f64);
+    let bh = y1 - y0 + 1.0;
+    let cy = (y0 + y1) / 2.0;
+    if dbg {
+        eprintln!("   y {y0:.0}-{y1:.0} ({:.1} LA), Mitte {:.1}", bh / il, (cy - mid) / il);
+    }
+    if !(1.8 * il..=5.5 * il).contains(&bh) || (cy - mid).abs() > 0.8 * il {
+        return None;
+    }
+    // kein Notenkopf (dicke Stelle) darin
+    let maxd = (y0 as u32..=y1 as u32).flat_map(|y| (x0..=x1).map(move |x| (x, y))).map(|(x, y)| dist[y as usize * w + x as usize]).fold(0f32, f32::max);
+    if maxd as f64 > 0.45 * il {
+        return None;
+    }
+    // C-Form: nahe der Mitte links ein Bogen, dann Weiß, rechts höchstens ein schmaler Strich (¢)
+    let row_ok = |y: f64| {
+        let y = y as u32;
+        let mut runs: Vec<(u32, u32)> = Vec::new();
+        for x in x0..=x1 {
+            if clean.get(x, y) {
+                match runs.last_mut() {
+                    Some(r) if r.1 + 1 == x => r.1 = x,
+                    _ => runs.push((x, x)),
+                }
+            }
+        }
+        let starts_left = runs.first().is_some_and(|r| (r.0 as f64) < x0 as f64 + 0.4 * il);
+        // links der Bogen, dann Lücke; rechts höchstens Strich und Bogenenden (schmal)
+        let white = runs.len() >= 2 && (runs[1].0 - runs[0].1) as f64 > 0.1 * il;
+        let thin = runs.iter().skip(1).all(|r| ((r.1 - r.0 + 1) as f64) < 0.8 * il);
+        starts_left && white && thin && runs.len() <= 3
+    };
+    let rows_ok = [-0.3, 0.3, -0.7, 0.7].iter().filter(|&&d| row_ok(mid + d * il)).count();
+    if dbg {
+        eprintln!("   C-Zeilen {rows_ok}/4, maxd {:.2}", maxd as f64 / il);
+    }
+    if rows_ok < 3 {
+        return None;
+    }
+    // Bögen oben und unten über die halbe Breite
+    let arc = |ya: f64, yb: f64| (x0..=x1).filter(|&x| (ya as u32..=yb as u32).any(|y| clean.get(x, y))).count() as f64 >= 0.5 * bw;
+    let (ta, tb) = (arc(mid - 1.1 * il, mid - 0.45 * il), arc(mid + 0.45 * il, mid + 1.1 * il));
+    if dbg {
+        eprintln!("   Bögen {ta} {tb}");
+    }
+    if !(ta && tb) {
+        return None;
+    }
+    // Strich: reicht deutlich über/unter das C hinaus
+    let cut = bh > 3.0 * il;
+    Some((x1 as f64, cut, (x0 as f64, y0, bw, bh)))
 }
 
 /// Ellipsen-Ring-Test für einen Notenkopf um (cx, cy): Anteil schwarzer Randrichtungen und

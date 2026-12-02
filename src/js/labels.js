@@ -14,6 +14,7 @@ const KIND = {
   dynamics: ['Dynamik', 'Dynamics'], slur: ['Bogen', 'Slur'],
   word: ['Wort', 'Word'], sentence: ['Text', 'Text'], 'lyric-item': ['Liedtext', 'Lyrics'], 'lyric-line': ['Liedtext', 'Lyrics'],
   'chord-name': ['Akkordsymbol', 'Chord symbol'], ledger: ['Hilfslinie', 'Ledger line'],
+  unknown: ['Unbekanntes Zeichen', 'Unknown symbol'],
 };
 
 const SHAPE = {
@@ -26,6 +27,8 @@ const SHAPE = {
   EIGHTH_REST: ['Achtelpause', 'Eighth rest'], AUGMENTATION_DOT: ['Verlängerungspunkt', 'Augmentation dot'],
   THIN_BARLINE: ['Taktstrich', 'Barline'], BRACE: ['Geschweifte Klammer', 'Brace'], BRACKET: ['Eckige Klammer', 'Bracket'],
   TIME_SIGNATURE: ['Taktart', 'Time signature'], TEXT: ['Text', 'Text'],
+  BREVE: ['Doppelganze (Brevis)', 'Breve'], TIE: ['Haltebogen', 'Tie'], SLUR: ['Bindebogen', 'Slur'],
+  UNKNOWN: ['Unbekanntes Zeichen – bitte prüfen', 'Unknown symbol – please check'],
 };
 
 const ROLE = {

@@ -13,7 +13,12 @@ fn main() {
         })
         .unwrap()
     });
-    let r = recognize::recognize_full(&p, &[], map.as_ref()).unwrap();
+    // Texte (WMUCON_MODELS) für Liedtext
+    let texts = std::env::var("WMUCON_MODELS").ok().map(|d| {
+        let d = std::path::PathBuf::from(d);
+        omr_engine::ocr::Ocr::load(&d.join("PP-OCRv6_det_small.onnx"), &d.join("PP-OCRv6_rec_small.onnx"), None).unwrap().read(&p.image, &p.staves)
+    }).unwrap_or_default();
+    let r = recognize::recognize_full(&p, &texts, map.as_ref()).unwrap();
     let si: usize = a[2].parse().unwrap();
     let sys = &r.music.systems[si];
     for (mi, m) in sys.measures.iter().enumerate() {
@@ -22,7 +27,7 @@ fn main() {
             let s: Vec<String> = ev
                 .iter()
                 .map(|e| match &e.kind {
-                    EventKind::Note { pitches, .. } => format!("v{}:{}/{}", e.voice, pitches.iter().map(|p| format!("{}{}{}", p.step(), match p.alter { 1 => "#", -1 => "b", _ => "" }, p.octave())).collect::<Vec<_>>().join("+"), e.dur),
+                    EventKind::Note { pitches, .. } => format!("v{}:{}/{}{}", e.voice, pitches.iter().map(|p| format!("{}{}{}", p.step(), match p.alter { 1 => "#", -1 => "b", _ => "" }, p.octave())).collect::<Vec<_>>().join("+"), e.dur, format!("{}{}{}", if e.dot_hint { "•?" } else { "" }, e.arcs.iter().map(|a| match (a.tie, a.start) { (true, true) => "~", (true, false) => "~|", (false, true) => "(", (false, false) => ")" }).collect::<String>(), e.lyrics.iter().filter(|l| l.verse == 1).map(|l| format!("[{}]", l.text)).collect::<String>())),
                     EventKind::Rest => format!("v{}:R/{}", e.voice, e.dur),
                 })
                 .collect();

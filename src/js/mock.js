@@ -126,7 +126,7 @@ function makePage(number, { missStaff = -1 } = {}) {
   return {
     image,
     missed,
-    page: { number, width: W, height: H, interline: IL, imageKind: 'gray', staves, systems, symbols, measures: measures.map((m) => ({ ...m, status: m.status === 'unconfirmed' ? 'partial' : m.status })), homrStaves: [], homrUsed: false, warnings: number === 2 ? ['Schräglage von 0.4° korrigiert.'] : [] },
+    page: { number, width: W, height: H, interline: IL, imageKind: 'gray', staves, systems, symbols, measures: measures.map((m) => ({ ...m, status: m.status === 'unconfirmed' ? 'partial' : m.status })), homrStaves: [], homrUsed: false, checks: [{ kind: 'gap', x: W * 0.3, y: IL * 6, w: IL * 4, h: IL * 7, staff: 0, measure: 1, missing: 1 }, { kind: 'unknown', x: W * 0.55, y: IL * 8, w: IL * 1.5, h: IL * 2, staff: 0 }], warnings: number === 2 ? ['Schräglage von 0.4° korrigiert.'] : [] },
   };
 }
 
@@ -149,7 +149,7 @@ function makeResult() {
         pages: 2,
         symbols: pages.reduce((n, p) => n + p.symbols.length, 0),
         measures: pages.reduce((n, p) => n + p.measures.length, 0),
-        agree: count('agree'), partial: count('partial'), differ: count('differ'), unconfirmed: 0,
+        agree: count('agree'), partial: count('partial'), differ: count('differ'), unconfirmed: 0, verseBlock: true, lyricVerses: 1,
         missingStaves: 0,
         homrUsed: false,
       },

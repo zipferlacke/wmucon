@@ -178,6 +178,18 @@ impl Ocr {
             out.push(TextBox { role, text, x, y, w: wf, h: hf, conf, script, char_x });
         }
         out.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        // Stimmenname nur, wenn allein in seiner Zeile (sonst erste Silbe einer Liedtextzeile)
+        let rows: Vec<(f64, f64, f64)> = out.iter().filter(|t| t.role == "Lyrics").map(|t| (t.x, t.y + t.h / 2.0, t.h)).collect();
+        for (i, t) in out.iter_mut().enumerate() {
+            if t.role == "PartName" {
+                let cy = t.y + t.h / 2.0;
+                let x1 = t.x + t.w;
+                let _ = i;
+                if rows.iter().any(|r| (r.1 - cy).abs() < 0.5 * r.2 && r.0 > x1) {
+                    t.role = "Lyrics";
+                }
+            }
+        }
         // Titel = größte Schrift über der ersten Notenzeile (auch linksbündig); übrige Kopftexte
         // (Komponist, Dichter, Instrumentnamen) sind freie Texte, keine Spielanweisungen
         if let Some(first_top) = staves.iter().map(|s| s.top).reduce(f64::min) {
@@ -435,10 +447,15 @@ impl Recognizer {
     fn read(&self, crop: &GrayImage, lang: TextLang) -> Result<(String, f64, Vec<f64>)> {
         // erlaubte Klassen: Platzhalter (0), alle Zeichen ohne Buchstaben (Ziffern, Satzzeichen),
         // ASCII-Buchstaben und die Buchstaben der gewählten Sprache
-        let allowed: Option<Vec<bool>> = (self.script == "latin").then(|| lang.extra_letters()).flatten().map(|extra| {
+        // ostasiatische Schriften kommen in Noten für unsere Sprachen nicht vor (das Modell liest
+        // sonst Bindestriche als „一“ und Flecken als „小“)
+        let cjk = |ch: char| matches!(ch as u32, 0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF);
+        let allowed: Option<Vec<bool>> = (self.script == "latin").then(|| {
+            let extra = lang.extra_letters();
             std::iter::once(true)
-                .chain(self.chars.iter().map(|c| {
-                    c.chars().all(|ch| ch.is_ascii() || extra.contains(ch) || "„“”‚‘’–—…«»·".contains(ch))
+                .chain(self.chars.iter().map(|c| match extra {
+                    Some(extra) => c.chars().all(|ch| ch.is_ascii() || extra.contains(ch) || "„“”‚‘’–—…«»·".contains(ch)),
+                    None => !c.chars().any(cjk),
                 }))
                 .chain(std::iter::once(true)) // Leerzeichen
                 .collect()
@@ -497,9 +514,20 @@ fn role_of(text: Option<&str>, x: f64, y: f64, w: f64, h: f64, page_w: f64, stav
         }
     }
     let last_bottom = staves.iter().map(|s| s.bottom).fold(f64::MIN, f64::max);
-    // Strophen als Textblock unter den Noten (oder Seite ohne Noten)
-    if staves.is_empty() || y > last_bottom + 6.0 * il {
-        return "Verse";
+    // Strophen als Textblock unter den Noten (oder Seite ohne Noten): breite Zeilen; kurze Zeilen
+    // darunter (Dichter, Fußnoten, Seitenzahl) sind freie Texte
+    if staves.is_empty() || y > last_bottom + 5.0 * il || (y > last_bottom + 2.0 * il && w > page_w * 0.6) {
+        return if staves.is_empty() || w > page_w * 0.45 { "Verse" } else { "Text" };
+    }
+    // Stimmenname: links oben an einer Notenzeile, vor den ersten Noten („Instrumentum I“, „Sopran“)
+    if let Some(t) = text {
+        let letters = t.chars().filter(|c| c.is_alphabetic()).count();
+        if letters >= 3
+            && staves.iter().any(|s| y + h <= s.top + 0.5 * il && y + h > s.top - 3.5 * il && x < s.left + 12.0 * il && x + w < s.left + (s.right - s.left) * 0.4)
+            && !t.chars().next().is_some_and(|c| c.is_ascii_digit())
+        {
+            return "PartName";
+        }
     }
     let centered = ((x + w / 2.0) - page_w / 2.0).abs() < page_w * 0.12;
     if y + h < first_top - 2.0 * il && centered && h > 1.2 * il {
@@ -524,12 +552,26 @@ pub fn mask_text(bin: &mut Binary, texts: &[TextBox], staves: &[Staff]) {
         let (x0, y0) = ((t.x - pad).max(0.0) as u32, (t.y - pad).max(0.0) as u32);
         let x1 = ((t.x + t.w + pad) as u32).min(bin.width.saturating_sub(1));
         let y1 = ((t.y + t.h + pad) as u32).min(bin.height.saturating_sub(1));
+        // Spalten, in denen ein senkrechter Strich über den Kasten hinausragt (Taktstrich, der durch
+        // den Liedtext läuft), bleiben stehen
+        let wpx = bin.width;
+        let through: Vec<bool> = (x0..=x1)
+            .map(|x| {
+                let above = (y0 > 0 && bin.data[((y0 - 1) * wpx + x) as usize]) as u32;
+                let below = (y1 + 1 < bin.height && bin.data[((y1 + 1) * wpx + x) as usize]) as u32;
+                let col = (y0..=y1).filter(|&y| bin.data[(y * wpx + x) as usize]).count() as u32;
+                above + below >= 1 && col * 10 >= (y1 - y0 + 1) * 8
+            })
+            .collect();
         for y in y0..=y1 {
             // Zeilen innerhalb einer Notenzeile nie löschen
             if staves.iter().any(|s| (y as f64) >= s.top - 2.0 && (y as f64) <= s.bottom + 2.0 && t.x < s.right) {
                 continue;
             }
             for x in x0..=x1 {
+                if through[(x - x0) as usize] {
+                    continue;
+                }
                 bin.data[(y * bin.width + x) as usize] = false;
             }
         }

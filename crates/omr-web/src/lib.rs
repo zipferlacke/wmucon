@@ -155,7 +155,9 @@ impl Session {
     }
 
     /// MusicXML aller erkannten Seiten.
-    pub fn musicxml(&self) -> Option<String> {
-        session::musicxml(&self.title(), &self.done())
+    /// `verses`: `auto` (wie im Original), `notes` (alle Strophen unter die Noten), `block`
+    /// (weitere Strophen als Textblock am Ende)
+    pub fn musicxml(&self, verses: Option<String>) -> Option<String> {
+        session::musicxml(&self.title(), &self.done(), session::VerseLayout::parse(verses.as_deref().unwrap_or("auto")))
     }
 }

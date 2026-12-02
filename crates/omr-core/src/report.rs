@@ -36,6 +36,10 @@ pub struct Summary {
     pub unconfirmed: usize,
     pub missing_staves: usize,
     pub homr_used: bool,
+    /// Strophenblock (weitere Strophen als Text unter dem Stück) erkannt
+    pub verse_block: bool,
+    /// höchste Strophennummer, die unter den Noten steht
+    pub lyric_verses: u8,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +57,26 @@ pub struct PageReport {
     pub homr_staves: Vec<StaffBox>,
     pub homr_used: bool,
     pub warnings: Vec<String>,
+    /// Stellen, die der Nutzer prüfen sollte (rot markiert)
+    pub checks: Vec<Check>,
+}
+
+/// „Bitte prüfen“: unvollständiger/überfüllter Takt, unbekanntes Zeichen oder automatisch ergänzt.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    /// `gap` | `overfull` | `unknown` | `auto`
+    pub kind: &'static str,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Notenzeile (0-basiert)
+    pub staff: usize,
+    /// Takt auf der Seite (0-basiert)
+    pub measure: Option<usize>,
+    /// fehlende (negativ: überzählige) Dauer in Vierteln
+    pub missing: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -223,6 +247,7 @@ pub fn build_report(
             measures,
             homr_staves,
             homr_used: page_homr_used,
+            checks: vec![],
             warnings: page_warnings,
         });
     }
