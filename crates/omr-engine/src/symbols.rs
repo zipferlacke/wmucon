@@ -673,6 +673,16 @@ pub fn detect_with(
     for (r, h) in corr {
         match h {
             Hint::Erase => heads.retain(|hd| !inside(r, hd.x, hd.y)),
+            Hint::PitchUp | Hint::PitchDown => {
+                let d = if *h == Hint::PitchUp { 1 } else { -1 };
+                for hd in heads.iter_mut().filter(|hd| inside(r, hd.x, hd.y)) {
+                    let k = hd.staff;
+                    let bottom = line_y(&staves[k], 4, hd.x);
+                    let half = (bottom - line_y(&staves[k], 0, hd.x)) / 8.0;
+                    hd.steps += d;
+                    hd.y = bottom - hd.steps as f64 * half;
+                }
+            }
             h if h.note_value().is_some() => {
                 let v = h.note_value().unwrap();
                 let inner: Vec<usize> = (0..heads.len()).filter(|&i| inside(r, heads[i].x, heads[i].y)).collect();
@@ -1144,8 +1154,21 @@ pub fn detect_with(
             Hint::Flat => Acc::Flat,
             Hint::Sharp => Acc::Sharp,
             Hint::Natural => Acc::Natural,
+            Hint::AccNone => {
+                for hd in heads.iter_mut().filter(|hd| inside(r, hd.x, hd.y)) {
+                    hd.acc = None;
+                }
+                continue;
+            }
             _ => continue,
         };
+        // Note im Bereich (Klick auf die Note) – sonst die nächste Note rechts vom Vorzeichen
+        if heads.iter().any(|hd| inside(r, hd.x, hd.y)) {
+            for hd in heads.iter_mut().filter(|hd| inside(r, hd.x, hd.y)) {
+                hd.acc = Some(acc);
+            }
+            continue;
+        }
         let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
         if let Some(hd) = heads
             .iter_mut()

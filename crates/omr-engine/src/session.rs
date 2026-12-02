@@ -348,6 +348,9 @@ pub fn make_report(pages: &[PageState]) -> Report {
             checks.push(omr_core::report::Check { kind: "auto", x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() });
         }
         checks.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        let (notes, info) = crate::music::note_views(&state.music, &state.staves, &state.symbols, &checks, il);
+        page.notes = notes;
+        page.staff_info = info;
         page.checks = checks;
     }
     report.summary.agree = agree;

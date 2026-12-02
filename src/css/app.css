@@ -4,24 +4,38 @@
  * falls die Bibliothek noch nicht unter src/libs/wuefl-libs liegt.
  */
 @layer custom {
-  :root {
-    --_bg: var(--clr-neutral-50, #f8fafc);
-    --_surface: var(--clr-neutral-0, #ffffff);
-    --_border: var(--clr-neutral-200, #e2e8f0);
-    --_text: var(--clr-neutral-900, #0f172a);
-    --_muted: var(--clr-neutral-500, #64748b);
-    --_primary: var(--clr-primary-500, #2563eb);
-    --_primary-soft: var(--clr-primary-100, #dbeafe);
-    --_radius: var(--br-default, 0.6rem);
+  /* Notenzeichen: Bravura (SMuFL, SIL OFL 1.1 – siehe src/fonts/Bravura-OFL.txt), auf die benötigten Zeichen gekürzt */
+  @font-face {
+    font-family: "Bravura WMucon";
+    src: url("../fonts/bravura-wmucon.woff2") format("woff2");
+    font-display: block;
+  }
 
-    @media (prefers-color-scheme: dark) {
-      --_bg: var(--clr-neutral-950, #0b1120);
-      --_surface: var(--clr-neutral-900, #111827);
-      --_border: var(--clr-neutral-700, #334155);
-      --_text: var(--clr-neutral-50, #e5e7eb);
-      --_muted: var(--clr-neutral-400, #94a3b8);
-      --_primary-soft: color-mix(in srgb, var(--_primary) 25%, transparent);
-    }
+  /* Farben aus wuefl-libs: die Skalen schalten mit color-scheme selbst zwischen hell und dunkel um */
+  :root {
+    --_bg: var(--clr-neutral-100, light-dark(#f1f5f9, #0f172a));
+    --_surface: var(--clr-neutral-50, light-dark(#ffffff, #111827));
+    --_border: var(--clr-neutral-300, light-dark(#e2e8f0, #334155));
+    --_text: var(--clr-neutral-900, light-dark(#0f172a, #e5e7eb));
+    --_muted: var(--clr-neutral-600, light-dark(#64748b, #94a3b8));
+    --_primary: var(--clr-primary-500, #2563eb);
+    --_primary-soft: var(--clr-primary-100, light-dark(#dbeafe, #1e3a8a));
+    --_on-primary: white;
+    --_danger: var(--clr-differ, #dc2626);
+    --_radius: var(--br-default, 0.6rem);
+    --_paper: white;
+    --_ink: #111;
+    color-scheme: light dark;
+  }
+
+  .smufl {
+    font-family: "Bravura WMucon";
+    font-style: normal;
+    font-weight: normal;
+    line-height: 1;
+  }
+  .clr-danger {
+    color: var(--_danger);
   }
 
   * {
@@ -348,6 +362,17 @@
     display: grid;
     gap: 0.35rem;
     font-size: 0.9rem;
+
+    & label:not(.range) {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      cursor: pointer;
+
+      & input {
+        margin: 0;
+      }
+    }
   }
 
   .range {
@@ -584,6 +609,22 @@
     }
   }
 
+  /* Original und Ergebnis nebeneinander */
+  .panes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+
+    &.is-split {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 2px;
+      background: var(--_border);
+    }
+    & .canvas[hidden] {
+      display: none;
+    }
+  }
+
   .canvas {
     overflow: auto;
     background: color-mix(in srgb, var(--_bg) 70%, #808080);
@@ -596,7 +637,7 @@
     & svg {
       display: block;
       margin: 1rem auto;
-      background: white;
+      background: var(--_paper);
       box-shadow: 0 2px 12px rgb(0 0 0 / 0.2);
     }
   }
@@ -704,33 +745,90 @@
     vector-effect: non-scaling-stroke;
     pointer-events: none;
   }
-  #btn-region[aria-pressed="true"] {
+  #btn-region[aria-pressed="true"],
+  #btn-result[aria-pressed="true"] {
     background: var(--_primary);
     border-color: var(--_primary);
-    color: white;
+    color: var(--_on-primary);
   }
 
-  .region-menu {
+  /* ganze Noten: Kasten um Kopf, Hals und Fähnchen, darüber der erkannte Wert */
+  .ov {
+    & .g-notes {
+      & .note {
+        fill: transparent;
+        stroke: #2563eb;
+        stroke-width: 1.5;
+        vector-effect: non-scaling-stroke;
+        cursor: pointer;
+
+        &.is-rest { stroke: #7c3aed; }
+        &.is-fixed { stroke: #16a34a; }
+        &.is-bad { stroke: var(--_danger); fill: rgb(220 38 38 / 0.08); }
+        &:hover { fill: rgb(37 99 235 / 0.12); }
+      }
+      & .note-label {
+        font-family: "Bravura WMucon";
+        fill: #2563eb;
+        text-anchor: middle;
+        pointer-events: none;
+        paint-order: stroke;
+        stroke: var(--_paper);
+        stroke-width: 3;
+        vector-effect: non-scaling-stroke;
+
+        &.is-bad { fill: var(--_danger); }
+      }
+    }
+    &.hide-notes .g-notes { display: none; }
+    &.is-small .note-label { display: none; }
+
+    /* Ergebnisansicht */
+    &.is-result {
+      & .r-paper { fill: var(--_paper); }
+      & .smufl { font-family: "Bravura WMucon"; fill: var(--_ink); }
+      & .r-line, & .r-ledger, & .r-stem { stroke: var(--_ink); stroke-width: 1.3; }
+      & .r-ledger { stroke-width: 1.6; }
+      & .r-bar { stroke: var(--_ink); stroke-width: 2; }
+      & .r-note.is-bad .smufl { fill: var(--_danger); }
+      & .r-note.is-bad line { stroke: var(--_danger); }
+      & .r-hit {
+        fill: transparent;
+        cursor: pointer;
+
+        &:hover { fill: rgb(37 99 235 / 0.12); }
+      }
+    }
+  }
+
+  /* Schwebende Menüs (Bereich, Note): kompakt, Zeichen in Bravura */
+  .region-menu,
+  .note-menu {
     position: fixed;
     z-index: 30;
     display: grid;
-    gap: 0.15rem;
+    gap: 0.35rem;
     padding: 0.5rem;
-    min-width: 19rem;
-    box-shadow: var(--bs-default, 0 8px 24px rgb(0 0 0 / 0.2));
+    width: max-content;
+    max-width: min(24rem, calc(100vw - 1rem));
+    background: var(--_surface);
+    color: var(--_text);
+    border: 1px solid var(--_border);
+    border-radius: var(--_radius);
+    box-shadow: var(--bs-default, 0 8px 24px rgb(0 0 0 / 0.25));
 
     &[hidden] {
       display: none;
     }
     & p {
-      margin: 0.2rem 0.4rem 0.4rem;
+      margin: 0.15rem 0.3rem;
     }
     & button {
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.45rem;
       text-align: left;
-      padding: 0.5rem 0.6rem;
+      padding: 0.35rem 0.5rem;
       border: 0;
       border-radius: 0.4rem;
       background: transparent;
@@ -738,9 +836,79 @@
       font: inherit;
       cursor: pointer;
 
-      &:hover {
+      &:hover,
+      &:focus-visible {
         background: var(--_primary-soft);
       }
+      &.is-current {
+        background: var(--_primary);
+        color: var(--_on-primary);
+      }
+    }
+
+    /* Reihe aus Zeichen-Knöpfen */
+    & .glyph-row {
+      display: flex;
+      align-items: center;
+      gap: 0.1rem;
+      flex-wrap: wrap;
+
+      &[hidden] {
+        display: none;
+      }
+      & .row-label {
+        width: 4.8rem;
+        font-size: 0.78rem;
+        color: var(--_muted);
+      }
+      & button {
+        justify-content: center;
+        width: 2.1rem;
+        height: 2.4rem;
+        padding: 0;
+      }
+      & .smufl {
+        font-size: 1.5rem;
+        /* SMuFL-Zeichen sitzen auf der Grundlinie der Mittellinie → etwas absenken */
+        transform: translateY(0.12em);
+      }
+      & .sep {
+        width: 1px;
+        align-self: stretch;
+        margin: 0.3rem 0.25rem;
+        background: var(--_border);
+      }
+      & .bar-glyph {
+        display: block;
+        width: 2px;
+        height: 1.3rem;
+        background: currentColor;
+      }
+    }
+    & .menu-actions {
+      display: grid;
+      border-top: 1px solid var(--_border);
+      padding-top: 0.25rem;
+      font-size: 0.9rem;
+    }
+  }
+
+  .note-menu {
+    & header {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0 0 0.2rem 0.2rem;
+
+      & > div {
+        flex: 1;
+      }
+    }
+    & .note-glyph {
+      font-size: 2rem;
+      min-width: 2.2rem;
+      text-align: center;
+      transform: translateY(0.15em);
     }
   }
 
@@ -814,7 +982,8 @@
   }
 
   /* ---------------------------------------------------------------- Einstellungen */
-  dialog {
+  /* nur echte Dialoge – das Benachrichtigungs-Banner aus wuefl-libs ist ein Popover-<dialog> */
+  dialog:not([popover]) {
     border: 1px solid var(--_border);
     border-radius: var(--_radius);
     background: var(--_surface);
@@ -1001,14 +1170,14 @@
   margin: 0.3rem 0 0;
   padding: 0.4rem 0.6rem 0.5rem;
   border: 0;
-  border-top: 1px solid var(--border, #e5e7eb);
+  border-top: 1px solid var(--_border);
   display: grid;
   gap: 0.25rem;
 
   & legend {
     padding: 0.2rem 0 0;
     font-size: 0.8rem;
-    color: var(--muted, #6b7280);
+    color: var(--_muted);
   }
   & label {
     display: flex;

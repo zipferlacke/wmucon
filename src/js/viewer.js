@@ -3,6 +3,7 @@
 
 import { kindLabel, shapeLabel, statusLabel } from './labels.js';
 import { t } from './i18n.js';
+import { noteText, notesOverlay, resultContent } from './score.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const LOW_CONF = 0.5;
@@ -11,7 +12,10 @@ export const confidence = (s) => s.ctxGrade ?? s.grade ?? null;
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
 
 export class Viewer {
-  constructor(canvas, tooltip, { onSelect, onZoom, onRegion, onCheck } = {}) {
+  /** @param opts.mode `original` (Bild mit Erkennung) oder `result` (lagegleich neu gezeichnet) */
+  constructor(canvas, tooltip, { onSelect, onZoom, onRegion, onCheck, onNote, mode = 'original' } = {}) {
+    this.mode = mode;
+    this.onNote = onNote ?? (() => {});
     this.canvas = canvas;
     this.tooltip = tooltip;
     this.onSelect = onSelect ?? (() => {});
@@ -41,7 +45,31 @@ export class Viewer {
     const { width: W, height: H } = page;
 
     const parts = [];
-    parts.push(`<svg xmlns="${SVG_NS}" class="ov" viewBox="0 0 ${W} ${H}">`);
+    parts.push(`<svg xmlns="${SVG_NS}" class="ov ${this.mode === 'result' ? 'is-result' : ''}" viewBox="0 0 ${W} ${H}">`);
+    if (this.mode === 'result') {
+      // Ergebnis: Papier, neu gezeichnete Noten, darüber dieselben Prüfstellen wie im Original
+      parts.push(`<rect class="r-paper" x="0" y="0" width="${W}" height="${H}"/>`);
+      // Prüfstellen unter die Noten, damit nichts verdeckt wird
+      parts.push('<g class="g-checks">');
+      (page.checks ?? []).forEach((c, i) => {
+        if (c.kind === 'unknown') return;
+        parts.push(`<rect class="check ${c.kind}" data-c="${i}" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}"/>`);
+      });
+      parts.push('</g>');
+      parts.push(resultContent(page));
+      parts.push('</svg>');
+      this.canvas.innerHTML = parts.join('');
+      this.svg = this.canvas.querySelector('svg');
+      this.rects = new Map();
+      if (view) {
+        this.setZoom(view.z);
+        this.canvas.scrollLeft = view.sl;
+        this.canvas.scrollTop = view.st;
+      } else {
+        this.fit();
+      }
+      return;
+    }
     if (imageUrl) {
       parts.push(`<image class="page-image" href="${imageUrl}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none"/>`);
     }
@@ -77,9 +105,12 @@ export class Viewer {
     parts.push('</g>');
 
     // Symbole (große zuerst, damit kleine darüber klickbar bleiben)
+    // Köpfe und Hälse zeigt der Kasten um die ganze Note
+    const wholeNotes = (page.notes ?? []).length > 0;
     const order = page.symbols
       .map((s, i) => i)
       .filter((i) => page.symbols[i].w > 0 && page.symbols[i].h > 0)
+      .filter((i) => !(wholeNotes && ['head', 'stem'].includes(page.symbols[i].kind)))
       .sort((a, b) => page.symbols[b].w * page.symbols[b].h - page.symbols[a].w * page.symbols[a].h);
     parts.push('<g class="g-symbols">');
     for (const i of order) {
@@ -90,6 +121,9 @@ export class Viewer {
       parts.push(`<rect class="sym${low}" data-i="${i}" x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" fill="${c}" stroke="${c}"/>`);
     }
     parts.push('</g>');
+
+    // ganze Noten mit Notenwert
+    parts.push(notesOverlay(page));
 
     // „Bitte prüfen“: rot (Lücke, zu voll, unbekanntes Zeichen), gelb (vom Programm ergänzt)
     parts.push('<g class="g-checks">');
@@ -167,8 +201,9 @@ export class Viewer {
   }
 
   /** Ebenen ein-/ausblenden. */
-  setLayers({ symbols, staves, measures, homr, imageOpacity }) {
+  setLayers({ symbols, staves, measures, homr, imageOpacity, notes = true }) {
     if (!this.svg) return;
+    this.svg.classList.toggle('hide-notes', !notes);
     this.svg.classList.toggle('hide-symbols', !symbols);
     this.svg.classList.toggle('hide-staves', !staves);
     this.svg.classList.toggle('hide-measures', !measures);
@@ -239,6 +274,8 @@ export class Viewer {
     const ay = anchor ? (anchor.y - before.top) / before.height : 0.5;
 
     this.zoom = z;
+    // Beschriftungen erst ab lesbarer Größe
+    this.svg.classList.toggle('is-small', z < 0.45);
     this.svg.setAttribute('width', Math.round(this.page.width * z));
     this.svg.setAttribute('height', Math.round(this.page.height * z));
 
@@ -271,8 +308,22 @@ export class Viewer {
     c.addEventListener('wheel', (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
-      this.zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, { x: e.clientX, y: e.clientY });
+      // Trackpad-Pinch kommt als Strg+Rad mit kleinen Schritten → stufenlos zoomen
+      const f = Math.abs(e.deltaY) < 10 ? Math.exp(-e.deltaY * 0.02) : e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      this.zoomBy(f, { x: e.clientX, y: e.clientY });
     }, { passive: false });
+    // Safari/WebKit (macOS): Pinch-Gesten statt Seitenzoom
+    let gScale = 1;
+    c.addEventListener('gesturestart', (e) => {
+      e.preventDefault();
+      gScale = 1;
+    });
+    c.addEventListener('gesturechange', (e) => {
+      e.preventDefault();
+      this.zoomBy(e.scale / gScale, { x: e.clientX, y: e.clientY });
+      gScale = e.scale;
+    });
+    c.addEventListener('gestureend', (e) => e.preventDefault());
 
     // Ziehen = verschieben, Klick = auswählen
     let drag = null;
@@ -342,8 +393,13 @@ export class Viewer {
       }
       if (wasClick) {
         const el = this.#elementAt(e);
-        if (el?.classList?.contains('check')) {
+        if (el?.classList?.contains('check') && !this.#noteAt(e)) {
           this.onCheck(Number(el.dataset.c), { x: e.clientX, y: e.clientY });
+          return;
+        }
+        const note = this.#noteAt(e);
+        if (note != null) {
+          this.onNote(note, { x: e.clientX, y: e.clientY }, this.#toPage(e));
           return;
         }
         const hit = this.#hitSymbol(e);
@@ -373,6 +429,15 @@ export class Viewer {
     return document.elementFromPoint(e.clientX, e.clientY);
   }
 
+  /** Note unter dem Zeiger (Kasten im Original, Trefferfläche in der Ergebnisansicht). */
+  #noteAt(e) {
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      if (el.classList?.contains('note') || el.classList?.contains('r-hit')) return Number(el.dataset.n);
+      if (el === this.canvas) break;
+    }
+    return null;
+  }
+
   #hitSymbol(e) {
     const el = this.#elementAt(e);
     return el?.classList?.contains('sym') ? Number(el.dataset.i) : null;
@@ -382,7 +447,10 @@ export class Viewer {
     const el = this.#elementAt(e);
     if (!el || !this.page) return this.#hideTooltip();
     let html = null;
-    if (el.classList.contains('sym')) {
+    const note = this.#noteAt(e);
+    if (note != null) {
+      html = noteText(this.page.notes[note]);
+    } else if (el.classList.contains('sym')) {
       const s = this.page.symbols[Number(el.dataset.i)];
       const title = s.text ? `„${s.text}“` : shapeLabel(s.shape, s.kind);
       html = `<b>${escapeXml(title)}</b><br>${escapeXml(kindLabel(s.kind))} · ${t('tip.confidence')} ${pct(confidence(s))}${s.abnormal ? `<br>${t('tip.abnormal')}` : ''}`;

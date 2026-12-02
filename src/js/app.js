@@ -6,6 +6,7 @@ import { categoryLabel, kindLabel, roleLabel, shapeLabel } from './labels.js';
 import { notify } from './notify.js';
 import { locale, setLang, t } from './i18n.js';
 import { checkText, confidence, escapeXml, Viewer } from './viewer.js';
+import { valueGlyph, valueName } from './score.js';
 
 const $ = (sel) => document.querySelector(sel);
 const inputFilters = () => [
@@ -25,10 +26,55 @@ const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
 // ====================================================================== Viewer-Teile
 const viewer = new Viewer($('#canvas'), $('#tooltip'), {
   onSelect: showDetails,
-  onZoom: (z) => ($('#zoom-label').textContent = `${Math.round(z * 100)} %`),
+  onZoom: (z) => {
+    $('#zoom-label').textContent = `${Math.round(z * 100)} %`;
+    syncView(viewer, resultView);
+  },
   onRegion: showRegionMenu,
   onCheck: (i) => openCheck(i),
+  onNote: (i, at, p) => showNoteMenu(i, at, p),
 });
+// Ergebnisansicht: lagegleich neu gezeichnet, scrollt und zoomt mit dem Original
+const resultView = new Viewer($('#canvas-result'), $('#tooltip'), {
+  mode: 'result',
+  onZoom: () => syncView(resultView, viewer),
+  onCheck: (i) => openCheck(i),
+  onNote: (i, at, p) => showNoteMenu(i, at, p),
+});
+const resultOn = () => !$('#canvas-result').hidden;
+
+/** Zoom und Scrollposition von `src` auf `dst` übertragen (beide Seiten gleich groß). */
+function syncView(src, dst) {
+  if (!resultOn() || !src.svg || !dst.svg) return;
+  if (Math.abs(dst.zoom - src.zoom) > 1e-6) dst.setZoom(src.zoom);
+  if (Math.abs(dst.canvas.scrollLeft - src.canvas.scrollLeft) > 1) dst.canvas.scrollLeft = src.canvas.scrollLeft;
+  if (Math.abs(dst.canvas.scrollTop - src.canvas.scrollTop) > 1) dst.canvas.scrollTop = src.canvas.scrollTop;
+}
+$('#canvas').addEventListener('scroll', () => syncView(viewer, resultView), { passive: true });
+$('#canvas-result').addEventListener('scroll', () => syncView(resultView, viewer), { passive: true });
+
+function setResultView(on) {
+  $('#canvas-result').hidden = !on;
+  $('#panes').classList.toggle('is-split', on);
+  $('#btn-result').setAttribute('aria-pressed', String(on));
+  try {
+    localStorage.setItem('wmucon.result', on ? '1' : '0');
+  } catch {}
+  if (on && state.result) {
+    const { report } = state.result;
+    resultView.setPage(report.pages[state.pageIndex], null, report.categories);
+    syncView(viewer, resultView);
+  }
+}
+
+// Trackpad-Pinch (Linux: kommt vom GTK-Fenster, sonst würde die ganze Oberfläche gezoomt)
+window.wmuconPinch = (f, x, y) => {
+  if (document.body.dataset.view !== 'viewer') return;
+  const c = $('#canvas').getBoundingClientRect();
+  const r = $('#canvas-result');
+  const target = x >= 0 && resultOn() && x >= r.getBoundingClientRect().left ? resultView : viewer;
+  target.zoomBy(f, x >= 0 ? { x, y } : { x: c.left + c.width / 2, y: c.top + c.height / 2 });
+};
 const legend = new Legend($('#legend'), {
   onChange: (hidden) => viewer.setHidden(hidden),
   onHover: (pred) => viewer.highlight(pred),
@@ -128,6 +174,15 @@ async function init() {
     }
   });
   $('#region-menu').addEventListener('click', onRegionChoice);
+  $('#note-menu').addEventListener('click', onNoteChoice);
+  $('#btn-result').addEventListener('click', () => setResultView(!resultOn()));
+  try {
+    if (localStorage.getItem('wmucon.result') === '1') setResultView(true);
+  } catch {}
+  // Klick außerhalb schließt das Notenmenü
+  document.addEventListener('pointerdown', (e) => {
+    if (!$('#note-menu').hidden && !e.target.closest('#note-menu, .canvas')) hideNoteMenu();
+  });
   $('#region-suggest').addEventListener('click', onSuggestion);
   $('#btn-check-next').addEventListener('click', () => gotoCheck(1));
   $('#btn-check-next2').addEventListener('click', () => gotoCheck(1));
@@ -273,6 +328,11 @@ function showPage(i, opts = {}) {
     b.setAttribute('aria-selected', String(Number(b.dataset.page) === i));
   }
   viewer.setPage(page, fileUrl(pageImages[i]), report.categories, opts);
+  if (resultOn()) {
+    resultView.setPage(page, null, report.categories, opts);
+    syncView(viewer, resultView);
+  }
+  hideNoteMenu();
   const hasSymbols = page.symbols.length > 0;
   $('#conf-panel').hidden = !hasSymbols;
   $('#legend-panel').hidden = !hasSymbols;
@@ -494,6 +554,72 @@ async function applyHint(region, hint) {
   }
 }
 
+// ====================================================================== Note bearbeiten
+let noteSel = null; // { n, i, head, at }
+const VALUE_HINT = { whole: 'Whole', half: 'Half', quarter: 'Quarter', eighth: 'Eighth', '16th': 'Sixteenth' };
+
+function showNoteMenu(i, at, p) {
+  hideRegionMenu();
+  const page = state.result.report.pages[state.pageIndex];
+  const n = page.notes?.[i];
+  if (!n) return;
+  // angeklickter Kopf (bei Akkorden der nächstgelegene)
+  let head = 0;
+  if (p && n.ys.length > 1) {
+    let best = Infinity;
+    n.ys.forEach((y, j) => {
+      if (Math.abs(y - p.y) < best) {
+        best = Math.abs(y - p.y);
+        head = j;
+      }
+    });
+  }
+  noteSel = { n, i, head, at };
+  $('#note-glyph').textContent = valueGlyph(n.base, n.dots, n.rest);
+  $('#note-title').textContent = valueName(n) + (n.rest ? '' : ` · ${n.names.join(' ')}`);
+  $('#note-sub').textContent = t('note.voiceMeasure', { v: n.voice, m: n.measure + 1 }) + (n.fixed ? ` · ${t('note.fixed')}` : '');
+  $('#note-bad').hidden = !n.bad;
+  $('#note-bad').textContent = t('note.badMeasure');
+  $('#note-pitch-row').hidden = n.rest;
+  for (const b of document.querySelectorAll('#note-value-row [data-v]')) {
+    b.querySelector('.smufl').textContent = valueGlyph(b.dataset.v, 0, n.rest);
+    b.title = t(`${n.rest ? 'rest' : 'value'}.${b.dataset.v}`);
+    b.classList.toggle('is-current', b.dataset.v === n.base);
+  }
+  const m = $('#note-menu');
+  m.hidden = false;
+  const r = m.getBoundingClientRect();
+  m.style.left = `${Math.max(8, Math.min(at.x + 12, innerWidth - r.width - 8))}px`;
+  m.style.top = `${Math.max(8, Math.min(at.y + 12, innerHeight - r.height - 8))}px`;
+}
+
+function hideNoteMenu() {
+  $('#note-menu').hidden = true;
+  noteSel = null;
+}
+
+async function onNoteChoice(e) {
+  const b = e.target.closest('[data-note], [data-v]');
+  if (!b || !noteSel) return;
+  const { n, head, at } = noteSel;
+  const il = state.result.report.pages[state.pageIndex].interline ?? 20;
+  const [bx, by, bw, bh] = n.bbox;
+  const box = { x: bx, y: by, w: bw, h: bh };
+  // nur der angeklickte Kopf bzw. alle Köpfe der Note
+  const one = n.rest ? box : { x: n.x - 0.6 * il, y: n.ys[head] - 0.45 * il, w: 1.2 * il, h: 0.9 * il };
+  const all = n.rest
+    ? box
+    : { x: n.x - 0.6 * il, y: Math.min(...n.ys) - 0.45 * il, w: 1.2 * il, h: Math.max(...n.ys) - Math.min(...n.ys) + 0.9 * il };
+  const what = b.dataset.note;
+  if (what === 'close') return hideNoteMenu();
+  hideNoteMenu();
+  if (b.dataset.v) return applyHint(all, `${n.rest ? 'rest' : 'note'}${VALUE_HINT[b.dataset.v]}`);
+  if (what === 'region') return showRegionMenu(box, at);
+  if (what === 'erase') return applyHint(box, 'erase');
+  if (what === 'dot') return applyHint(all, 'dot');
+  return applyHint(one, what); // pitchUp/pitchDown/sharp/flat/natural/accNone
+}
+
 /** Liste der erkannten Texte: Sätze (mit Rolle) bzw. einzelne Wörter ohne Satz. */
 function renderTexts(page) {
   const sentences = page.symbols
@@ -523,6 +649,7 @@ function renderTexts(page) {
 function applyLayers() {
   const f = $('#layers');
   viewer.setLayers({
+    notes: f.notes.checked,
     symbols: f.symbols.checked,
     staves: f.staves.checked,
     measures: f.measures.checked,

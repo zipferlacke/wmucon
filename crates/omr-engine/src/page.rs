@@ -143,6 +143,11 @@ pub enum Hint {
     NoteSixteenth,
     /// Punkt an der Note im Bereich (verlängert um die Hälfte); nochmal = Punkt weg
     Dot,
+    /// Note im Bereich eine Stufe höher / tiefer
+    PitchUp,
+    PitchDown,
+    /// Vorzeichen der Note im Bereich entfernen
+    AccNone,
 }
 
 impl Hint {

@@ -14,6 +14,8 @@ mod i18n;
 mod job;
 mod models;
 mod settings;
+#[cfg(target_os = "linux")]
+mod pinch;
 
 use job::{AnalysisResult, Ctx, JobInfo, Progress, RecheckResult};
 use omr_engine::{Hint, Region};
@@ -306,6 +308,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
+        .setup(|app| {
+            #[cfg(target_os = "linux")]
+            if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
+                pinch::install(&w);
+            }
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_settings,
             save_settings,
