@@ -8,6 +8,15 @@
     "changelog":[
         {
             "date":"2026-12-01",
+            "version":"0.0.3",
+            "changes":[
+                "Man kann nun Noten einfügen und Bereich die nicht stimmen werden makiert und Vorschläge zur Lösung bereit gestellt.",
+                "Auch werden Klamern bei Klavier Stimmen usw erkannt.",
+                "Noch fehler bei erkennen Von # und b sowie Bindebögen möglich"
+            ]
+        },
+        {
+            "date":"2026-12-01",
             "version":"0.0.2",
             "changes":[
                 "Verbesserte Erkennung mit KI"
