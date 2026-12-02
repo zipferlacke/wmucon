@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
   <title>WMucon</title>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="css/controll.css">
@@ -79,6 +79,7 @@
         <h3 data-i18n="layers.title">Ebenen</h3>
         <form id="layers" class="layers">
           <label><input type="checkbox" name="staves" checked> <span data-i18n="layers.staves">Notenlinien</span></label>
+          <label><input type="checkbox" name="notes" checked> <span data-i18n="layers.notes">Noten</span></label>
           <label><input type="checkbox" name="symbols" checked> <span data-i18n="layers.symbols">Symbole</span></label>
           <label><input type="checkbox" name="measures" checked> <span data-i18n="layers.measures">Takt-Ampel</span></label>
           <input type="checkbox" name="homr" checked hidden>
@@ -121,7 +122,10 @@
           <button type="button" class="btn-ghost icon-only" id="btn-check-next2" data-fallback="›" data-i18n-title="check.next"><span class="msr" aria-hidden="true">chevron_right</span></button>
         </div>
         <button type="button" class="btn-ghost" id="btn-region" aria-pressed="false" data-i18n-title="toolbar.regionTitle">
-          <span class="msr" aria-hidden="true">highlight_alt</span><span data-i18n="toolbar.region">Bereich prüfen</span>
+          <span class="msr" aria-hidden="true">select</span><span data-i18n="toolbar.region">Bereich prüfen</span>
+        </button>
+        <button type="button" class="btn-ghost" id="btn-result" aria-pressed="false" data-i18n-title="toolbar.resultTitle">
+          <span class="msr" aria-hidden="true">vertical_split</span><span data-i18n="toolbar.result">Ergebnis</span>
         </button>
         <div class="zoom">
           <button type="button" class="btn-ghost icon-only" data-fallback="−" data-zoom="out" data-i18n-title="toolbar.zoomOut"><span class="msr">zoom_out</span></button>
@@ -145,43 +149,86 @@
           </div>
         </details>
       </div>
-      <div class="canvas" id="canvas" tabindex="0"></div>
+      <div class="panes" id="panes">
+        <div class="canvas" id="canvas" tabindex="0"></div>
+        <div class="canvas canvas-result" id="canvas-result" tabindex="0" hidden></div>
+      </div>
       <div class="tooltip" id="tooltip" hidden></div>
       <div class="region-menu card" id="region-menu" hidden>
         <p class="small region-issue" id="region-issue" hidden></p>
         <div class="region-suggest" id="region-suggest" hidden></div>
         <p class="small muted" data-i18n="region.question">Was ist in diesem Bereich?</p>
-        <div class="region-symbols">
-          <button type="button" data-hint="head" data-i18n-title="region.head"><span class="glyph">♩</span><span data-i18n="region.headShort"></span></button>
-          <button type="button" data-hint="hollow" data-i18n-title="region.hollow"><span class="glyph">𝅗𝅥</span><span data-i18n="region.hollowShort"></span></button>
-          <button type="button" data-hint="breve" data-i18n-title="region.breve"><span class="glyph">𝅜</span></button>
-          <button type="button" data-hint="flat" data-i18n-title="region.acc"><span class="glyph">♭</span></button>
-          <button type="button" data-hint="sharp" data-i18n-title="region.acc"><span class="glyph">♯</span></button>
-          <button type="button" data-hint="natural" data-i18n-title="region.acc"><span class="glyph">♮</span></button>
-          <button type="button" data-hint="barline"><span class="glyph">|</span><span data-i18n="region.barline"></span></button>
+        <div class="glyph-row">
+          <span class="row-label" data-i18n="region.note"></span>
+          <button type="button" data-hint="noteWhole" data-i18n-title="region.noteWhole"><span class="smufl">&#xE1D2;</span></button>
+          <button type="button" data-hint="noteHalf" data-i18n-title="region.noteHalf"><span class="smufl">&#xE1D3;</span></button>
+          <button type="button" data-hint="noteQuarter" data-i18n-title="region.noteQuarter"><span class="smufl">&#xE1D5;</span></button>
+          <button type="button" data-hint="noteEighth" data-i18n-title="region.noteEighth"><span class="smufl">&#xE1D7;</span></button>
+          <button type="button" data-hint="noteSixteenth" data-i18n-title="region.noteSixteenth"><span class="smufl">&#xE1D9;</span></button>
+          <button type="button" data-hint="breve" data-i18n-title="region.breve"><span class="smufl">&#xE1D0;</span></button>
+          <button type="button" data-hint="dot" data-i18n-title="region.dot"><span class="smufl">&#xE1E7;</span></button>
         </div>
-        <div class="region-symbols">
-          <span class="small muted" data-i18n="region.note"></span>
-          <button type="button" data-hint="noteWhole" data-i18n-title="region.noteWhole"><span class="glyph">𝅝</span></button>
-          <button type="button" data-hint="noteHalf" data-i18n-title="region.noteHalf"><span class="glyph">𝅗𝅥</span></button>
-          <button type="button" data-hint="noteQuarter" data-i18n-title="region.noteQuarter"><span class="glyph">♩</span></button>
-          <button type="button" data-hint="noteEighth" data-i18n-title="region.noteEighth"><span class="glyph">♪</span></button>
-          <button type="button" data-hint="noteSixteenth" data-i18n-title="region.noteSixteenth"><span class="glyph">𝅘𝅥𝅯</span></button>
-          <button type="button" data-hint="dot" data-i18n-title="region.dot"><span class="glyph">•</span><span data-i18n="region.dotShort"></span></button>
+        <div class="glyph-row">
+          <span class="row-label" data-i18n="region.rest"></span>
+          <button type="button" data-hint="restWhole" data-i18n-title="region.restWhole"><span class="smufl">&#xE4E3;</span></button>
+          <button type="button" data-hint="restHalf" data-i18n-title="region.restHalf"><span class="smufl">&#xE4E4;</span></button>
+          <button type="button" data-hint="restQuarter" data-i18n-title="region.restQuarter"><span class="smufl">&#xE4E5;</span></button>
+          <button type="button" data-hint="restEighth" data-i18n-title="region.restEighth"><span class="smufl">&#xE4E6;</span></button>
+          <button type="button" data-hint="restSixteenth" data-i18n-title="region.restSixteenth"><span class="smufl">&#xE4E7;</span></button>
         </div>
-        <div class="region-symbols">
-          <span class="small muted" data-i18n="region.rest"></span>
-          <button type="button" data-hint="restWhole" data-i18n-title="region.restWhole"><span class="glyph">𝄻</span></button>
-          <button type="button" data-hint="restHalf" data-i18n-title="region.restHalf"><span class="glyph">𝄼</span></button>
-          <button type="button" data-hint="restQuarter" data-i18n-title="region.restQuarter"><span class="glyph">𝄽</span></button>
-          <button type="button" data-hint="restEighth" data-i18n-title="region.restEighth"><span class="glyph">𝄾</span></button>
-          <button type="button" data-hint="restSixteenth" data-i18n-title="region.restSixteenth"><span class="glyph">𝄿</span></button>
+        <div class="glyph-row">
+          <span class="row-label" data-i18n="region.other"></span>
+          <button type="button" data-hint="head" data-i18n-title="region.head"><span class="smufl">&#xE0A4;</span></button>
+          <button type="button" data-hint="hollow" data-i18n-title="region.hollow"><span class="smufl">&#xE0A3;</span></button>
+          <button type="button" data-hint="sharp" data-i18n-title="region.acc"><span class="smufl">&#xE262;</span></button>
+          <button type="button" data-hint="flat" data-i18n-title="region.acc"><span class="smufl">&#xE260;</span></button>
+          <button type="button" data-hint="natural" data-i18n-title="region.acc"><span class="smufl">&#xE261;</span></button>
+          <button type="button" data-hint="barline" data-i18n-title="region.barline"><span class="bar-glyph" aria-hidden="true"></span></button>
         </div>
-        <button type="button" data-hint="erase"><span class="msr" aria-hidden="true">ink_eraser</span><span data-i18n="region.erase"></span></button>
-        <button type="button" data-hint="staff"><span class="msr" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
-        <button type="button" data-hint="nothing"><span class="msr" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
-        <button type="button" data-hint="ok" id="region-ok" hidden><span class="msr" aria-hidden="true">check</span><span data-i18n="region.ok"></span></button>
-        <button type="button" data-hint="cancel" class="muted" data-i18n="region.cancel">Abbrechen</button>
+        <div class="menu-actions">
+          <button type="button" data-hint="erase"><span class="msr" aria-hidden="true">ink_eraser</span><span data-i18n="region.erase"></span></button>
+          <button type="button" data-hint="staff"><span class="msr" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
+          <button type="button" data-hint="nothing"><span class="msr" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
+          <button type="button" data-hint="ok" id="region-ok" hidden><span class="msr" aria-hidden="true">check</span><span data-i18n="region.ok"></span></button>
+          <button type="button" data-hint="cancel" class="muted"><span class="msr" aria-hidden="true">close</span><span data-i18n="region.cancel">Abbrechen</span></button>
+        </div>
+      </div>
+
+      <!-- Note bearbeiten (Klick auf eine Note im Original oder im Ergebnis) -->
+      <div class="note-menu card" id="note-menu" hidden>
+        <header>
+          <span class="smufl note-glyph" id="note-glyph"></span>
+          <div>
+            <b id="note-title"></b>
+            <div class="small muted" id="note-sub"></div>
+          </div>
+          <button type="button" class="btn-ghost icon-only" data-note="close" data-fallback="×" data-i18n-title="region.cancel"><span class="msr" aria-hidden="true">close</span></button>
+        </header>
+        <p class="small clr-danger" id="note-bad" hidden></p>
+        <div class="glyph-row" id="note-pitch-row">
+          <span class="row-label" data-i18n="note.pitch"></span>
+          <button type="button" data-note="pitchUp" data-i18n-title="note.up"><span class="msr" aria-hidden="true">arrow_upward</span></button>
+          <button type="button" data-note="pitchDown" data-i18n-title="note.down"><span class="msr" aria-hidden="true">arrow_downward</span></button>
+          <span class="sep"></span>
+          <button type="button" data-note="sharp" data-i18n-title="note.sharp"><span class="smufl">&#xE262;</span></button>
+          <button type="button" data-note="flat" data-i18n-title="note.flat"><span class="smufl">&#xE260;</span></button>
+          <button type="button" data-note="natural" data-i18n-title="note.natural"><span class="smufl">&#xE261;</span></button>
+          <button type="button" data-note="accNone" data-i18n-title="note.accNone"><span class="msr" aria-hidden="true">format_clear</span></button>
+        </div>
+        <div class="glyph-row" id="note-value-row">
+          <span class="row-label" data-i18n="note.value"></span>
+          <button type="button" data-v="whole"><span class="smufl"></span></button>
+          <button type="button" data-v="half"><span class="smufl"></span></button>
+          <button type="button" data-v="quarter"><span class="smufl"></span></button>
+          <button type="button" data-v="eighth"><span class="smufl"></span></button>
+          <button type="button" data-v="16th"><span class="smufl"></span></button>
+          <span class="sep"></span>
+          <button type="button" data-note="dot" data-i18n-title="note.dot"><span class="smufl">&#xE1E7;</span></button>
+        </div>
+        <div class="menu-actions">
+          <button type="button" data-note="erase"><span class="msr" aria-hidden="true">delete</span><span data-i18n="note.delete"></span></button>
+          <button type="button" data-note="region"><span class="msr" aria-hidden="true">select</span><span data-i18n="note.more"></span></button>
+        </div>
       </div>
       <aside class="details panel" id="details" hidden></aside>
     </section>

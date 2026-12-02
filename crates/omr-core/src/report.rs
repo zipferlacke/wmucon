@@ -59,6 +59,50 @@ pub struct PageReport {
     pub warnings: Vec<String>,
     /// Stellen, die der Nutzer prüfen sollte (rot markiert)
     pub checks: Vec<Check>,
+    /// Erkannte Noten und Pausen (für Notenkästen, Bearbeiten und die Ergebnisansicht)
+    pub notes: Vec<NoteView>,
+    /// Schlüssel/Tonart je Notenzeile (Index wie `staves`)
+    pub staff_info: Vec<StaffView>,
+}
+
+/// Eine erkannte Note/Pause, wie sie in die MusicXML geht.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteView {
+    /// Notenzeile (0-basiert) und Takt auf der Seite (0-basiert)
+    pub staff: usize,
+    pub measure: usize,
+    pub x: f64,
+    /// je Ton: Höhe im Bild, Stufe über der untersten Linie (0 = Linie, 1 = Zwischenraum …),
+    /// Name (z. B. `F♯4`), anzuzeigendes Vorzeichen (−2 … 2, `None` = keins)
+    pub ys: Vec<f64>,
+    pub steps: Vec<i32>,
+    pub names: Vec<String>,
+    pub accs: Vec<Option<i32>>,
+    /// Dauer in Vierteln, Grundwert (`whole`, `half`, `quarter`, `eighth`, `16th`, `32nd`, `breve`) und Punkte
+    pub dur: f64,
+    pub base: &'static str,
+    pub dots: u8,
+    pub rest: bool,
+    pub voice: u8,
+    /// Hals nach oben
+    pub up: bool,
+    /// ganze Note im Bild (Kopf, Hals, Fähnchen): x, y, w, h
+    pub bbox: [f64; 4],
+    /// Artikulation/Verzierungen (`staccato`, `fermata` …)
+    pub notations: Vec<&'static str>,
+    /// gehört zu einem Takt, der nicht aufgeht
+    pub bad: bool,
+    /// vom Nutzer festgelegt
+    pub fixed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffView {
+    /// `treble` | `bass` | `alto`
+    pub clef: &'static str,
+    pub key: i32,
 }
 
 /// „Bitte prüfen“: unvollständiger/überfüllter Takt, unbekanntes Zeichen oder automatisch ergänzt.
@@ -250,6 +294,8 @@ pub fn build_report(
             homr_staves,
             homr_used: page_homr_used,
             checks: vec![],
+            notes: vec![],
+            staff_info: vec![],
             warnings: page_warnings,
         });
     }

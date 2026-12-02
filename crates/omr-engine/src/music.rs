@@ -164,6 +164,141 @@ pub fn key_alter(fifths: i32, step: i32) -> i32 {
     }
 }
 
+/// Grundwert und Punkte zu einer Dauer in Vierteln.
+pub fn base_of(dur: f64) -> (&'static str, u8) {
+    const T: [(f64, &str); 7] = [(8.0, "breve"), (4.0, "whole"), (2.0, "half"), (1.0, "quarter"), (0.5, "eighth"), (0.25, "16th"), (0.125, "32nd")];
+    for (v, n) in T {
+        for (dots, f) in [(0u8, 1.0), (1, 1.5), (2, 1.75)] {
+            if (dur - v * f).abs() < 1e-6 {
+                return (n, dots);
+            }
+        }
+    }
+    ("quarter", 0)
+}
+
+/// Noten/Pausen für die Oberfläche: Lage im Bild, Namen, angezeigte Vorzeichen, Kasten um die ganze
+/// Note (aus den erkannten Kopf-/Halssymbolen), Markierung bei Takten, die nicht aufgehen.
+pub fn note_views(
+    page: &PageMusic,
+    staves: &[Staff],
+    symbols: &[omr_core::omr::Symbol],
+    checks: &[omr_core::report::Check],
+    il: f64,
+) -> (Vec<omr_core::report::NoteView>, Vec<omr_core::report::StaffView>) {
+    use omr_core::report::{NoteView, StaffView};
+    let mut info = vec![StaffView { clef: "treble", key: 0 }; staves.len()];
+    let mut out = Vec::new();
+    let mut mi = 0;
+    for sys in &page.systems {
+        for (j, &k) in sys.staves.iter().enumerate() {
+            if k < info.len() {
+                info[k] = StaffView {
+                    clef: match sys.clefs[j] {
+                        Clef::Treble => "treble",
+                        Clef::Bass => "bass",
+                        Clef::Alto => "alto",
+                    },
+                    key: sys.keys[j],
+                };
+            }
+        }
+        for m in &sys.measures {
+            for (j, ev) in m.staves.iter().enumerate() {
+                let k = sys.staves[j];
+                let st = &staves[k];
+                let bl = bottom_line(sys.clefs[j]);
+                let key = sys.keys[j];
+                let bad = checks.iter().any(|c| c.staff == k && c.measure == Some(mi) && matches!(c.kind, "gap" | "overfull"));
+                let two = ev.iter().any(|e| e.voice == 2);
+                // im Takt bereits gesetzte Vorzeichen je Stufe (für die Anzeige)
+                let mut current: HashMap<i32, i32> = HashMap::new();
+                for e in ev {
+                    let bottom = crate::raster::line_y(st, 4, e.x);
+                    let half = (bottom - crate::raster::line_y(st, 0, e.x)) / 8.0;
+                    let (base, dots) = base_of(e.dur);
+                    let mut v = NoteView { staff: k, measure: mi, x: e.x, dur: e.dur, base, dots, voice: e.voice, bad, fixed: e.fixed, notations: e.notations.clone(), ..Default::default() };
+                    match &e.kind {
+                        EventKind::Note { pitches, .. } => {
+                            for p in pitches {
+                                let sp = p.diatonic - bl;
+                                v.steps.push(sp);
+                                v.ys.push(bottom - sp as f64 * half);
+                                let step = p.diatonic.rem_euclid(7);
+                                let name = ["C", "D", "E", "F", "G", "A", "H"][step as usize];
+                                let acc = match p.alter {
+                                    2 => "𝄪",
+                                    1 => "♯",
+                                    -1 => "♭",
+                                    -2 => "𝄫",
+                                    _ => "",
+                                };
+                                v.names.push(format!("{name}{acc}{}", p.diatonic.div_euclid(7)));
+                                let expected = *current.get(&p.diatonic).unwrap_or(&key_alter(key, step));
+                                v.accs.push(if p.alter != expected { Some(p.alter) } else { None });
+                                current.insert(p.diatonic, p.alter);
+                            }
+                            let mean = v.steps.iter().sum::<i32>() as f64 / v.steps.len().max(1) as f64;
+                            v.up = if two { e.voice != 2 } else { mean < 4.0 };
+                            // Kasten: erkannte Köpfe und Hals dieser Note
+                            let (ymin, ymax) = v.ys.iter().fold((f64::MAX, f64::MIN), |a, &y| (a.0.min(y), a.1.max(y)));
+                            let mut bx = [e.x - 0.65 * il, ymin - 0.5 * il, e.x + 0.65 * il, ymax + 0.5 * il];
+                            // Halsrichtung aus dem erkannten Hals (sonst nach Lage bzw. Stimme)
+                            let mut stem_dir: Option<bool> = None;
+                            for s in symbols.iter().filter(|s| s.staff == Some(k as i64 + 1)) {
+                                let cx = s.x + s.w / 2.0;
+                                let hit = match s.kind.as_str() {
+                                    "head" => (cx - e.x).abs() < 0.7 * il && s.y < ymax + 0.6 * il && s.y + s.h > ymin - 0.6 * il,
+                                    "stem" => (cx - e.x).abs() < 1.0 * il && s.w < 0.5 * il && s.y < ymax + 0.3 * il && s.y + s.h > ymin - 0.3 * il,
+                                    _ => false,
+                                };
+                                if hit {
+                                    bx = [bx[0].min(s.x), bx[1].min(s.y), bx[2].max(s.x + s.w), bx[3].max(s.y + s.h)];
+                                    if s.kind == "stem" && s.h > 1.5 * il {
+                                        let mid = (ymin + ymax) / 2.0;
+                                        // Hals reicht deutlich über bzw. unter die Köpfe
+                                        if s.y < ymin - 1.0 * il && s.y + s.h < ymax + 0.8 * il {
+                                            stem_dir = Some(true);
+                                        } else if s.y + s.h > ymax + 1.0 * il && s.y > ymin - 0.8 * il {
+                                            stem_dir = Some(false);
+                                        } else if stem_dir.is_none() {
+                                            stem_dir = Some(s.y + s.h / 2.0 < mid);
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(up) = stem_dir {
+                                v.up = up;
+                            }
+                            // Fähnchen/Balken ragen rechts bzw. am Halsende hinaus
+                            if e.dur < 1.0 {
+                                bx[2] = bx[2].max(e.x + 1.4 * il);
+                            }
+                            v.bbox = [bx[0], bx[1], bx[2] - bx[0], bx[3] - bx[1]];
+                        }
+                        EventKind::Rest => {
+                            v.rest = true;
+                            let y = (st.top + st.bottom) / 2.0;
+                            v.ys.push(y);
+                            v.steps.push(4);
+                            let mut bx = [e.x - 0.6 * il, y - 1.5 * il, e.x + 0.6 * il, y + 1.5 * il];
+                            for s in symbols.iter().filter(|s| s.staff == Some(k as i64 + 1) && s.kind == "rest") {
+                                if (s.x + s.w / 2.0 - e.x).abs() < 0.8 * il {
+                                    bx = [s.x, s.y, s.x + s.w, s.y + s.h];
+                                }
+                            }
+                            v.bbox = [bx[0], bx[1], bx[2] - bx[0], bx[3] - bx[1]];
+                        }
+                    }
+                    out.push(v);
+                }
+            }
+            mi += 1;
+        }
+    }
+    (out, info)
+}
+
 pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
     let n = staves.len();
     if n == 0 {
@@ -2151,5 +2286,20 @@ mod tests_syl {
         assert_eq!(syllabify("schweben"), ["schwe", "ben"]);
         assert_eq!(syllabify("Menschen"), ["Men", "schen"]);
         assert_eq!(syllabify("Liebe"), ["Lie", "be"]);
+    }
+}
+
+#[cfg(test)]
+mod note_view_tests {
+    use super::base_of;
+
+    #[test]
+    fn notenwerte_mit_punkten() {
+        assert_eq!(base_of(1.0), ("quarter", 0));
+        assert_eq!(base_of(3.0), ("half", 1));
+        assert_eq!(base_of(0.75), ("eighth", 1));
+        assert_eq!(base_of(1.75), ("quarter", 2));
+        assert_eq!(base_of(4.0), ("whole", 0));
+        assert_eq!(base_of(0.25), ("16th", 0));
     }
 }

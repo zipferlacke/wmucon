@@ -7,6 +7,18 @@
 
     "changelog":[
         {
+            "date":"2026-12-02",
+            "version":"0.0.5",
+            "changes":[
+                "Neue Ergebnis-Ansicht neben dem Original: zeigt die Noten so, wie das Programm sie verstanden hat, und scrollt und zoomt mit dem Original mit. Takte, die nicht aufgehen, sind in beiden Ansichten rot markiert.",
+                "Klick auf eine Note (im Original oder im Ergebnis): Notenwert, Punkt, Tonhöhe und Vorzeichen direkt ändern oder die Note löschen. Korrekturen bleiben erhalten, auch wenn ein Bereich neu erkannt wird.",
+                "Kästen umfassen jetzt die ganze Note (Kopf, Hals und Fähnchen), darüber steht der erkannte Notenwert.",
+                "Dunkler Modus durchgängig mit den Farben aus wuefl-libs, das Benachrichtigungs-Banner verdunkelt die Oberfläche nicht mehr.",
+                "Zoomen mit zwei Fingern am Trackpad zoomt die Noten statt der ganzen Oberfläche.",
+                "Bereichs-Menü kompakt mit echten Notenzeichen (Schrift Bravura)."
+            ]
+        },
+        {
             "date":"2026-12-01",
             "version":"0.0.4",
             "changes":[

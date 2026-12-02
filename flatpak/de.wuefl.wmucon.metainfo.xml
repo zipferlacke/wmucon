@@ -19,6 +19,17 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.1.0" date="2026-11-30"/>
+    <release version="0.0.5" date="2026-12-02">
+      <description>
+        <p>Result view next to the original (scrolls together, measures that do not add up are marked red),
+          edit notes with a click (value, dot, pitch, accidental, delete), consistent dark mode, trackpad pinch zoom.</p>
+        <p xml:lang="de">Ergebnis-Ansicht neben dem Original (scrollt mit, Takte die nicht aufgehen sind rot markiert),
+          Noten per Klick bearbeiten (Wert, Punkt, Tonhöhe, Vorzeichen, löschen), durchgängiger dunkler Modus, Zoomen per Trackpad.</p>
+      </description>
+    </release>
+    <release version="0.0.4" date="2026-12-01"/>
+    <release version="0.0.3" date="2026-12-01"/>
+    <release version="0.0.2" date="2026-12-01"/>
+    <release version="0.0.1" date="2026-11-30"/>
   </releases>
 </component>

@@ -26,3 +26,7 @@ rayon = "1"
 ureq = "3"
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Trackpad-Pinch in der Notenansicht statt Seitenzoom (Linux/WebKitGTK)
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
