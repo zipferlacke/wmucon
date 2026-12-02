@@ -151,3 +151,14 @@ fn notenwert_und_punkt_korrigieren() {
     let (undotted, _, _) = recheck_page(&dotted, a.image.clone(), r, Hint::Dot, None, omr_engine::ocr::TextLang::Auto);
     assert_eq!(dur_at(&undotted), 0.5);
 }
+
+#[test]
+fn zeichen_klassifikator_laeuft() {
+    // Modell ist eingebettet und liefert für jede Stelle ein Ergebnis
+    assert!(omr_engine::glyphs::available());
+    let img = image::GrayImage::from_pixel(200, 200, image::Luma([255]));
+    let r = omr_engine::glyphs::classify(&img, 20.0, &[(100.0, 100.0), (50.0, 60.0)]);
+    assert_eq!(r.len(), 2);
+    // leere Fläche ist Hintergrund
+    assert_eq!(r[0].class, "background");
+}

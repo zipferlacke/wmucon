@@ -8,6 +8,21 @@
     "changelog":[
         {
             "date":"2026-12-01",
+            "version":"0.0.4",
+            "changes":[
+                "Eigenes KI Modell für Bessere Erkennung:",
+                "Vorzeichen: ♯, ♭, ♮, Doppelkreuz und Doppel-b",
+                "Pausen von der Ganzen bis zur 32stel",
+                "Fähnchen, Notenköpfe, Punkte",
+                "Artikulation: Staccato, Staccatissimo, Tenuto, Akzent, Marcato",
+                "Fermate, Triller, Mordent, Pralltriller, Doppelschlag, Atemzeichen, Tremolo",
+                "Schlüssel, Taktzeichen, Segno und Coda",
+                "Dynamik: ppp bis fff, sf, sfz, fp, rfz, sfp",
+                "Damit deutliche Verbesserung bei Umwandlungen möglich. Und adeuqate Vorschläge bei unsichern bereichen."
+            ]
+        },
+        {
+            "date":"2026-12-02",
             "version":"0.0.3",
             "changes":[
                 "Man kann nun Noten einfügen und Bereich die nicht stimmen werden makiert und Vorschläge zur Lösung bereit gestellt.",

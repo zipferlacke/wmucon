@@ -504,6 +504,30 @@ impl Recognizer {
 }
 
 /// Rolle aus Lage und Größe ableiten.
+/// Dynamik-Bezeichnung eines Texts (MusicXML-Elementname), sonst `None`.
+pub fn dynamic_of(t: &str) -> Option<&'static str> {
+    let t: String = t.trim().trim_matches(|c: char| c == '(' || c == ')' || c == '.').to_lowercase();
+    Some(match t.as_str() {
+        "ppp" => "ppp",
+        "pp" => "pp",
+        "p" => "p",
+        "mp" => "mp",
+        "mf" => "mf",
+        "f" => "f",
+        "ff" => "ff",
+        "fff" => "fff",
+        "sf" => "sf",
+        "sfz" => "sfz",
+        "fz" => "fz",
+        "fp" => "fp",
+        "rf" => "rf",
+        "rfz" => "rfz",
+        "sfp" => "sfp",
+        "sffz" => "sffz",
+        _ => return None,
+    })
+}
+
 fn role_of(text: Option<&str>, x: f64, y: f64, w: f64, h: f64, page_w: f64, staves: &[Staff]) -> &'static str {
     let il = staves.first().map(|s| (s.bottom - s.top) / 4.0).unwrap_or(20.0);
     let first_top = staves.iter().map(|s| s.top).fold(f64::MAX, f64::min);
@@ -511,6 +535,17 @@ fn role_of(text: Option<&str>, x: f64, y: f64, w: f64, h: f64, page_w: f64, stav
     if let Some(t) = text {
         if crate::nav::nav_kind(t).is_some() && !staves.is_empty() && y < staves.iter().map(|s| s.bottom).fold(f64::MIN, f64::max) + 6.0 * il {
             return "Nav";
+        }
+    }
+    // Dynamik („p“, „mf“, „sfz“ …) nahe einer Notenzeile
+    if let Some(t) = text {
+        if dynamic_of(t).is_some() && staves.iter().any(|s| y < s.bottom + 5.0 * il && y + h > s.top - 3.0 * il && x > s.left - il && x < s.right) {
+            return "Dynamic";
+        }
+        // Triller („tr“) über/unter einer Note
+        let tt = t.trim().trim_end_matches(['.', '~', '∼']).to_lowercase();
+        if tt == "tr" && staves.iter().any(|s| y < s.bottom + 4.0 * il && y + h > s.top - 4.0 * il && x > s.left - il && x < s.right) {
+            return "Trill";
         }
     }
     let last_bottom = staves.iter().map(|s| s.bottom).fold(f64::MIN, f64::max);

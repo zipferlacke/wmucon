@@ -27,6 +27,8 @@ pub enum Acc {
     Sharp,
     Flat,
     Natural,
+    DoubleSharp,
+    DoubleFlat,
 }
 
 impl Acc {
@@ -35,6 +37,8 @@ impl Acc {
             Acc::Sharp => 1,
             Acc::Flat => -1,
             Acc::Natural => 0,
+            Acc::DoubleSharp => 2,
+            Acc::DoubleFlat => -2,
         }
     }
 }
@@ -141,6 +145,20 @@ pub struct PageSymbols {
     pub overlay: Vec<Symbol>,
     /// Halte- und Bindebögen
     pub curves: Vec<crate::curves::Curve>,
+    /// Artikulation, Verzierungen, Fermaten, Dynamik, Atemzeichen … (vom Zeichen-Klassifikator)
+    pub marks: Vec<Mark>,
+}
+
+/// Zeichen an einer Note oder Stelle (Klassenname wie im Klassifikator, z. B. `staccato`, `dyn_mf`).
+#[derive(Debug, Clone)]
+pub struct Mark {
+    pub kind: &'static str,
+    pub x: f64,
+    pub y: f64,
+    pub staff: usize,
+    /// über der Notenzeile (sonst darunter/innerhalb)
+    pub above: bool,
+    pub conf: f64,
 }
 
 pub(crate) fn sym_pub(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f64, conf: f64, staff: usize) -> Symbol {
@@ -169,12 +187,13 @@ fn sym(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f6
 
 /// `raw` = Originalbild ohne Textmaske (für Volten, Segno, Coda über den Zeilen).
 pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> PageSymbols {
-    detect_with(bin, raw, scale, staves, None, &[])
+    detect_with(None, bin, raw, scale, staves, None, &[])
 }
 
 /// Wie [`detect`], mit KI-Karte: Notenköpfe kommen dann aus der Karte (genauer bei Scans).
 /// `corr`: Korrekturen des Nutzers („hier ist eine Note / ein ♭ / nichts“), werden zuletzt angewandt.
 pub fn detect_with(
+    gray: Option<&image::GrayImage>,
     bin: &Binary,
     raw: &Binary,
     scale: &Scale,
@@ -216,6 +235,106 @@ pub fn detect_with(
         .enumerate()
         .map(|(k, s)| header(&clean, &bcomps, s, il, k, &mut overlay))
         .collect();
+    // Tonart mit dem Zeichen-Klassifikator vervollständigen: weitere ♭/♯ direkt hinter den
+    // erkannten, wenn sie an der Stelle stehen, an der das nächste Tonart-Vorzeichen stehen muss
+    if let Some(g) = gray {
+        const FLATS: [i32; 7] = [4, 7, 3, 6, 2, 5, 1];
+        const SHARPS: [i32; 7] = [8, 5, 9, 6, 3, 7, 4];
+        for (k, st) in staves.iter().enumerate() {
+            let off = match headers[k].clef {
+                Clef::Treble => 0,
+                Clef::Bass => -2,
+                Clef::Alto => -1,
+            };
+            // Senkrechte Striche hinter dem bisherigen Kopfbereich: ♭ hat einen, ♯ zwei. Jeder Kandidat
+            // muss an der Höhe des nächsten Tonart-Vorzeichens stehen und vom Klassifikator bestätigt werden.
+            let bottom = line_y(st, 4, headers[k].end);
+            let half = (bottom - line_y(st, 0, headers[k].end)) / 8.0;
+            let (ytop, ybot) = ((st.top - 3.0 * il).max(0.0) as u32, ((st.bottom + 3.0 * il) as u32).min(clean.height - 1));
+            let run_at = |x: u32| -> (f64, f64) {
+                // längster senkrechter Lauf in der Spalte: (Länge, Mitte)
+                let (mut best, mut bc, mut cur, mut st0) = (0u32, 0f64, 0u32, 0u32);
+                for y in ytop..=ybot {
+                    if clean.get(x, y) {
+                        if cur == 0 {
+                            st0 = y;
+                        }
+                        cur += 1;
+                        if cur > best {
+                            best = cur;
+                            bc = st0 as f64 + cur as f64 / 2.0;
+                        }
+                    } else {
+                        cur = 0;
+                    }
+                }
+                (best as f64, bc)
+            };
+            loop {
+                let n = headers[k].key.unsigned_abs() as usize;
+                if n >= 7 {
+                    break;
+                }
+                let end = headers[k].end;
+                let mut found = None;
+                let mut x = (end + 0.1 * il) as u32;
+                while (x as f64) < end + 1.6 * il && x + 1 < clean.width {
+                    let (len, mid) = run_at(x);
+                    if len >= 1.6 * il && len <= 3.4 * il {
+                        found = Some((x as f64, mid));
+                        break;
+                    }
+                    x += 1;
+                }
+                let Some((sx, mid)) = found else { break };
+                let mut accepted = false;
+                for (kind, list, dx, dy) in [("flat", &FLATS, 0.3, 0.7), ("sharp", &SHARPS, 0.2, 0.0)] {
+                    if (kind == "flat" && headers[k].key > 0) || (kind == "sharp" && headers[k].key < 0) {
+                        continue;
+                    }
+                    let y_pitch = bottom - (list[n] + off) as f64 * half;
+                    if (mid - (y_pitch - dy * il)).abs() > 0.7 * il {
+                        continue;
+                    }
+                    let r = crate::glyphs::classify(g, il, &[(sx + dx * il, mid)]);
+                    let Some(r) = r.first().copied() else { continue };
+                    if std::env::var("OMR_GLYPHS").is_ok() {
+                        eprintln!("Tonart Zeile {k} (bisher {}): Strich x {sx:.0} → {} {:.2}", headers[k].key, r.class, r.prob);
+                    }
+                    if r.class == kind && r.prob >= 0.7 {
+                        let sign = if kind == "flat" { -1 } else { 1 };
+                        headers[k].key += sign;
+                        let wdt = if kind == "flat" { 0.85 } else { 1.0 };
+                        headers[k].end = sx + wdt * il;
+                        let shape = if sign > 0 { "SHARP" } else { "FLAT" };
+                        overlay.push(sym("key-alter", shape, "accidentals", sx - 0.1 * il, mid - 1.3 * il, wdt * il, 2.6 * il, r.prob as f64, k));
+                        accepted = true;
+                        break;
+                    }
+                }
+                if !accepted {
+                    break;
+                }
+            }
+        }
+    }
+    // Tonart auf der Seite angleichen: Zeilen mit weniger Vorzeichen derselben Richtung als die
+    // meisten anderen haben welche übersehen (umgekehrt nie – Transpositionsinstrumente)
+    if staves.len() >= 2 {
+        let mut cnt: std::collections::HashMap<i32, usize> = std::collections::HashMap::new();
+        for h in &headers {
+            *cnt.entry(h.key).or_default() += 1;
+        }
+        if let Some((&mode, &n)) = cnt.iter().max_by_key(|(k, n)| (**n, k.abs())) {
+            if n >= 2 && n * 3 >= headers.len() && mode != 0 {
+                for h in headers.iter_mut() {
+                    if h.key.signum() * mode.signum() >= 0 && h.key.abs() < mode.abs() {
+                        h.key = mode;
+                    }
+                }
+            }
+        }
+    }
     // C / ¢ direkt nach Schlüssel und Vorzeichen (zerfällt nach dem Linienentfernen oft in Stücke)
     {
         let dist0 = distance(&clean);
@@ -883,6 +1002,38 @@ pub fn detect_with(
         st.flags = best;
         st.beamed = beam;
     }
+    // Fähnchen mit dem Zeichen-Klassifikator gegenprüfen (nur Hälse ohne Balken): das Fenster
+    // liegt dort, wo das Fähnchen vom Halsende herabhängt
+    if let Some(g) = gray {
+        let idx: Vec<usize> = (0..stems.len()).filter(|&i| !stems[i].beamed && !stems[i].heads.is_empty() && stems[i].heads.iter().all(|&h| heads[h].filled)).collect();
+        let centers: Vec<(f64, f64)> = idx
+            .iter()
+            .map(|&i| {
+                let st = &stems[i];
+                let (tip, dir) = if st.up { (st.y0, 1.0) } else { (st.y1, -1.0) };
+                (st.x + 0.55 * il, tip + dir * 1.3 * il)
+            })
+            .collect();
+        let res = crate::glyphs::classify(g, il, &centers);
+        for (n, &i) in idx.iter().enumerate() {
+            let Some(r) = res.get(n) else { break };
+            let want = match r.class {
+                "flag8" => Some(1),
+                "flag16" => Some(2),
+                "flag32" => Some(3),
+                _ => None,
+            };
+            if std::env::var("OMR_GLYPHS").is_ok() {
+                eprintln!("Fähnchen? Hals x {:.0}: klassisch {} → {} {:.2}", stems[i].x, stems[i].flags, r.class, r.prob);
+            }
+            match want {
+                Some(f) if r.prob >= 0.8 && f != stems[i].flags => stems[i].flags = f,
+                // sicher kein Fähnchen (Kopf/Linie/Hintergrund an der Stelle)
+                None if stems[i].flags > 0 && r.prob >= 0.92 && matches!(r.class, "background" | "head_filled" | "head_half") => stems[i].flags = 0,
+                _ => {}
+            }
+        }
+    }
     // Punkte: kleine runde Flecken rechts neben Köpfen
     for c in bcomps.iter() {
         let (cw, ch) = (c.w() as f64, c.h() as f64);
@@ -980,6 +1131,8 @@ pub fn detect_with(
                 Acc::Sharp => "SHARP",
                 Acc::Flat => "FLAT",
                 Acc::Natural => "NATURAL",
+                Acc::DoubleSharp => "DOUBLE_SHARP",
+                Acc::DoubleFlat => "DOUBLE_FLAT",
             };
             overlay.push(sym("alter", shape, "accidentals", bb.0, bb.1, bb.2, bb.3, conf, h.staff));
         }
@@ -1190,26 +1343,19 @@ pub fn detect_with(
     let mut curves = crate::curves::find(bin, staves, scale, &heads, &stems, &starts, &mut overlay);
     curves.retain(|c| !corr.iter().any(|(r, h)| matches!(h, Hint::Erase) && inside(r, (c.x0 + c.x1) / 2.0, c.bbox.1 + c.bbox.3 / 2.0)));
 
-    // Unbekannte Zeichen: Tinte in einer Notenzeile, die kein erkanntes Symbol erklärt → „Bitte prüfen“
+    // Nicht erklärte Tinte: Kandidaten für den Zeichen-Klassifikator; was er nicht sicher zuordnet
+    // (und in der Notenzeile liegt), wird „Bitte prüfen“
     let boxes: Vec<(f64, f64, f64, f64)> = overlay.iter().map(|o| (o.x - 0.15 * il, o.y - 0.15 * il, o.x + o.w + 0.15 * il, o.y + o.h + 0.15 * il)).collect();
     let lw = clean.width as usize;
-    let mut unknown = Vec::new();
+    // (x0, y0, x1, y1, Zeile, in der Zeile)
+    let mut cands: Vec<(f64, f64, f64, f64, usize, bool)> = Vec::new();
     for (ci, c) in bcomps.iter().enumerate() {
         let (cw, ch) = (c.w() as f64, c.h() as f64);
-        if (c.area as f64) < 0.3 * il * il || cw.max(ch) < 0.7 * il || cw > 12.0 * il || ch > 6.0 * il {
-            continue;
-        }
-        // Hilfslinien, Bruchstücke von Takt- und Halsstrichen
-        if ch <= 0.4 * il || cw <= 0.5 * il {
+        if (c.area as f64) < 0.06 * il * il || cw.max(ch) < 0.25 * il || cw > 12.0 * il || ch > 6.0 * il {
             continue;
         }
         let (cx, cy) = (c.cx(), c.cy());
         let Some(k) = staff_of(cx, cy) else { continue };
-        // kleine Zeichen außerhalb der Linien (Fingersatz, Generalbassziffern, Text) nicht melden
-        let (top, bot) = (line_y(&staves[k], 0, cx), line_y(&staves[k], 4, cx));
-        if (c.y0 as f64 > bot + 0.8 * il || (c.y1 as f64) < top - 0.8 * il) && ch < 2.0 * il && cw < 1.6 * il {
-            continue;
-        }
         if cx < headers[k].end + 0.5 * il || corr.iter().any(|(r, h)| matches!(h, Hint::Erase) && inside(r, cx, cy)) {
             continue;
         }
@@ -1227,17 +1373,135 @@ pub fn detect_with(
                 }
             }
         }
-        if (cov as f64) < 0.35 * tot as f64 {
-            unknown.push((c.x0 as f64, c.y0 as f64, cw, ch, k));
+        if (cov as f64) >= 0.35 * tot as f64 {
+            continue;
+        }
+        // „in der Zeile“: früheres Kriterium für Prüfstellen (keine Hilfslinien/Strichreste,
+        // keine kleinen Zeichen außerhalb der Linien wie Fingersatz oder Text)
+        let (top, bot) = (line_y(&staves[k], 0, cx), line_y(&staves[k], 4, cx));
+        let outside = c.y0 as f64 > bot + 0.8 * il || (c.y1 as f64) < top - 0.8 * il;
+        let inline = (c.area as f64) >= 0.3 * il * il && cw.max(ch) >= 0.7 * il && ch > 0.4 * il && cw > 0.5 * il && !(outside && ch < 2.0 * il && cw < 1.6 * il);
+        cands.push((c.x0 as f64, c.y0 as f64, c.x1 as f64, c.y1 as f64, k, inline));
+    }
+    // Buchstaben außerhalb der Linien (Dynamik „mf“, „sfz“) zu einem Kandidaten zusammenfassen
+    cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64, f64, f64, usize, bool)> = Vec::new();
+    for c in cands {
+        let outside_c = { let (top, bot) = (staves[c.4].top, staves[c.4].bottom); c.1 > bot + 0.3 * il || c.3 < top - 0.3 * il };
+        if outside_c && c.3 - c.1 < 2.0 * il {
+            if let Some(m) = merged.iter_mut().rev().take(6).find(|m| {
+                m.4 == c.4 && c.0 - m.2 < 0.45 * il && c.0 > m.0 && m.3 - m.1 < 2.0 * il && (m.1.max(c.1) < m.3.min(c.3))
+                    && { let (top, bot) = (staves[m.4].top, staves[m.4].bottom); m.1 > bot + 0.3 * il || m.3 < top - 0.3 * il }
+            }) {
+                m.0 = m.0.min(c.0);
+                m.1 = m.1.min(c.1);
+                m.2 = m.2.max(c.2);
+                m.3 = m.3.max(c.3);
+                m.5 |= c.5;
+                continue;
+            }
+        }
+        merged.push(c);
+    }
+    let centers: Vec<(f64, f64)> = merged.iter().map(|c| ((c.0 + c.2) / 2.0, (c.1 + c.3) / 2.0)).collect();
+    let guesses = match gray {
+        Some(g) if !centers.is_empty() => crate::glyphs::classify(g, il, &centers),
+        _ => vec![],
+    };
+    let dbg_glyphs = std::env::var("OMR_GLYPHS").is_ok();
+    let mut unknown = Vec::new();
+    let mut marks: Vec<Mark> = Vec::new();
+    for (ci, c) in merged.iter().enumerate() {
+        let (x0, y0, x1, y1, k, inline) = *c;
+        let (cx, cy) = centers[ci];
+        let (w, h) = (x1 - x0, y1 - y0);
+        let g = guesses.get(ci).copied();
+        if dbg_glyphs {
+            if let Some(g) = g {
+                eprintln!("Zeichen {x0:.0},{y0:.0} {w:.0}x{h:.0} Zeile {k}: {} {:.2} ({} {:.2}){}", g.class, g.prob, g.second, g.second_prob, if inline { " [Zeile]" } else { "" });
+            }
+        }
+        let mut handled = false;
+        if let Some(g) = g.filter(|g| g.prob >= 0.6) {
+            let conf = g.prob as f64;
+            let above = cy < staves[k].top;
+            match g.class {
+                "background" | "other" => handled = g.prob >= 0.8,
+                "sharp" | "flat" | "natural" | "double_sharp" | "double_flat" if g.prob >= 0.75 => {
+                    let acc = match g.class {
+                        "sharp" => Acc::Sharp,
+                        "flat" => Acc::Flat,
+                        "natural" => Acc::Natural,
+                        "double_sharp" => Acc::DoubleSharp,
+                        _ => Acc::DoubleFlat,
+                    };
+                    if let Some(hd) = heads
+                        .iter_mut()
+                        .filter(|hd| hd.staff == k && hd.x - cx > 0.5 * il && hd.x - cx < 3.2 * il && (hd.y - cy).abs() < 1.0 * il)
+                        .min_by(|a, b| (a.x - cx).total_cmp(&(b.x - cx)))
+                    {
+                        if hd.acc.is_none() {
+                            hd.acc = Some(acc);
+                        }
+                        overlay.push(sym("alter", &g.class.to_uppercase(), "accidentals", x0, y0, w, h, conf, k));
+                        handled = true;
+                    }
+                }
+                "rest_whole" | "rest_half" | "rest_quarter" | "rest_8" | "rest_16" | "rest_32" if g.prob >= 0.75 => {
+                    let dur = match g.class {
+                        "rest_whole" => 4.0,
+                        "rest_half" => 2.0,
+                        "rest_quarter" => 1.0,
+                        "rest_8" => 0.5,
+                        "rest_16" => 0.25,
+                        _ => 0.125,
+                    };
+                    if !rests.iter().any(|r| r.staff == k && (r.x - cx).abs() < 0.8 * il) {
+                        rests.push(Rest { x: cx, staff: k, dur, bbox: (x0, y0, w, h), conf });
+                        overlay.push(sym("rest", &g.class.to_uppercase(), "rests", x0, y0, w, h, conf, k));
+                    }
+                    handled = true;
+                }
+                "dot" if g.prob >= 0.7 => {
+                    if let Some(hd) = heads
+                        .iter_mut()
+                        .filter(|hd| hd.staff == k && cx - hd.x > 0.6 * il && cx - hd.x < 2.0 * il && (hd.y - cy).abs() < 0.8 * il)
+                        .min_by(|a, b| (cx - a.x).total_cmp(&(cx - b.x)))
+                    {
+                        hd.dot = true;
+                        overlay.push(sym("augmentation-dot", "AUGMENTATION_DOT", "dots", x0, y0, w, h, conf, k));
+                        handled = true;
+                    }
+                }
+                "staccato" | "staccatissimo" | "tenuto" | "accent" | "marcato" | "fermata" | "trill" | "mordent"
+                | "inverted_mordent" | "turn" | "breath" | "segno" | "coda" | "tremolo" | "dyn_ppp" | "dyn_pp" | "dyn_p"
+                | "dyn_mp" | "dyn_mf" | "dyn_f" | "dyn_ff" | "dyn_fff" | "dyn_sf" | "dyn_sfz" | "dyn_fp" | "dyn_rfz"
+                | "dyn_sfp" if g.prob >= 0.7 => {
+                    marks.push(Mark { kind: g.class, x: cx, y: cy, staff: k, above, conf });
+                    let cat = if g.class.starts_with("dyn_") { "dynamics" } else { "articulations" };
+                    overlay.push(sym(g.class, &g.class.to_uppercase(), cat, x0, y0, w, h, conf, k));
+                    handled = true;
+                }
+                _ => {}
+            }
+        }
+        if !handled && inline {
+            unknown.push((x0, y0, w, h, k, g));
         }
     }
-    for &(x, y, w, h, k) in &unknown {
+    for &(x, y, w, h, k, g) in &unknown {
         if std::env::var("OMR_UNKNOWN").is_ok() {
             eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
         }
-        overlay.push(sym("unknown", "UNKNOWN", "other", x, y, w, h, 0.0, k));
+        // Vermutung des Klassifikators mitgeben (für die Erklärung in der Oberfläche)
+        let mut s = sym("unknown", "UNKNOWN", "other", x, y, w, h, 0.0, k);
+        if let Some(g) = g.filter(|g| g.prob >= 0.4 && g.class != "background" && g.class != "other") {
+            s.text = Some(g.class.to_string());
+            s.grade = Some(g.prob as f64);
+        }
+        overlay.push(s);
     }
-    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves }
+    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks }
 }
 
 /// Eckige und geschweifte Klammern links vor den Notenzeilen. Sie gruppieren Zeilen zu Systemen,

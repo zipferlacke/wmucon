@@ -29,10 +29,22 @@ const SHAPE = {
   TIME_SIGNATURE: ['Taktart', 'Time signature'], TEXT: ['Text', 'Text'],
   BREVE: ['Doppelganze (Brevis)', 'Breve'], TIE: ['Haltebogen', 'Tie'], SLUR: ['Bindebogen', 'Slur'],
   UNKNOWN: ['Unbekanntes Zeichen – bitte prüfen', 'Unknown symbol – please check'],
+  DOUBLE_SHARP: ['Doppelkreuz', 'Double sharp'], DOUBLE_FLAT: ['Doppel-b', 'Double flat'],
+  REST_WHOLE: ['Ganze Pause', 'Whole rest'], REST_HALF: ['Halbe Pause', 'Half rest'], REST_QUARTER: ['Viertelpause', 'Quarter rest'],
+  REST_8: ['Achtelpause', 'Eighth rest'], REST_16: ['Sechzehntelpause', '16th rest'], REST_32: ['32stel-Pause', '32nd rest'],
+  STACCATO: ['Staccato', 'Staccato'], STACCATISSIMO: ['Staccatissimo', 'Staccatissimo'], TENUTO: ['Tenuto', 'Tenuto'],
+  ACCENT: ['Akzent', 'Accent'], MARCATO: ['Marcato', 'Marcato'], FERMATA: ['Fermate', 'Fermata'], TRILL: ['Triller', 'Trill'],
+  MORDENT: ['Mordent', 'Mordent'], INVERTED_MORDENT: ['Pralltriller', 'Inverted mordent'], TURN: ['Doppelschlag', 'Turn'],
+  BREATH: ['Atemzeichen', 'Breath mark'], SEGNO: ['Segno', 'Segno'], CODA: ['Coda', 'Coda'], TREMOLO: ['Tremolo', 'Tremolo'],
+  DYN_PPP: ['Dynamik ppp', 'Dynamics ppp'], DYN_PP: ['Dynamik pp', 'Dynamics pp'], DYN_P: ['Dynamik p', 'Dynamics p'],
+  DYN_MP: ['Dynamik mp', 'Dynamics mp'], DYN_MF: ['Dynamik mf', 'Dynamics mf'], DYN_F: ['Dynamik f', 'Dynamics f'],
+  DYN_FF: ['Dynamik ff', 'Dynamics ff'], DYN_FFF: ['Dynamik fff', 'Dynamics fff'], DYN_SF: ['Dynamik sf', 'Dynamics sf'],
+  DYN_SFZ: ['Dynamik sfz', 'Dynamics sfz'], DYN_FP: ['Dynamik fp', 'Dynamics fp'], DYN_RFZ: ['Dynamik rfz', 'Dynamics rfz'],
+  DYN_SFP: ['Dynamik sfp', 'Dynamics sfp'],
 };
 
 const ROLE = {
-  Title: ['Titel', 'Title'], Direction: ['Spielanweisung', 'Direction'], Lyrics: ['Liedtext', 'Lyrics'],
+  Title: ['Titel', 'Title'], Direction: ['Spielanweisung', 'Direction'], Dynamic: ['Dynamik', 'Dynamics'], Trill: ['Triller', 'Trill'], Lyrics: ['Liedtext', 'Lyrics'],
   Verse: ['Strophe', 'Verse'], Text: ['Text', 'Text'], ChordName: ['Akkord', 'Chord'],
 };
 

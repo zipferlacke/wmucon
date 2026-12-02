@@ -77,6 +77,8 @@ pub struct Check {
     pub measure: Option<usize>,
     /// fehlende (negativ: überzählige) Dauer in Vierteln
     pub missing: Option<f64>,
+    /// Vermutung des Zeichen-Klassifikators bei unbekannten Zeichen (z. B. `head_filled`)
+    pub guess: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -332,7 +332,17 @@ pub fn make_report(pages: &[PageState]) -> Report {
         let il = state.scale.map(|s| s.interline as f64).unwrap_or(20.0);
         let mut checks = crate::music::measure_checks(&state.music, &state.staves, time, il);
         for u in state.symbols.iter().filter(|s| s.kind == "unknown") {
-            checks.push(omr_core::report::Check { kind: "unknown", x: u.x, y: u.y, w: u.w, h: u.h, staff: u.staff.unwrap_or(1).max(1) as usize - 1, measure: None, missing: None });
+            checks.push(omr_core::report::Check {
+                kind: "unknown",
+                x: u.x,
+                y: u.y,
+                w: u.w,
+                h: u.h,
+                staff: u.staff.unwrap_or(1).max(1) as usize - 1,
+                measure: None,
+                missing: None,
+                guess: u.text.clone(),
+            });
         }
         for r in &state.auto_fixed {
             checks.push(omr_core::report::Check { kind: "auto", x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() });
