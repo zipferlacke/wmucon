@@ -44,6 +44,8 @@ pub struct Event {
     pub dot_hint: bool,
     /// Dauer vom Nutzer festgelegt – die Takt-Reparatur lässt sie in Ruhe
     pub fixed: bool,
+    /// Artikulation/Verzierungen an der Note (Klassennamen wie `staccato`, `fermata`, `trill`)
+    pub notations: Vec<&'static str>,
 }
 
 /// Bogen-Anfang oder -Ende an einer Note.
@@ -82,6 +84,8 @@ pub struct MeasureMusic {
     pub bar_right: Option<&'static str>,
     /// Sprungtexte wie gedruckt (Art, Text)
     pub words: Vec<(&'static str, String)>,
+    /// Dynamik: (Stimme im System, x, MusicXML-Name wie `mf`)
+    pub dynamics: Vec<(usize, f64, &'static str)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -261,7 +265,89 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
     let mut page = PageMusic { systems, verses_mapped: false };
     repair_rhythm(&mut page, il);
     attach_arcs(&mut page, sym, il);
+    attach_marks(&mut page, &sym.marks, il);
     page
+}
+
+/// Zeichen des Klassifikators an Noten (Artikulation …) bzw. Takte (Dynamik, Segno/Coda) hängen.
+fn attach_marks(page: &mut PageMusic, marks: &[crate::symbols::Mark], il: f64) {
+    for mk in marks {
+        let Some((si, j)) = page.systems.iter().enumerate().find_map(|(si, s)| s.staves.iter().position(|&k| k == mk.staff).map(|j| (si, j))) else { continue };
+        let sys = &mut page.systems[si];
+        let Some(mi) = sys.measures.iter().position(|m| mk.x >= m.left - 0.5 * il && mk.x <= m.right + 0.5 * il) else { continue };
+        let m = &mut sys.measures[mi];
+        if let Some(d) = mk.kind.strip_prefix("dyn_") {
+            let d: &'static str = match d {
+                "ppp" => "ppp",
+                "pp" => "pp",
+                "p" => "p",
+                "mp" => "mp",
+                "mf" => "mf",
+                "f" => "f",
+                "ff" => "ff",
+                "fff" => "fff",
+                "sf" => "sf",
+                "sfz" => "sfz",
+                "fp" => "fp",
+                "rfz" => "rfz",
+                _ => "sfp",
+            };
+            if !m.dynamics.iter().any(|x| x.0 == j && (x.1 - mk.x).abs() < 2.0 * il) {
+                m.dynamics.push((j, mk.x, d));
+            }
+            continue;
+        }
+        if matches!(mk.kind, "segno" | "coda") {
+            if !m.marks.contains(&mk.kind) {
+                m.marks.push(mk.kind);
+            }
+            continue;
+        }
+        // nächste Note: über der Zeile → obere Stimme, darunter → untere
+        let want = if mk.above { 1 } else { m.staves[j].iter().map(|e| e.voice).max().unwrap_or(1) };
+        let best = m.staves[j]
+            .iter_mut()
+            .filter(|e| matches!(e.kind, EventKind::Note { .. }) && (e.x - mk.x).abs() < 1.5 * il)
+            .min_by(|a, b| {
+                let sa = (a.x - mk.x).abs() + if a.voice == want { 0.0 } else { il };
+                let sb = (b.x - mk.x).abs() + if b.voice == want { 0.0 } else { il };
+                sa.total_cmp(&sb)
+            });
+        if let Some(e) = best {
+            if !e.notations.contains(&mk.kind) {
+                e.notations.push(mk.kind);
+            }
+        }
+    }
+}
+
+/// Dynamik aus der Texterkennung („mf“ als Text gelesen) an den Takt hängen.
+pub fn attach_text_dynamics(page: &mut PageMusic, texts: &[crate::ocr::TextBox], staves: &[Staff], il: f64) {
+    // „tr“ als Text gelesen → Triller an der nächsten Note
+    for t in texts.iter().filter(|t| t.role == "Trill") {
+        let (cx, cy) = (t.x + t.w / 2.0, t.y + t.h / 2.0);
+        let Some(k) = staves.iter().enumerate().min_by(|a, b| ((a.1.top + a.1.bottom) / 2.0 - cy).abs().total_cmp(&((b.1.top + b.1.bottom) / 2.0 - cy).abs())).map(|(k, _)| k) else { continue };
+        let above = cy < staves[k].top;
+        attach_marks(page, &[crate::symbols::Mark { kind: "trill", x: cx, y: cy, staff: k, above, conf: t.conf }], il);
+    }
+    for t in texts.iter().filter(|t| t.role == "Dynamic") {
+        let Some(d) = crate::ocr::dynamic_of(&t.text) else { continue };
+        let (cx, cy) = (t.x + t.w / 2.0, t.y + t.h / 2.0);
+        // Dynamik steht meist unter ihrer Zeile: nächste Zeile darüber, sonst die nächstgelegene
+        let k = staves
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.top - 2.0 * il < cy)
+            .min_by(|a, b| (cy - a.1.bottom).abs().total_cmp(&(cy - b.1.bottom).abs()))
+            .map(|(k, _)| k);
+        let Some(k) = k else { continue };
+        let Some((si, j)) = page.systems.iter().enumerate().find_map(|(si, s)| s.staves.iter().position(|&kk| kk == k).map(|j| (si, j))) else { continue };
+        let sys = &mut page.systems[si];
+        let Some(m) = sys.measures.iter_mut().find(|m| cx >= m.left - 0.5 * il && cx <= m.right + 0.5 * il) else { continue };
+        if !m.dynamics.iter().any(|x| x.0 == j && (x.1 - cx).abs() < 2.0 * il) {
+            m.dynamics.push((j, t.x, d));
+        }
+    }
 }
 
 /// Klammern und Taktstrich-Verbindungen eines Systems als Stimmgruppen.
@@ -804,7 +890,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
         }
         dirs.push((stem.map(|st| st.up), h.y));
         let dot_hint = !members.iter().any(|&j| sym.heads[j].dot) && members.iter().any(|&j| sym.heads[j].dot_maybe);
-        events.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint, fixed });
+        events.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint, fixed, notations: vec![] });
     }
     // Zwei Stimmen in einer Zeile: gleichzeitige Noten mit Hals oben und Hals unten
     let mid = (staves_mid)(k, (l + r) / 2.0);
@@ -860,7 +946,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
                     pitches.sort_by_key(|p| p.diatonic);
                     let top = pitches.pop().unwrap();
                     let rest = std::mem::take(pitches);
-                    extra.push(Event { x: e.x, dur: e.dur, kind: EventKind::Note { pitches: rest, conf: *conf }, lyrics: vec![], voice: 2, arcs: vec![], dot_hint: false, fixed: false });
+                    extra.push(Event { x: e.x, dur: e.dur, kind: EventKind::Note { pitches: rest, conf: *conf }, lyrics: vec![], voice: 2, arcs: vec![], dot_hint: false, fixed: false, notations: vec![] });
                     *pitches = vec![top];
                     e.voice = 1;
                 }
@@ -871,7 +957,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
     for rest in sym.rests.iter().filter(|rs| rs.staff == k && rs.x >= l && rs.x < r) {
         let ry = rest.bbox.1 + rest.bbox.3 / 2.0;
         let voice = if two && ry > mid { 2 } else { 1 };
-        events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![], voice, arcs: vec![], dot_hint: false, fixed: false });
+        events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![], voice, arcs: vec![], dot_hint: false, fixed: false, notations: vec![] });
     }
     events.sort_by(|a, b| a.voice.cmp(&b.voice).then(a.x.total_cmp(&b.x)));
     events
@@ -1384,9 +1470,9 @@ pub fn measure_checks(page: &PageMusic, staves: &[Staff], time: Option<(u32, u32
                             x0 = c - 0.75 * il;
                             x1 = c + 0.75 * il;
                         }
-                        out.push(omr_core::report::Check { kind: "gap", x: x0, y, w: x1 - x0, h, staff: k, measure: Some(mi), missing: Some(expect - d) });
+                        out.push(omr_core::report::Check { kind: "gap", x: x0, y, w: x1 - x0, h, staff: k, measure: Some(mi), missing: Some(expect - d), guess: None });
                     } else if d > expect + 0.01 {
-                        out.push(omr_core::report::Check { kind: "overfull", x: m.left, y, w: m.right - m.left, h, staff: k, measure: Some(mi), missing: Some(expect - d) });
+                        out.push(omr_core::report::Check { kind: "overfull", x: m.left, y, w: m.right - m.left, h, staff: k, measure: Some(mi), missing: Some(expect - d), guess: None });
                     }
                 }
             }
@@ -1774,7 +1860,20 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                             let two = events.iter().any(|e| e.voice == 2);
                             let mut prev: Option<u8> = None;
                             let mut sum = 0.0;
+                            // Dynamik dieser Stimme, vor die erste Note an/hinter ihrer Stelle
+                            let mut dyns: Vec<(f64, &'static str)> = m.dynamics.iter().filter(|d| d.0 == p).map(|d| (d.1, d.2)).collect();
+                            dyns.sort_by(|a, b| a.0.total_cmp(&b.0));
+                            let mut di = 0;
                             for e in events {
+                                if prev.is_none_or(|v| v == 1) {
+                                    while di < dyns.len() && (dyns[di].0 <= e.x + 0.5 * DYN_X_SLACK || e.voice != 1) {
+                                        if e.voice != 1 {
+                                            break;
+                                        }
+                                        let _ = writeln!(x, "      <direction placement=\"below\"><direction-type><dynamics><{}/></dynamics></direction-type></direction>", dyns[di].1);
+                                        di += 1;
+                                    }
+                                }
                                 if prev.is_some_and(|v| v != e.voice) {
                                     let _ = writeln!(x, "      <backup><duration>{}</duration></backup>", ((sum * DIV as f64).round() as i64).max(1));
                                     sum = 0.0;
@@ -1782,6 +1881,10 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                                 prev = Some(e.voice);
                                 sum += e.dur;
                                 write_event(&mut x, e, two);
+                            }
+                            // übrige Dynamik (hinter der letzten Note) am Taktende
+                            for d in &dyns[di..] {
+                                let _ = writeln!(x, "      <direction placement=\"below\"><direction-type><dynamics><{}/></dynamics></direction-type></direction>", d.1);
                             }
                         }
                         _ => {
@@ -1838,6 +1941,9 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
     x
 }
 
+/// Dynamik gilt für die Note, unter der sie beginnt (etwas links davon ist üblich)
+const DYN_X_SLACK: f64 = 30.0;
+
 fn write_event(x: &mut String, e: &Event, voices: bool) {
     let voice = if voices { format!("<voice>{}</voice>", e.voice) } else { String::new() };
     let d = ((e.dur * DIV as f64).round() as i64).max(1);
@@ -1876,8 +1982,41 @@ fn write_event(x: &mut String, e: &Event, voices: bool) {
                     x.push_str("<dot/>");
                 }
                 let slurs: Vec<&Arc> = if i == 0 { e.arcs.iter().filter(|a| !a.tie).collect() } else { vec![] };
-                if !ties.is_empty() || !slurs.is_empty() {
+                let marks: &[&'static str] = if i == 0 { &e.notations } else { &[] };
+                if !ties.is_empty() || !slurs.is_empty() || !marks.is_empty() {
                     x.push_str("<notations>");
+                    let arts: Vec<&str> = marks
+                        .iter()
+                        .filter_map(|m| match *m {
+                            "staccato" => Some("<staccato/>"),
+                            "staccatissimo" => Some("<staccatissimo/>"),
+                            "tenuto" => Some("<tenuto/>"),
+                            "accent" => Some("<accent/>"),
+                            "marcato" => Some("<strong-accent/>"),
+                            "breath" => Some("<breath-mark/>"),
+                            _ => None,
+                        })
+                        .collect();
+                    if !arts.is_empty() {
+                        let _ = write!(x, "<articulations>{}</articulations>", arts.concat());
+                    }
+                    let orns: Vec<&str> = marks
+                        .iter()
+                        .filter_map(|m| match *m {
+                            "trill" => Some("<trill-mark/>"),
+                            "mordent" => Some("<mordent/>"),
+                            "inverted_mordent" => Some("<inverted-mordent/>"),
+                            "turn" => Some("<turn/>"),
+                            "tremolo" => Some("<tremolo type=\"single\">3</tremolo>"),
+                            _ => None,
+                        })
+                        .collect();
+                    if !orns.is_empty() {
+                        let _ = write!(x, "<ornaments>{}</ornaments>", orns.concat());
+                    }
+                    if marks.contains(&"fermata") {
+                        x.push_str("<fermata type=\"upright\"/>");
+                    }
                     for a in &ties {
                         let _ = write!(x, "<tied type=\"{}\"/>", if a.start { "start" } else { "stop" });
                     }
@@ -1954,7 +2093,7 @@ mod tests_verses {
     use super::*;
 
     fn note(x: f64, dur: f64, lyrics: Vec<Lyric>) -> Event {
-        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics, voice: 1, arcs: vec![], dot_hint: false, fixed: false }
+        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics, voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![] }
     }
     fn ly(verse: u8, syllabic: &'static str, text: &str) -> Lyric {
         Lyric { verse, syllabic, text: text.into() }

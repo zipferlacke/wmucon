@@ -432,7 +432,10 @@ export function checkText(c) {
       return `<b>${t('check.title')}</b><br>${t('check.gap', { d: dur(c.missing) })}${m}<br>${t(dottedGap ? 'check.causeDot' : 'check.causeGap', { d: dur(c.missing) })}${hint}`;
     case 'overfull':
       return `<b>${t('check.title')}</b><br>${t('check.overfull', { d: dur(c.missing) })}${m}<br>${t('check.causeOver')}${hint}`;
-    case 'unknown': return `<b>${t('check.title')}</b><br>${t('check.unknown')}${hint}`;
+    case 'unknown': {
+      const g = c.guess ? `<br>${t('check.guess', { g: t(`guess.${c.guess}`) })}` : '';
+      return `<b>${t('check.title')}</b><br>${t('check.unknown')}${g}${hint}`;
+    }
     case 'auto': return `<b>${t('check.titleAuto')}</b><br>${t('check.auto')}`;
     default: return t('check.title');
   }
