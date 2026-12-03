@@ -10,7 +10,10 @@ steht in labels.json (einmalig per Kontaktbogen zugeordnet, siehe sheet.py).
 """
 import hashlib
 import json
+import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +26,32 @@ dst.mkdir(parents=True, exist_ok=True)
 DPI = 180
 SVG_DPI = 360  # MuseScore 3: SVG-Einheiten
 
+
+
+def find_mscore():
+    """MuseScore suchen: OMR_MSCORE, dann übliche Namen/Orte (Linux, macOS, Flatpak, Asahi)."""
+    env = os.environ.get("OMR_MSCORE")
+    if env:
+        return env.split()
+    for name in ("mscore3", "musescore3", "mscore", "MuseScore3", "mscore4portable", "musescore"):
+        p = shutil.which(name)
+        if p:
+            return [p]
+    for app in ("/Applications/MuseScore 3.app/Contents/MacOS/mscore", "/Applications/MuseScore 4.app/Contents/MacOS/mscore"):
+        if Path(app).exists():
+            return [app]
+    # Flatpak (auch unter Asahi Linux auf Apple Silicon verfügbar)
+    if shutil.which("flatpak"):
+        for fid in ("org.musescore.MuseScore", "org.musescore.MuseScore3"):
+            if subprocess.run(["flatpak", "info", fid], capture_output=True).returncode == 0:
+                return ["flatpak", "run", "--filesystem=host", fid]
+    sys.exit("MuseScore nicht gefunden – Pfad mit OMR_MSCORE=/pfad/zu/mscore angeben")
+
+
+MSCORE = find_mscore()
+RUN_ENV = dict(os.environ)
+if platform.system() == "Linux":
+    RUN_ENV["QT_QPA_PLATFORM"] = "offscreen"  # ohne Bildschirm rendern
 files = sorted(src.glob("*.musicxml"))
 todo = [f for f in files if not (dst / f"{f.stem}-1.json").exists()]
 # MuseScore im Stapel (ein Start für viele Dateien)
@@ -32,7 +61,7 @@ for chunk in range(0, len(todo), 10):
         job.append({"in": str(f), "out": [str(dst / f"{f.stem}.svg"), str(dst / f"{f.stem}.png")]})
     jf = dst / "job.json"
     jf.write_text(json.dumps(job))
-    subprocess.run(["mscore3", *style, "-r", str(DPI), "-j", str(jf)], env={"QT_QPA_PLATFORM": "offscreen", "PATH": "/usr/bin:/bin", "HOME": "/root"},
+    subprocess.run([*MSCORE, *style, "-r", str(DPI), "-j", str(jf)], env=RUN_ENV,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800)
     print("gerendert", chunk + len(job), "/", len(todo), flush=True)
 

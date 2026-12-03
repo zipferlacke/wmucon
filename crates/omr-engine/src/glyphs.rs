@@ -49,8 +49,13 @@ pub struct Glyph {
 
 /// Ausschnitt wie im Training: Flächenmittel beim Verkleinern, bilinear beim Vergrößern,
 /// Kontrast 2./98. Perzentil → 0 / 255.
-fn crop(img: &GrayImage, cx: f64, cy: f64, il: f64) -> [f32; W * H] {
-    let k = PX / il; // Ausgabepixel je Bildpixel
+fn crop(img: &GrayImage, cx: f64, cy: f64, il: f64) -> Vec<f32> {
+    crop_window(img, cx, cy, il, W, H, PX)
+}
+
+/// Fenster `w` × `h` px um (cx, cy) mit `px_il` Pixeln je Linienabstand (auch für das Notenmodell).
+pub(crate) fn crop_window(img: &GrayImage, cx: f64, cy: f64, il: f64, ww: usize, hh: usize, px_il: f64) -> Vec<f32> {
+    let k = px_il / il; // Ausgabepixel je Bildpixel
     let (iw, ih) = (img.width() as i64, img.height() as i64);
     let raw = img.as_raw();
     let px = |x: i64, y: i64| -> f32 {
@@ -60,12 +65,12 @@ fn crop(img: &GrayImage, cx: f64, cy: f64, il: f64) -> [f32; W * H] {
             raw[(y * iw + x) as usize] as f32
         }
     };
-    let mut out = [0f32; W * H];
-    for v in 0..H {
-        for u in 0..W {
+    let mut out = vec![0f32; ww * hh];
+    for v in 0..hh {
+        for u in 0..ww {
             // Bildbereich, den das Ausgabepixel abdeckt
-            let x0 = cx + (u as f64 - W as f64 / 2.0) / k;
-            let y0 = cy + (v as f64 - H as f64 / 2.0) / k;
+            let x0 = cx + (u as f64 - ww as f64 / 2.0) / k;
+            let y0 = cy + (v as f64 - hh as f64 / 2.0) / k;
             let val = if k < 1.0 {
                 let (x1, y1) = (x0 + 1.0 / k, y0 + 1.0 / k);
                 let (mut s, mut n) = (0f32, 0f32);
@@ -94,7 +99,7 @@ fn crop(img: &GrayImage, cx: f64, cy: f64, il: f64) -> [f32; W * H] {
                 let bot = px(ix, iy + 1) * (1.0 - ax) + px(ix + 1, iy + 1) * ax;
                 top * (1.0 - ay) + bot * ay
             };
-            out[v * W + u] = val;
+            out[v * ww + u] = val;
         }
     }
     // Kontrast angleichen (wie numpy.percentile, lineare Interpolation)

@@ -14,7 +14,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-torch.set_num_threads(2)
+from device import pick_device
+
+dev = pick_device()
 torch.manual_seed(0)
 data = np.load(sys.argv[1])
 out = sys.argv[2]
@@ -29,7 +31,7 @@ counts = np.bincount(yt, minlength=n_cls).astype(np.float32)
 for c, n in zip(classes, counts):
     print(f"  {c:18s} {int(n)}")
 w = 1.0 / np.sqrt(np.maximum(counts, 20))
-w = torch.tensor(w / w.mean(), dtype=torch.float32)
+w = torch.tensor(w / w.mean(), dtype=torch.float32, device=dev)
 
 
 class Net(nn.Module):
@@ -55,7 +57,8 @@ class Net(nn.Module):
 
 net = Net(n_cls)
 if len(sys.argv) > 4:  # weitertrainieren
-    net.load_state_dict(torch.load(sys.argv[4]))
+    net.load_state_dict(torch.load(sys.argv[4], map_location="cpu"))
+net.to(dev)
 print(sum(p.numel() for p in net.parameters()), "Parameter")
 opt = torch.optim.AdamW(net.parameters(), lr=2e-3, weight_decay=1e-4)
 steps = epochs * (len(xt) // 256 + 1)
@@ -72,7 +75,7 @@ def batch_tensor(xb, train):
             dx, dy = np.random.randint(-2, 3), np.random.randint(-3, 4)
             x = torch.roll(x, shifts=(dy, dx), dims=(2, 3))
         x = x.clamp(0, 1)
-    return x
+    return x.to(dev)
 
 
 def evaluate():
@@ -80,7 +83,7 @@ def evaluate():
     pred = []
     with torch.no_grad():
         for i in range(0, len(xv), 1024):
-            pred.append(net(batch_tensor(xv[i:i + 1024], False)).argmax(1).numpy())
+            pred.append(net(batch_tensor(xv[i:i + 1024], False)).argmax(1).cpu().numpy())
     net.train()
     pred = np.concatenate(pred) if pred else np.array([])
     return pred
@@ -93,7 +96,7 @@ for ep in range(epochs):
     for i in range(0, len(perm), 256):
         idx = perm[i:i + 256]
         x = batch_tensor(xt[idx], True)
-        y = torch.from_numpy(yt[idx])
+        y = torch.from_numpy(yt[idx]).to(dev)
         loss = F.cross_entropy(net(x), y, weight=w, label_smoothing=0.05)
         opt.zero_grad()
         loss.backward()
@@ -113,7 +116,7 @@ for c in range(n_cls):
         wrong = np.bincount(pred[m][pred[m] != c], minlength=n_cls)
         top = ", ".join(f"{classes[k]} {wrong[k]}" for k in np.argsort(-wrong)[:3] if wrong[k])
         print(f"  {classes[c]:18s} {(pred[m] == c).mean() * 100:6.2f} %  n={m.sum():6d}  {top}")
-net.eval()
+net.eval().cpu()
 torch.save(net.state_dict(), out.replace(".onnx", ".pt"))
 torch.onnx.export(net, torch.zeros(1, 1, 64, 40), out, input_names=["input"], output_names=["logits"],
                   dynamic_axes={"input": {0: "n"}, "logits": {0: "n"}}, opset_version=13, dynamo=False)

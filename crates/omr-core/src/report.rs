@@ -63,6 +63,25 @@ pub struct PageReport {
     pub notes: Vec<NoteView>,
     /// Schlüssel/Tonart je Notenzeile (Index wie `staves`)
     pub staff_info: Vec<StaffView>,
+    /// Halte- und Bindebögen
+    pub arcs: Vec<ArcView>,
+    /// Dynamik und Texte an Takten: (Notenzeile, x, Art `dynamics`/`words`, Text)
+    pub directions: Vec<(usize, f64, &'static str, String)>,
+}
+
+/// Ein erkannter Bogen (Enden, Bauchrichtung, Haltebogen ja/nein).
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ArcView {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+    /// Bauch nach oben
+    pub above: bool,
+    pub tie: bool,
+    /// x, y, Breite, Höhe
+    pub bbox: [f64; 4],
 }
 
 /// Eine erkannte Note/Pause, wie sie in die MusicXML geht.
@@ -85,6 +104,10 @@ pub struct NoteView {
     pub dots: u8,
     pub rest: bool,
     pub voice: u8,
+    /// Einsatz im Takt (Viertel ab Taktanfang, je Stimme)
+    pub onset: f64,
+    /// Liedtext-Silben: (Strophe, Silbe, Silbenart `single`/`begin`/`middle`/`end`)
+    pub lyrics: Vec<(u8, String, &'static str)>,
     /// Hals nach oben
     pub up: bool,
     /// ganze Note im Bild (Kopf, Hals, Fähnchen): x, y, w, h
@@ -103,6 +126,11 @@ pub struct StaffView {
     /// `treble` | `bass` | `alto`
     pub clef: &'static str,
     pub key: i32,
+    /// Taktzeichen am Zeilenanfang (`common`, `cut`) bzw. Zähler/Nenner, falls bekannt
+    pub time_symbol: Option<&'static str>,
+    pub time: Option<(u32, u32)>,
+    /// Klammer/Akkolade um mehrere Zeilen: erste Zeile der Gruppe und Art (`brace`, `bracket`)
+    pub group: Option<(usize, usize, &'static str)>,
 }
 
 /// „Bitte prüfen“: unvollständiger/überfüllter Takt, unbekanntes Zeichen oder automatisch ergänzt.
@@ -123,6 +151,11 @@ pub struct Check {
     pub missing: Option<f64>,
     /// Vermutung des Zeichen-Klassifikators bei unbekannten Zeichen (z. B. `head_filled`)
     pub guess: Option<String>,
+    /// ganzer betroffener Takt in dieser Zeile (x, y, Breite, Höhe) – wird violett hinterlegt;
+    /// x/y/w/h oben ist die Stelle, an der der Fehler vermutet wird (rot)
+    pub area: Option<[f64; 4]>,
+    /// betroffene Stimme (1/2), falls nur eine Stimme nicht aufgeht
+    pub voice: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -296,6 +329,8 @@ pub fn build_report(
             checks: vec![],
             notes: vec![],
             staff_info: vec![],
+            arcs: vec![],
+            directions: vec![],
             warnings: page_warnings,
         });
     }

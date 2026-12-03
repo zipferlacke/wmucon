@@ -33,6 +33,7 @@ const viewer = new Viewer($('#canvas'), $('#tooltip'), {
   onRegion: showRegionMenu,
   onCheck: (i) => openCheck(i),
   onNote: (i, at, p) => showNoteMenu(i, at, p),
+  onArc: (i, at) => showArcMenu(i, at),
 });
 // Ergebnisansicht: lagegleich neu gezeichnet, scrollt und zoomt mit dem Original
 const resultView = new Viewer($('#canvas-result'), $('#tooltip'), {
@@ -40,8 +41,14 @@ const resultView = new Viewer($('#canvas-result'), $('#tooltip'), {
   onZoom: () => syncView(resultView, viewer),
   onCheck: (i) => openCheck(i),
   onNote: (i, at, p) => showNoteMenu(i, at, p),
+  onArc: (i, at) => showArcMenu(i, at),
 });
 const resultOn = () => !$('#canvas-result').hidden;
+// Ansicht, über der die Maus zuletzt war (Zoom-Knöpfe und Tasten zoomen dort zur Mausposition)
+let paneUnderMouse = viewer;
+$('#canvas').addEventListener('pointerenter', () => (paneUnderMouse = viewer));
+$('#canvas-result').addEventListener('pointerenter', () => (paneUnderMouse = resultView));
+const lastPane = () => (paneUnderMouse === resultView && resultOn() ? resultView : viewer);
 
 /** Zoom und Scrollposition von `src` auf `dst` übertragen (beide Seiten gleich groß). */
 function syncView(src, dst) {
@@ -70,10 +77,9 @@ function setResultView(on) {
 // Trackpad-Pinch (Linux: kommt vom GTK-Fenster, sonst würde die ganze Oberfläche gezoomt)
 window.wmuconPinch = (f, x, y) => {
   if (document.body.dataset.view !== 'viewer') return;
-  const c = $('#canvas').getBoundingClientRect();
   const r = $('#canvas-result');
-  const target = x >= 0 && resultOn() && x >= r.getBoundingClientRect().left ? resultView : viewer;
-  target.zoomBy(f, x >= 0 ? { x, y } : { x: c.left + c.width / 2, y: c.top + c.height / 2 });
+  const target = x < 0 ? lastPane() : resultOn() && x >= r.getBoundingClientRect().left ? resultView : viewer;
+  target.zoomBy(f, x >= 0 ? { x, y } : undefined);
 };
 const legend = new Legend($('#legend'), {
   onChange: (hidden) => viewer.setHidden(hidden),
@@ -136,8 +142,9 @@ async function init() {
   document.querySelectorAll('[data-zoom]').forEach((b) =>
     b.addEventListener('click', () => {
       const z = b.dataset.zoom;
-      if (z === 'in') viewer.zoomBy(1.25);
-      else if (z === 'out') viewer.zoomBy(1 / 1.25);
+      const v = lastPane();
+      if (z === 'in') v.zoomBy(1.25);
+      else if (z === 'out') v.zoomBy(1 / 1.25);
       else viewer.fit();
     }),
   );
@@ -167,6 +174,8 @@ async function init() {
     if (document.body.dataset.view !== 'viewer' || e.target.closest('input, textarea, dialog')) return;
     if (e.key === 'r' || e.key === 'R') setRegionMode(!viewer.regionMode);
     if (e.key === 'n' || e.key === 'N') gotoCheck(e.shiftKey ? -1 : 1);
+    if (e.key === '+' || e.key === '=') lastPane().zoomBy(1.25);
+    if (e.key === '-') lastPane().zoomBy(1 / 1.25);
     if (e.key === 'Escape') viewer.cancelPick();
     if (e.key === 'Escape') {
       hideRegionMenu();
@@ -176,6 +185,19 @@ async function init() {
   $('#region-menu').addEventListener('click', onRegionChoice);
   $('#note-menu').addEventListener('click', onNoteChoice);
   $('#btn-result').addEventListener('click', () => setResultView(!resultOn()));
+  // Seitenleiste ein-/ausblenden (wird gemerkt)
+  const setSidebar = (on) => {
+    $('.view-viewer').classList.toggle('no-sidebar', !on);
+    $('#btn-sidebar').setAttribute('aria-pressed', String(on));
+    $('#btn-sidebar .msr').textContent = on ? 'left_panel_close' : 'left_panel_open';
+    try {
+      localStorage.setItem('wmucon.sidebar', on ? '1' : '0');
+    } catch {}
+  };
+  $('#btn-sidebar').addEventListener('click', () => setSidebar($('.view-viewer').classList.contains('no-sidebar')));
+  try {
+    if (localStorage.getItem('wmucon.sidebar') === '0') setSidebar(false);
+  } catch {}
   try {
     if (localStorage.getItem('wmucon.result') === '1') setResultView(true);
   } catch {}
@@ -426,7 +448,7 @@ function showRegionMenu(region, at, check = null) {
   issue.hidden = !check;
   issue.innerHTML = check ? checkText(check).replace(/<br><span class="muted">.*<\/span>$/, '') : '';
   $('#region-ok').hidden = !check;
-  $('#region-ok').querySelector('[data-i18n]').textContent = t(check?.kind === 'unknown' ? 'check.irrelevant' : 'region.ok');
+  $('#region-ok').querySelector('[data-i18n]').textContent = t(check?.kind === 'unknown' || check?.kind === 'ink' ? 'check.irrelevant' : 'region.ok');
   renderSuggestions(check);
   const m = $('#region-menu');
   m.hidden = false;
@@ -463,7 +485,7 @@ function renderSuggestions(check) {
   } else if (check?.kind === 'overfull') {
     items.push(`<button type="button" data-suggest="pick"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.value')}</button>`);
     items.push(`<button type="button" data-suggest="dot"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.undot')}</button>`);
-  } else if (check?.kind === 'unknown') {
+  } else if (check?.kind === 'unknown' || check?.kind === 'ink') {
     items.push(`<p class="small">${t('suggest.relevant')}</p>`);
   }
   box.innerHTML = items.join('');
@@ -575,6 +597,8 @@ function showNoteMenu(i, at, p) {
     });
   }
   noteSel = { n, i, head, at };
+  $('#note-value-row').hidden = false;
+  $('#note-menu [data-note="erase"] [data-i18n]').textContent = t('note.delete');
   $('#note-glyph').textContent = valueGlyph(n.base, n.dots, n.rest);
   $('#note-title').textContent = valueName(n) + (n.rest ? '' : ` · ${n.names.join(' ')}`);
   $('#note-sub').textContent = t('note.voiceMeasure', { v: n.voice, m: n.measure + 1 }) + (n.fixed ? ` · ${t('note.fixed')}` : '');
@@ -586,6 +610,32 @@ function showNoteMenu(i, at, p) {
     b.title = t(`${n.rest ? 'rest' : 'value'}.${b.dataset.v}`);
     b.classList.toggle('is-current', b.dataset.v === n.base);
   }
+  // aktueller Zustand: Punkt und Vorzeichen des angeklickten Kopfes hervorheben
+  $('#note-menu [data-note="dot"]').classList.toggle('is-current', n.dots > 0);
+  const acc = n.accs?.[head];
+  for (const [k, v] of [['sharp', 1], ['flat', -1], ['natural', 0]]) {
+    $(`#note-menu [data-note="${k}"]`).classList.toggle('is-current', acc === v);
+  }
+  placeNoteMenu(at);
+}
+
+/** Menü für einen Bogen: nur löschen bzw. Bereich bestimmen. */
+function showArcMenu(i, at) {
+  hideRegionMenu();
+  const a = state.result.report.pages[state.pageIndex].arcs?.[i];
+  if (!a) return;
+  noteSel = { arc: a, at };
+  $('#note-glyph').textContent = '';
+  $('#note-title').textContent = t(a.tie ? 'arc.tie' : 'arc.slur');
+  $('#note-sub').textContent = '';
+  $('#note-bad').hidden = true;
+  $('#note-pitch-row').hidden = true;
+  $('#note-value-row').hidden = true;
+  $('#note-menu [data-note="erase"] [data-i18n]').textContent = t('arc.delete');
+  placeNoteMenu(at);
+}
+
+function placeNoteMenu(at) {
   const m = $('#note-menu');
   m.hidden = false;
   const r = m.getBoundingClientRect();
@@ -601,6 +651,19 @@ function hideNoteMenu() {
 async function onNoteChoice(e) {
   const b = e.target.closest('[data-note], [data-v]');
   if (!b || !noteSel) return;
+  if (noteSel.arc) {
+    const { arc: a, at } = noteSel;
+    const what = b.dataset.note;
+    hideNoteMenu();
+    const [bx, by, bw, bh] = a.bbox;
+    if (what === 'erase') {
+      // kleiner Bereich um die Mitte des Bogens – so bleiben Noten darunter stehen
+      const cx = (a.x0 + a.x1) / 2, cy = by + bh / 2, d = 3;
+      return applyHint({ x: cx - d, y: cy - d, w: 2 * d, h: 2 * d }, 'erase');
+    }
+    if (what === 'region') return showRegionMenu({ x: bx, y: by, w: bw, h: bh }, at);
+    return;
+  }
   const { n, head, at } = noteSel;
   const il = state.result.report.pages[state.pageIndex].interline ?? 20;
   const [bx, by, bw, bh] = n.bbox;

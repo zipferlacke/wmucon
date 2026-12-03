@@ -7,6 +7,26 @@
 
     "changelog":[
         {
+            "date":"2026-12-03",
+            "version":"0.0.6",
+            "changes":[
+                "Zoomen geht immer zur Mausposition – mit Knöpfen, Tasten (+/−), Strg+Mausrad und Trackpad, im Original wie im Ergebnis.",
+                "Seitenleiste lässt sich ein- und ausblenden (Knopf links in der Werkzeugleiste), die Noten nutzen dann die ganze Breite.",
+                "Bindebögen und Haltebögen werden angezeigt (orange, Haltebogen gestrichelt) und im Ergebnis gezeichnet; per Klick löschbar.",
+                "Notenmenü zeigt den aktuellen Zustand: Punkt und Vorzeichen sind hervorgehoben, wenn die Note sie hat.",
+                "Taktstriche werden nicht mehr fälschlich als dicke Striche exportiert (dick nur noch im Vergleich zu den übrigen Taktstrichen).",
+                "Neues KI-Notenmodell: schaut sich jeden Notenkopf mit Hals, Balken, Fähnchen und Punkt an und bestimmt den Notenwert direkt (Kopfart, Halsrichtung, Anzahl Fähnchen/Balken, Punkte).",
+                "Ganze statt Halbe, falsche Punkte und falsche Achtel bei Hälsen nach unten werden dadurch deutlich seltener; fehlende Hälse und übersehene Köpfe in Akkorden werden ergänzt, doppelt gefundene Köpfe zusammengefasst.",
+                "Alte Drucke ohne Taktstriche (nur Mensurstriche): die Takte werden aus ¢/C und den Notenwerten ergänzt; Schlussnoten (Doppelganze) gelten nicht mehr als Fehler.",
+                "Zeilen in verschiedener Größe auf einer Seite (z. B. Instrumente kleiner als der Chorsatz) werden je Zeile richtig ausgewertet.",
+                "Trainingswerkzeuge laufen auch auf dem Mac (Apple-GPU) und unter Asahi Linux; eigene Notenausgaben lassen sich mit page_crops.py nachtrainieren.",
+                "Takte mit Problem sind violett hinterlegt; rot markiert ist nur die Stelle, ab der der Fehler vermutet wird (aus dem Vergleich mit den anderen Stimmen). Lässt sie sich nicht eingrenzen, ist der ganze Takt rot.",
+                "Jede Stimme wird einzeln geprüft – fehlt in der zweiten Stimme eine Note, fällt das jetzt auf.",
+                "Neue Prüfung „unerklärte Tinte“: Reste ab etwa einem halben Notenkopf, die zu keinem erkannten Zeichen gehören, werden gemeldet; steckt sicher ein Notenkopf darin, wird die Note ergänzt (z. B. hohle Köpfe mit aufgebrochenem Ring).",
+                "Ergebnis-Ansicht zeigt jetzt auch Balken (wie MuseScore), Taktart, Klammern/Akkoladen, Liedtext, Dynamik und Texte, Sekunden im Akkord versetzt und Zeilen in eigener Größe."
+            ]
+        },
+        {
             "date":"2026-12-02",
             "version":"0.0.5",
             "changes":[

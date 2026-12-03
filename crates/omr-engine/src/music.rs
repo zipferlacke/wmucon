@@ -187,7 +187,7 @@ pub fn note_views(
     il: f64,
 ) -> (Vec<omr_core::report::NoteView>, Vec<omr_core::report::StaffView>) {
     use omr_core::report::{NoteView, StaffView};
-    let mut info = vec![StaffView { clef: "treble", key: 0 }; staves.len()];
+    let mut info = vec![StaffView { clef: "treble", key: 0, time_symbol: None, time: None, group: None }; staves.len()];
     let mut out = Vec::new();
     let mut mi = 0;
     for sys in &page.systems {
@@ -200,6 +200,13 @@ pub fn note_views(
                         Clef::Alto => "alto",
                     },
                     key: sys.keys[j],
+                    time_symbol: sys.time_symbol,
+                    time: None,
+                    group: sys
+                        .groups
+                        .iter()
+                        .find(|g| g.first == j && g.symbol != "none" && g.last > g.first)
+                        .and_then(|g| sys.staves.get(g.last).map(|&last| (k, last, g.symbol))),
                 };
             }
         }
@@ -209,15 +216,31 @@ pub fn note_views(
                 let st = &staves[k];
                 let bl = bottom_line(sys.clefs[j]);
                 let key = sys.keys[j];
-                let bad = checks.iter().any(|c| c.staff == k && c.measure == Some(mi) && matches!(c.kind, "gap" | "overfull"));
+                // rot nur ab der vermuteten Fehlerstelle (bzw. ganzer Takt) und in der betroffenen Stimme
+                let bad_at = |x: f64, voice: u8| {
+                    checks.iter().any(|c| {
+                        c.staff == k && c.measure == Some(mi) && matches!(c.kind, "gap" | "overfull") && c.voice.is_none_or(|v| v == voice.max(1)) && (c.kind == "gap" || x >= c.x - 0.1 * il)
+                    })
+                };
                 let two = ev.iter().any(|e| e.voice == 2);
                 // im Takt bereits gesetzte Vorzeichen je Stufe (für die Anzeige)
                 let mut current: HashMap<i32, i32> = HashMap::new();
-                for e in ev {
+                // Einsätze je Stimme
+                let mut onsets: HashMap<usize, f64> = HashMap::new();
+                for v in [1u8, 2] {
+                    let mut idx: Vec<usize> = (0..ev.len()).filter(|&i| ev[i].voice.max(1) == v).collect();
+                    idx.sort_by(|&a, &b| ev[a].x.total_cmp(&ev[b].x));
+                    let mut t = 0.0;
+                    for i in idx {
+                        onsets.insert(i, t);
+                        t += ev[i].dur;
+                    }
+                }
+                for (ei, e) in ev.iter().enumerate() {
                     let bottom = crate::raster::line_y(st, 4, e.x);
                     let half = (bottom - crate::raster::line_y(st, 0, e.x)) / 8.0;
                     let (base, dots) = base_of(e.dur);
-                    let mut v = NoteView { staff: k, measure: mi, x: e.x, dur: e.dur, base, dots, voice: e.voice, bad, fixed: e.fixed, notations: e.notations.clone(), ..Default::default() };
+                    let mut v = NoteView { staff: k, measure: mi, x: e.x, dur: e.dur, base, dots, voice: e.voice, onset: onsets.get(&ei).copied().unwrap_or(0.0), lyrics: e.lyrics.iter().map(|l| (l.verse, l.text.clone(), l.syllabic)).collect(), bad: bad_at(e.x, e.voice), fixed: e.fixed, notations: e.notations.clone(), ..Default::default() };
                     match &e.kind {
                         EventKind::Note { pitches, .. } => {
                             for p in pitches {
@@ -398,6 +421,7 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
         systems.push(SystemMusic { staves: idx, groups, time_symbol, clefs, keys, measures });
     }
     let mut page = PageMusic { systems, verses_mapped: false };
+    split_unbarred(&mut page, il);
     repair_rhythm(&mut page, il);
     attach_arcs(&mut page, sym, il);
     attach_marks(&mut page, &sym.marks, il);
@@ -564,6 +588,145 @@ fn system_groups(sym: &PageSymbols, staves: &[Staff], idx: &[usize], il: f64) ->
 /// Änderung (Punkt ergänzen/entfernen, Fähnchen/Balken ±1) korrigieren. Gleichzeitig erklingende
 /// Noten der anderen, stimmigen Stimmen geben die Einsätze vor; geändert wird nur, wenn genau eine
 /// Lösung klar am besten passt.
+/// Alte Drucke (Choräle, Gesangbücher) setzen oft nur wenige Taktstriche – etwa Mensurstriche am
+/// Zeilenende oder zwischen den Notenzeilen. Ein „Takt“ aus mehreren Takten wird dann an den
+/// Stellen geteilt, an denen alle Stimmen zugleich eine volle Taktlänge erreichen (Taktlänge aus
+/// C/¢, sonst aus den übrigen Takten der Seite). Liegt eine Note über der Grenze, bleibt der Takt
+/// dort ungeteilt.
+pub fn split_unbarred(page: &mut PageMusic, il: f64) {
+    let symbol = page.systems.iter().find_map(|s| s.time_symbol);
+    if std::env::var("OMR_SPLIT").is_ok() {
+        eprintln!("Taktzeichen {symbol:?}");
+    }
+    let len = match symbol {
+        Some(_) => 4.0,
+        None => {
+            // übliche Länge der vorhandenen Takte (nur wenn genug Takte gleich lang sind)
+            let mut counts: HashMap<i64, usize> = HashMap::new();
+            for m in page.systems.iter().flat_map(|s| &s.measures) {
+                let d = m.durations().into_iter().fold(0.0, f64::max);
+                if d > 0.0 {
+                    *counts.entry((d * 4.0).round() as i64).or_default() += 1;
+                }
+            }
+            match counts.iter().max_by_key(|(&k, &v)| (v, -k)) {
+                Some((&q, &n)) if n >= 4 && q >= 8 => q as f64 / 4.0,
+                _ => return,
+            }
+        }
+    };
+    for sys in page.systems.iter_mut() {
+        let mut out: Vec<MeasureMusic> = Vec::new();
+        for m in std::mem::take(&mut sys.measures) {
+            let total = m.durations().into_iter().fold(0.0, f64::max);
+            if total < 1.9 * len {
+                out.push(m);
+                continue;
+            }
+            // je Stimme: Einsätze (Zeit, x, Dauer)
+            let mut voices: Vec<Vec<(f64, f64, f64)>> = Vec::new();
+            for ev in &m.staves {
+                for v in [1u8, 2] {
+                    let mut evs: Vec<&Event> = ev.iter().filter(|e| e.voice.max(1) == v).collect();
+                    if evs.is_empty() {
+                        continue;
+                    }
+                    evs.sort_by(|a, b| a.x.total_cmp(&b.x));
+                    let mut t = 0.0;
+                    let mut on = Vec::new();
+                    for e in evs {
+                        on.push((t, e.x, e.dur));
+                        t += e.dur;
+                    }
+                    voices.push(on);
+                }
+            }
+            let dbg = std::env::var("OMR_SPLIT").is_ok();
+            if dbg {
+                eprintln!("Takt {:.0}..{:.0} Länge {total} (Takt {len}), Stimmen {:?}", m.left, m.right, voices.iter().map(|v| v.iter().map(|e| e.2).sum::<f64>()).collect::<Vec<_>>());
+            }
+            // nur Stimmen mit der häufigsten Gesamtlänge zählen (eine falsch erkannte Stimme soll
+            // die Teilung nicht verhindern)
+            let mut tc: HashMap<i64, usize> = HashMap::new();
+            for v in &voices {
+                *tc.entry((v.iter().map(|e| e.2).sum::<f64>() * 4.0).round() as i64).or_default() += 1;
+            }
+            let (mode, mode_n) = tc.iter().map(|(&k, &n)| (k, n)).max_by_key(|&(k, n)| (n, k)).unwrap_or((0, 0));
+            if mode_n >= 2 && (mode as f64 / 4.0) >= 1.9 * len {
+                voices.retain(|v| ((v.iter().map(|e| e.2).sum::<f64>() * 4.0).round() as i64) == mode);
+            }
+            let total = if mode_n >= 2 { (mode as f64 / 4.0).max(1.9 * len) } else { total };
+            let mut cuts: Vec<f64> = Vec::new();
+            let mut k = 1.0;
+            while k * len < total - 0.01 {
+                let t = k * len;
+                k += 1.0;
+                // erlaubter Bereich für den Taktstrich: hinter allen früheren, vor allen späteren Einsätzen
+                let (mut lo, mut hi) = (m.left, m.right);
+                let mut with_boundary = 0;
+                let mut crossing = false;
+                for on in &voices {
+                    let end: f64 = on.last().map(|e| e.0 + e.2).unwrap_or(0.0);
+                    if end < t - 0.01 {
+                        continue; // Stimme zu kurz (Fehler) – zählt hier nicht
+                    }
+                    if on.iter().any(|&(a, _, d)| a < t - 0.01 && a + d > t + 0.01) {
+                        crossing = true;
+                        break;
+                    }
+                    if on.iter().any(|&(a, _, _)| (a - t).abs() < 0.01) {
+                        with_boundary += 1;
+                    }
+                    for &(a, x, _) in on {
+                        if a < t - 0.01 {
+                            lo = lo.max(x);
+                        } else {
+                            hi = hi.min(x);
+                        }
+                    }
+                }
+                if dbg {
+                    eprintln!("  t={t}: Grenze in {with_boundary}/{} Stimmen, über die Grenze {crossing}, Bereich {lo:.0}..{hi:.0}", voices.len());
+                }
+                if crossing || with_boundary < voices.len().max(1) || hi - lo < 0.5 * il {
+                    continue;
+                }
+                cuts.push((hi - 0.45 * (hi - lo).min(2.0 * il)).max(lo + 0.4 * il));
+            }
+            if cuts.is_empty() {
+                out.push(m);
+                continue;
+            }
+            let mut bounds = vec![m.left];
+            bounds.extend(cuts.iter().copied());
+            bounds.push(m.right);
+            let n = bounds.len() - 1;
+            for (i, w) in bounds.windows(2).enumerate() {
+                let (l, r) = (w[0], w[1]);
+                let staves = m.staves.iter().map(|ev| ev.iter().filter(|e| e.x >= l && e.x < r).cloned().collect()).collect();
+                let first = i == 0;
+                let last = i + 1 == n;
+                let marks = m.marks.iter().copied().filter(|mk| match *mk {
+                    "rep_start" | "segno" => first,
+                    "rep_end" | "fine" | "dc" | "ds" | "tocoda" => last,
+                    _ => first,
+                }).collect();
+                out.push(MeasureMusic {
+                    left: l,
+                    right: r,
+                    staves,
+                    marks,
+                    ending: if first { m.ending } else { None },
+                    bar_right: if last { m.bar_right } else { None },
+                    words: if first { m.words.clone() } else { vec![] },
+                    dynamics: m.dynamics.iter().filter(|d| d.1 >= l && d.1 < r).cloned().collect(),
+                });
+            }
+        }
+        sys.measures = out;
+    }
+}
+
 pub fn repair_rhythm(page: &mut PageMusic, il: f64) {
     const VALID: [f64; 11] = [0.25, 0.375, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
     let valid = |d: f64| VALID.iter().any(|v| (v - d).abs() < 1e-6);
@@ -1074,8 +1237,16 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
         }
         // Akkord an einem Hals in einer zweistimmigen Zeile (Chorsatz: beide Stimmen gleicher
         // Rhythmus) → oberster Ton Stimme 1, die übrigen Stimme 2
+        // – aber nur, wenn die andere Stimme an dieser Stelle keine eigene Note hat (sonst gehört der
+        // ganze Akkord zur Stimme seines Halses)
         let mut extra = Vec::new();
-        for e in events.iter_mut() {
+        let snapshot: Vec<(f64, u8)> = events.iter().map(|e| (e.x, e.voice)).collect();
+        for (i, e) in events.iter_mut().enumerate() {
+            let own = e.voice;
+            let other_here = snapshot.iter().enumerate().any(|(j, &(x, v))| j != i && v != own && (x - e.x).abs() < 0.7 * il);
+            if other_here {
+                continue;
+            }
             if let EventKind::Note { pitches, conf } = &mut e.kind {
                 if pitches.len() >= 2 {
                     pitches.sort_by_key(|p| p.diatonic);
@@ -1092,6 +1263,10 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
     for rest in sym.rests.iter().filter(|rs| rs.staff == k && rs.x >= l && rs.x < r) {
         let ry = rest.bbox.1 + rest.bbox.3 / 2.0;
         let voice = if two && ry > mid { 2 } else { 1 };
+        // dieselbe Pause doppelt gefunden
+        if events.iter().any(|e| matches!(e.kind, EventKind::Rest) && e.voice == voice && (e.x - rest.x).abs() < 0.5 * il) {
+            continue;
+        }
         events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![], voice, arcs: vec![], dot_hint: false, fixed: false, notations: vec![] });
     }
     events.sort_by(|a, b| a.voice.cmp(&b.voice).then(a.x.total_cmp(&b.x)));
@@ -1587,14 +1762,72 @@ pub fn measure_checks(page: &PageMusic, staves: &[Staff], time: Option<(u32, u32
             // Auftakt/Schlusstakt (erster/letzter Takt) dürfen kürzer sein, wenn alle Zeilen gleich sind
             let edge = (si == 0 && i == 0) || (si + 1 == ns && i + 1 == n);
             let same = durs.windows(2).all(|w| (w[0] - w[1]).abs() < 0.01);
-            if !all_empty && !(edge && same && durs[0] < expect) && !m.marks.contains(&"simile") {
+            // Schlusstakt alter Drucke: Doppelganze/Ganze als Schlussnote in allen Zeilen (länger als der Takt)
+            let final_long = si + 1 == ns && i + 1 == n && m.staves.iter().all(|ev| ev.iter().max_by(|a, b| a.x.total_cmp(&b.x)).is_some_and(|e| e.dur >= 4.0));
+            if !all_empty && !(edge && same && durs[0] < expect) && !final_long && !m.marks.contains(&"simile") {
+                // je Stimme Einsätze (x, Zeit, Dauer); Stimmen mit richtiger Länge sind Bezug für die Fehlersuche
+                let voices_of = |ev: &Vec<Event>| -> Vec<(u8, Vec<(f64, f64, f64)>)> {
+                    let mut res = Vec::new();
+                    for v in [1u8, 2] {
+                        let mut es: Vec<&Event> = ev.iter().filter(|e| e.voice.max(1) == v).collect();
+                        if es.is_empty() {
+                            continue;
+                        }
+                        es.sort_by(|a, b| a.x.total_cmp(&b.x));
+                        let mut t = 0.0;
+                        res.push((v, es.iter().map(|e| {
+                            let r = (e.x, t, e.dur);
+                            t += e.dur;
+                            r
+                        }).collect()));
+                    }
+                    res
+                };
+                let all: Vec<Vec<(u8, Vec<(f64, f64, f64)>)>> = m.staves.iter().map(voices_of).collect();
+                let reference: Vec<(f64, f64)> = all
+                    .iter()
+                    .flatten()
+                    .filter(|(_, on)| (on.iter().map(|e| e.2).sum::<f64>() - expect).abs() < 0.01)
+                    .flat_map(|(_, on)| on.iter().map(|&(x, t, _)| (x, t)))
+                    .collect();
                 for (j, &d) in durs.iter().enumerate() {
                     let k = sys.staves[j];
                     let st = &staves[k];
                     let (y, h) = (st.top - 1.0 * il, st.bottom - st.top + 2.0 * il);
-                    if d < expect - 0.01 && !split(si, i, j, d) {
+                    let area = Some([m.left, y, m.right - m.left, h]);
+                    // jede Stimme muss aufgehen (auch die zweite, sonst bleibt ein fehlender Ton unbemerkt)
+                    let mut bad: Option<(u8, f64)> = None;
+                    for (v, on) in &all[j] {
+                        let tot: f64 = on.iter().map(|e| e.2).sum();
+                        if (tot - expect).abs() > 0.01 && bad.is_none() {
+                            bad = Some((*v, tot));
+                        }
+                    }
+                    let Some((voice, tot)) = bad else { continue };
+                    if tot < expect - 0.01 && split(si, i, j, d) {
+                        continue;
+                    }
+                    // Fehlerstelle: erster Einsatz, der zeitlich nicht zu einer gleich stehenden Note einer
+                    // richtigen Stimme passt – der Fehler liegt in der Note davor
+                    let on = &all[j].iter().find(|(v, _)| *v == voice).map(|(_, o)| o.clone()).unwrap_or_default();
+                    let mut suspect: Option<f64> = None;
+                    for (n, &(x, t, _)) in on.iter().enumerate() {
+                        if let Some(&(_, tr)) = reference.iter().filter(|r| (r.0 - x).abs() < 0.6 * il).min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs())) {
+                            if (tr - t).abs() > 0.01 {
+                                suspect = Some(if n > 0 { on[n - 1].0 } else { x });
+                                break;
+                            }
+                        }
+                    }
+                    let voice = if all[j].len() > 1 { Some(voice) } else { None };
+                    let missing = Some(expect - tot);
+                    if let Some(sx) = suspect {
+                        let x0 = (sx - 0.8 * il).max(m.left);
+                        let kind = if tot < expect { "gap" } else { "overfull" };
+                        out.push(omr_core::report::Check { kind, x: x0, y, w: m.right - x0, h, staff: k, measure: Some(mi), missing, guess: None, area, voice });
+                    } else if tot < expect - 0.01 {
                         // größte Lücke zwischen Ereignissen (inkl. Taktanfang/-ende)
-                        let mut xs: Vec<f64> = m.staves[j].iter().map(|e| e.x).collect();
+                        let mut xs: Vec<f64> = on.iter().map(|e| e.0).collect();
                         xs.push(m.left + 0.5 * il);
                         xs.push(m.right);
                         xs.sort_by(f64::total_cmp);
@@ -1605,9 +1838,9 @@ pub fn measure_checks(page: &PageMusic, staves: &[Staff], time: Option<(u32, u32
                             x0 = c - 0.75 * il;
                             x1 = c + 0.75 * il;
                         }
-                        out.push(omr_core::report::Check { kind: "gap", x: x0, y, w: x1 - x0, h, staff: k, measure: Some(mi), missing: Some(expect - d), guess: None });
-                    } else if d > expect + 0.01 {
-                        out.push(omr_core::report::Check { kind: "overfull", x: m.left, y, w: m.right - m.left, h, staff: k, measure: Some(mi), missing: Some(expect - d), guess: None });
+                        out.push(omr_core::report::Check { kind: "gap", x: x0, y, w: x1 - x0, h, staff: k, measure: Some(mi), missing, guess: None, area, voice });
+                    } else {
+                        out.push(omr_core::report::Check { kind: "overfull", x: m.left, y, w: m.right - m.left, h, staff: k, measure: Some(mi), missing, guess: None, area, voice });
                     }
                 }
             }
@@ -2301,5 +2534,42 @@ mod note_view_tests {
         assert_eq!(base_of(1.75), ("quarter", 2));
         assert_eq!(base_of(4.0), ("whole", 0));
         assert_eq!(base_of(0.25), ("16th", 0));
+    }
+}
+
+#[cfg(test)]
+mod tests_unbarred {
+    use super::*;
+
+    fn n(x: f64, dur: f64) -> Event {
+        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![] }
+    }
+
+    fn page(staves: Vec<Vec<Event>>, symbol: Option<&'static str>) -> PageMusic {
+        let k = staves.len();
+        let m = MeasureMusic { left: 0.0, right: 200.0, staves, ..Default::default() };
+        PageMusic { systems: vec![SystemMusic { staves: (0..k).collect(), groups: vec![], time_symbol: symbol, clefs: vec![Clef::Treble; k], keys: vec![0; k], measures: vec![m] }], verses_mapped: false }
+    }
+
+    #[test]
+    fn ohne_taktstriche_wird_geteilt() {
+        // ¢, zwei Takte ohne Strich dazwischen: Halbe Halbe | punktierte Halbe Viertel
+        let mut p = page(
+            vec![vec![n(10.0, 2.0), n(40.0, 2.0), n(100.0, 3.0), n(160.0, 1.0)], vec![n(12.0, 1.5), n(25.0, 0.5), n(42.0, 2.0), n(101.0, 4.0)]],
+            Some("cut"),
+        );
+        split_unbarred(&mut p, 10.0);
+        let ms = &p.systems[0].measures;
+        assert_eq!(ms.len(), 2);
+        assert!(ms[0].right > 42.0 && ms[0].right < 100.0);
+        assert_eq!(ms[0].durations(), vec![4.0, 4.0]);
+        assert_eq!(ms[1].durations(), vec![4.0, 4.0]);
+    }
+
+    #[test]
+    fn note_ueber_die_grenze_bleibt_ungeteilt() {
+        let mut p = page(vec![vec![n(10.0, 3.0), n(60.0, 2.0), n(120.0, 3.0)], vec![n(12.0, 4.0), n(110.0, 4.0)]], Some("cut"));
+        split_unbarred(&mut p, 10.0);
+        assert_eq!(p.systems[0].measures.len(), 1);
     }
 }

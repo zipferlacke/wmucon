@@ -25,3 +25,50 @@ cp glyphs.onnx ../../crates/omr-engine/models/
 
 Prüfen am Ende des Laufs: Genauigkeit je Klasse auf Stücken, die nicht im Training waren.
 `notation_eval.py vorlage.musicxml erkannt.musicxml …` zählt die Zeichen in der Ausgabe.
+
+# Notenmodell trainieren
+
+Das Modell `crates/omr-engine/models/notes.onnx` schaut sich jeden gefundenen Notenkopf mit
+Umgebung an (7 × 16 Linienabstände) und beantwortet getrennt: Kopf (kein Kopf / gefüllt / halbe /
+ganze / Doppelganze), Hals (keiner / oben / unten), Fähnchen bzw. Balken (0–3) und Punkte (0–2).
+Daraus ergibt sich der Notenwert; die Engine übernimmt die Antworten, wo das Modell sicher ist.
+
+```sh
+# 1. Choräle als Klaviersatz (2 Stimmen je System) mit abgewandelten Rhythmen
+python3 gen_piano.py pxml 110
+# 2. rendern (wie oben)
+python3 render.py pxml pseiten
+# 3. Ausschnitte je Kopf (Antworten aus MuseScores SVG), 3 Verschlechterungen je Seite
+python3 notes_crops.py pseiten labels.json noten_klavier.npz 3
+python3 notes_crops.py seiten labels.json noten_sonst.npz 1
+# 4. trainieren (auch weitertrainieren: letztes Argument = .pt)
+python3 train_notes.py noten_klavier.npz,noten_sonst.npz notes.onnx 6
+cp notes.onnx ../../crates/omr-engine/models/
+```
+
+## Auf eine eigene Notenausgabe nachtrainieren
+
+Gedruckte Ausgaben sehen verschieden aus (Kopfform, Balkendicke, Papier). Mit einer von Hand
+geprüften Seite lässt sich das Modell darauf einstellen – im ausgelieferten Modell steckt so eine
+Gesangbuch-Seite (Systeme 1–2 geübt, System 3 nur geprüft: dort danach keine falschen Takte mehr).
+
+```sh
+# koepfe.json: [{"x", "y", "il", "head", "stem", "flags", "dots"}, …] in Pixeln der Seite
+python3 page_crops.py seite.png koepfe.json seite.npz 24
+OMR_LR=6e-4 python3 train_notes.py seite.npz,seite.npz,teil_klavier.npz,teil_sonst.npz notes.onnx 2 notes.pt
+```
+
+## Mac (Apple Silicon) und Asahi Linux
+
+* **Gerät:** `train.py` und `train_notes.py` nehmen automatisch die NVIDIA-GPU (CUDA), unter macOS
+  die Apple-GPU (MPS), sonst die CPU mit allen Kernen. Erzwingen mit `OMR_DEVICE=cpu|mps|cuda`,
+  Threads mit `OMR_THREADS=8`. Unter **Asahi Linux** gibt es für PyTorch keine GPU – dort läuft
+  das Training auf der CPU (M1 Pro: 8 Leistungskerne, deutlich schneller als hier im Container).
+* **Speicher:** 16 GB reichen; die Ausschnitte liegen komplett im Speicher (≈ 1,5 GB für 380 000
+  Ausschnitte). Bei Bedarf weniger Varianten je Seite erzeugen.
+* **MuseScore:** `render.py` sucht `mscore3`/`mscore`/`musescore`, unter macOS
+  `/Applications/MuseScore 3.app`, sonst Flatpak (`org.musescore.MuseScore`, auch auf Asahi für
+  aarch64 verfügbar). Eigener Pfad: `OMR_MSCORE="/pfad/zu/mscore"`. Getestet ist MuseScore 3;
+  MuseScore 4 schreibt das SVG ähnlich, die Maße (360 SVG-Einheiten je Zoll) bitte prüfen.
+* **Pakete:** `pip install torch onnx music21 svgelements opencv-python pillow numpy`
+  (unter Asahi: `python3 -m venv` empfohlen; Torch gibt es für aarch64 als CPU-Version).
