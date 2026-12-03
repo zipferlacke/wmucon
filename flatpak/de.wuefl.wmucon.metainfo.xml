@@ -21,8 +21,8 @@
   <releases>
     <release version="0.0.7" date="2026-12-03">
       <description>
-        <p>The Flatpak now reports its correct version number; undo/redo for corrections; “not relevant” is remembered; progress with steps and estimated time left.</p>
-        <p xml:lang="de">Das Flatpak kennt jetzt seine richtige Versionsnummer; Rückgängig/Wiederholen für Korrekturen; „nicht relevant“ wird gemerkt; Fortschritt mit Schritten und geschätzter Restzeit.</p>
+        <p>The Flatpak now reports its correct version number; undo/redo for corrections; “not relevant” is remembered; progress with steps and estimated time left; new colours by symbol type, measures shown as barlines with an orange tint on problems; redesigned dialogs, a drawn rectangle is recognised; beams between stems and staff-line remnants are no longer reported as unexplained ink; ¢/C shown as such.</p>
+        <p xml:lang="de">Das Flatpak kennt jetzt seine richtige Versionsnummer; Rückgängig/Wiederholen für Korrekturen; „nicht relevant“ wird gemerkt; Fortschritt mit Schritten und geschätzter Restzeit; neue Farben nach Zeichenart, Takte als Taktstriche mit oranger Hinterlegung bei Problemen; neue Dialoge, selbst gezogene Rechtecke werden erkannt; Balken zwischen Hälsen und Notenlinienreste gelten nicht mehr als unerklärte Tinte; ¢/C wird als solches angezeigt.</p>
       </description>
     </release>
     <release version="0.0.6" date="2026-12-03">

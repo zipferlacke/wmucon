@@ -452,8 +452,12 @@ pub fn make_report(pages: &[PageState]) -> Report {
         .flat_map(|e| e.lyrics.iter().map(|l| l.verse))
         .max()
         .unwrap_or(0);
-    if let Some((b, t)) = time {
-        report.warnings.push(t2("Taktart erkannt: {}/{}.", "Time signature: {}/{}.", &[&b.to_string(), &t.to_string()]));
+    let symbol = music.iter().flat_map(|m| &m.systems).find_map(|s| s.time_symbol);
+    match (symbol, time) {
+        (Some("cut"), _) => report.warnings.push(t2("Taktart erkannt: ¢ (alla breve).", "Time signature: ¢ (cut time).", &[])),
+        (Some(_), _) => report.warnings.push(t2("Taktart erkannt: C (4/4).", "Time signature: C (common time).", &[])),
+        (None, Some((b, t))) => report.warnings.push(t2("Taktart erkannt: {}/{}.", "Time signature: {}/{}.", &[&b.to_string(), &t.to_string()])),
+        _ => {}
     }
     report
 }

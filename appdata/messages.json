@@ -19,7 +19,8 @@
                 "Seiten-Knopf oben wird nicht mehr abgeschnitten.",
                 "Neue Farben: Noten und Pausen dunkelblau, Vorzeichen hellblau, Schlüssel und Taktart violett, Taktstriche und Klammern orange. Takte sind nur noch als Taktstrich zu sehen; stimmt etwas nicht, ist der Takt orange hinterlegt.",
                 "Dialoge mit ✕ oben rechts. „Bitte prüfen“ zeigt nur noch passende Vorschläge, „Nicht relevant“ und „Zeichen selbst markieren“.",
-                "Selbst gezogenes Rechteck wird erkannt (z. B. „♯ (91 %)“) – ein Klick übernimmt es für die Note daneben; die Zeichenauswahl gibt es weiterhin zum Aufklappen."
+                "Selbst gezogenes Rechteck wird erkannt (z. B. „♯ (91 %)“) – ein Klick übernimmt es für die Note daneben; die Zeichenauswahl gibt es weiterhin zum Aufklappen.",
+        "Balken zwischen zwei Notenhälsen und Reste von Notenlinien gelten nicht mehr als unerklärte Tinte; die Seitenleiste zeigt ¢ bzw. C statt „4/4“."
             ]
         },
         {

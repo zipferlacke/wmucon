@@ -1891,7 +1891,8 @@ pub fn detect_with(
             let (x, y, w, h) = (c.x0 as f64, c.y0 as f64, c.w() as f64, c.h() as f64);
             let Some(k) = staff_of(x + w / 2.0, y + h / 2.0) else { continue };
             // sehr lange dünne Reste (Bogen, Linienrest, Text am Rand) nicht melden
-            if w > 6.0 * il || h > 6.0 * il || (c.area as f64) < 0.15 * w * h {
+            // sehr flache lange Stücke: Rest einer Notenlinie
+            if w > 6.0 * il || h > 6.0 * il || (c.area as f64) < 0.15 * w * h || (h < 0.35 * il && w > 2.0 * il) {
                 continue;
             }
             let (cx, cy) = (x + w / 2.0, y + h / 2.0);
@@ -1907,6 +1908,17 @@ pub fn detect_with(
                     })
                 };
                 if tip_near(x) || tip_near(x + w) {
+                    continue;
+                }
+                // Mittelstück eines Balkens: links und rechts je ein Hals gleicher Richtung,
+                // dessen Ende auf Höhe des Rests liegt
+                let tip_at = |st: &&Stem| {
+                    let tip = if st.up { st.y0 } else { st.y1 };
+                    tip > y - 1.2 * il && tip < y + h + 1.2 * il
+                };
+                let left = stems.iter().filter(|st| st.x <= x + 0.3 * il && x - st.x < 6.0 * il).filter(tip_at).map(|st| st.up).collect::<Vec<_>>();
+                let right = stems.iter().filter(|st| st.x >= x + w - 0.3 * il && st.x - (x + w) < 6.0 * il).filter(tip_at).map(|st| st.up).collect::<Vec<_>>();
+                if left.iter().any(|u| right.contains(u)) {
                     continue;
                 }
             }
