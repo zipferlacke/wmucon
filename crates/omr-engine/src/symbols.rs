@@ -98,6 +98,8 @@ pub struct Barline {
     pub y1: f64,
     /// dicker Strich (Schluss-/Wiederholungsstrich)
     pub thick: bool,
+    /// gemessene Strichbreite in Pixeln
+    pub width: f64,
 }
 
 /// Zusammengehörige Taktstriche (z. B. dünn+dick mit Wiederholungspunkten).
@@ -793,7 +795,7 @@ pub fn detect_with(
             let regular = b >= a && sg.x > headers[a].end + 0.5 * il;
             let system_start = b > a && sg.x <= staves[a].left + 0.6 * il;
             if sg.width <= 0.9 * il && (regular || system_start) {
-                barlines.push(Barline { x: sg.x, first: a, last: b, y0: sg.y0, y1: sg.y1, thick: sg.width > 0.3 * il });
+                barlines.push(Barline { x: sg.x, first: a, last: b, y0: sg.y0, y1: sg.y1, thick: sg.width > 0.3 * il, width: sg.width });
                 continue;
             }
         }
@@ -887,7 +889,17 @@ pub fn detect_with(
                 continue;
             }
             let width = grp.iter().map(|g| g.width).fold(0.0, f64::max);
-            barlines.push(Barline { x, first: a, last: a + 1, y0: ty, y1: by, thick: width > 0.3 * il });
+            barlines.push(Barline { x, first: a, last: a + 1, y0: ty, y1: by, thick: width > 0.3 * il, width });
+        }
+    }
+    // Dick nur im Vergleich zu den übrigen Taktstrichen der Seite: kräftiger Druck oder Scans machen
+    // alle Striche breiter, ein Schlussstrich ist aber deutlich (≥ 1,8×) breiter als ein normaler.
+    if barlines.len() >= 3 {
+        let mut ws: Vec<f64> = barlines.iter().map(|b| b.width).collect();
+        ws.sort_by(|a, b| a.total_cmp(b));
+        let normal = ws[ws.len() / 3];
+        for b in barlines.iter_mut() {
+            b.thick = b.width > 0.3 * il && b.width > 1.8 * normal;
         }
     }
     // Köpfe ohne Hals, die gefüllt sind und keinen Hals haben, sind meist Fehlalarme (Balkenecken etc.)
@@ -1351,7 +1363,7 @@ pub fn detect_with(
                 let cx = r.x + r.w / 2.0;
                 let covered: Vec<usize> = (0..staves.len()).filter(|&k| staves[k].bottom > r.y && staves[k].top < r.y + r.h).collect();
                 if let (Some(&a), Some(&b)) = (covered.first(), covered.last()) {
-                    barlines.push(Barline { x: cx, first: a, last: b, y0: staves[a].top, y1: staves[b].bottom, thick: false });
+                    barlines.push(Barline { x: cx, first: a, last: b, y0: staves[a].top, y1: staves[b].bottom, thick: false, width: 0.0 });
                     overlay.push(sym("barline", "USER_BARLINE", "barlines", cx - 0.15 * il, staves[a].top, 0.3 * il, staves[b].bottom - staves[a].top, 1.0, a));
                 }
             }
@@ -1364,7 +1376,10 @@ pub fn detect_with(
     let brackets = find_brackets(&bcomps, &blab, clean.width as usize, staves, il, &mut overlay);
     let starts: Vec<f64> = headers.iter().map(|h| h.end).collect();
     let mut curves = crate::curves::find(bin, staves, scale, &heads, &stems, &starts, &mut overlay);
-    curves.retain(|c| !corr.iter().any(|(r, h)| matches!(h, Hint::Erase) && inside(r, (c.x0 + c.x1) / 2.0, c.bbox.1 + c.bbox.3 / 2.0)));
+    // gelöschte Bögen: auch aus der Anzeige nehmen
+    let erased = |x: f64, y: f64| corr.iter().any(|(r, h)| matches!(h, Hint::Erase) && inside(r, x, y));
+    curves.retain(|c| !erased((c.x0 + c.x1) / 2.0, c.bbox.1 + c.bbox.3 / 2.0));
+    overlay.retain(|s| s.kind != "slur" || !erased(s.x + s.w / 2.0, s.y + s.h / 2.0));
 
     // Nicht erklärte Tinte: Kandidaten für den Zeichen-Klassifikator; was er nicht sicher zuordnet
     // (und in der Notenzeile liegt), wird „Bitte prüfen“

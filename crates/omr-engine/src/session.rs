@@ -26,6 +26,8 @@ pub struct PageState {
     /// Overlay-Symbole
     pub symbols: Vec<Symbol>,
     pub music: PageMusic,
+    /// erkannte Bögen
+    pub arcs: Vec<omr_core::report::ArcView>,
     /// KI-Karte (einmal gerechnet, bei „Bereich prüfen“ wiederverwendet)
     pub ai: Option<std::sync::Arc<SegMap>>,
     /// Korrekturen des Nutzers (bleiben bei jeder neuen Erkennung der Seite erhalten)
@@ -61,9 +63,25 @@ fn recognize_page_corr(
 ) -> PageState {
     let texts = known_texts.unwrap_or_else(|| ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default());
     let (rec, corrections, auto_fixed) = second_pass(a, &texts, map.as_deref(), corrections);
-    let (symbols, music) = match rec {
-        Some(r) => (r.symbols.overlay, r.music),
-        None => (vec![], PageMusic::default()),
+    let (symbols, music, arcs) = match rec {
+        Some(r) => {
+            let arcs = r
+                .symbols
+                .curves
+                .iter()
+                .map(|c| omr_core::report::ArcView {
+                    x0: c.x0,
+                    y0: c.y0,
+                    x1: c.x1,
+                    y1: c.y1,
+                    above: c.above,
+                    tie: matches!((c.left, c.right), (Some(a), Some(b)) if r.symbols.heads[a].steps == r.symbols.heads[b].steps && r.symbols.heads[a].staff == r.symbols.heads[b].staff),
+                    bbox: [c.bbox.0, c.bbox.1, c.bbox.2, c.bbox.3],
+                })
+                .collect();
+            (r.symbols.overlay, r.music, arcs)
+        }
+        None => (vec![], PageMusic::default(), vec![]),
     };
     PageState {
         width: a.image.width(),
@@ -74,6 +92,7 @@ fn recognize_page_corr(
         texts,
         symbols,
         music,
+        arcs,
         ai: map,
         corrections,
         auto_fixed,
@@ -351,6 +370,7 @@ pub fn make_report(pages: &[PageState]) -> Report {
         let (notes, info) = crate::music::note_views(&state.music, &state.staves, &state.symbols, &checks, il);
         page.notes = notes;
         page.staff_info = info;
+        page.arcs = state.arcs.clone();
         page.checks = checks;
     }
     report.summary.agree = agree;

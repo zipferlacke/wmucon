@@ -19,6 +19,12 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.6" date="2026-12-03">
+      <description>
+        <p>Zoom to the mouse pointer, collapsible sidebar, slurs and ties shown and deletable, note menu shows dot and accidental state, no more false heavy barlines.</p>
+        <p xml:lang="de">Zoom zur Mausposition, Seitenleiste ein-/ausblendbar, Bögen sichtbar und löschbar, Notenmenü zeigt Punkt und Vorzeichen, keine falschen dicken Taktstriche mehr.</p>
+      </description>
+    </release>
     <release version="0.0.5" date="2026-12-02">
       <description>
         <p>Result view next to the original (scrolls together, measures that do not add up are marked red),

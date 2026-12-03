@@ -63,6 +63,23 @@ pub struct PageReport {
     pub notes: Vec<NoteView>,
     /// Schlüssel/Tonart je Notenzeile (Index wie `staves`)
     pub staff_info: Vec<StaffView>,
+    /// Halte- und Bindebögen
+    pub arcs: Vec<ArcView>,
+}
+
+/// Ein erkannter Bogen (Enden, Bauchrichtung, Haltebogen ja/nein).
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ArcView {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+    /// Bauch nach oben
+    pub above: bool,
+    pub tie: bool,
+    /// x, y, Breite, Höhe
+    pub bbox: [f64; 4],
 }
 
 /// Eine erkannte Note/Pause, wie sie in die MusicXML geht.
@@ -296,6 +313,7 @@ pub fn build_report(
             checks: vec![],
             notes: vec![],
             staff_info: vec![],
+            arcs: vec![],
             warnings: page_warnings,
         });
     }

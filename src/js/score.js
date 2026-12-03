@@ -37,6 +37,30 @@ export function valueName(n) {
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
+/** Bogen als Pfad (Bauch über bzw. unter der Verbindungslinie der Enden). */
+export function arcPath(a, il, fill = false) {
+  const [, by, , bh] = a.bbox;
+  const apex = a.above ? by : by + bh;
+  const mx = (a.x0 + a.x1) / 2;
+  const cy = 2 * apex - (a.y0 + a.y1) / 2;
+  if (!fill) return `M${a.x0.toFixed(1)} ${a.y0.toFixed(1)} Q${mx.toFixed(1)} ${cy.toFixed(1)} ${a.x1.toFixed(1)} ${a.y1.toFixed(1)}`;
+  // gefüllt: in der Mitte dicker, wie gestochen
+  const d = (a.above ? 1 : -1) * il * 0.22;
+  return `M${a.x0.toFixed(1)} ${a.y0.toFixed(1)} Q${mx.toFixed(1)} ${cy.toFixed(1)} ${a.x1.toFixed(1)} ${a.y1.toFixed(1)} Q${mx.toFixed(1)} ${(cy + d).toFixed(1)} ${a.x0.toFixed(1)} ${a.y0.toFixed(1)}Z`;
+}
+
+/** Bögen mit breiter, unsichtbarer Trefferfläche. */
+function arcsSvg(page, fill) {
+  const il = page.interline ?? 20;
+  const out = ['<g class="g-arcs">'];
+  (page.arcs ?? []).forEach((a, i) => {
+    out.push(`<path class="arc${a.tie ? ' is-tie' : ''}" d="${arcPath(a, il, fill)}"/>`);
+    out.push(`<path class="arc-hit" data-a="${i}" d="${arcPath(a, il)}" stroke-width="${il * 0.8}"/>`);
+  });
+  out.push('</g>');
+  return out.join('');
+}
+
 /** Kästen um ganze Noten mit Notenwert darüber (für die Original-Ansicht). */
 export function notesOverlay(page) {
   const il = page.interline ?? 20;
@@ -50,6 +74,7 @@ export function notesOverlay(page) {
     out.push(`<text class="note-label${n.bad ? ' is-bad' : ''}" x="${x + w / 2}" y="${ly}" font-size="${il * 2.2}">${valueGlyph(n.base, n.dots, n.rest)}</text>`);
   });
   out.push('</g>');
+  out.push(arcsSvg(page, false));
   return out.join('');
 }
 
@@ -173,7 +198,13 @@ export function resultContent(page) {
     out.push('</g>');
   });
   out.push('</g>');
+  out.push(arcsSvg(page, true));
   return out.join('');
+}
+
+/** Tooltip-Text eines Bogens. */
+export function arcText(a) {
+  return `<b>${t(a.tie ? 'arc.tie' : 'arc.slur')}</b><br><span class="muted">${t('note.clickToEdit')}</span>`;
 }
 
 /** Tooltip-Text einer Note. */

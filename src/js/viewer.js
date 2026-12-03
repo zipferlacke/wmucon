@@ -3,7 +3,7 @@
 
 import { kindLabel, shapeLabel, statusLabel } from './labels.js';
 import { t } from './i18n.js';
-import { noteText, notesOverlay, resultContent } from './score.js';
+import { arcText, noteText, notesOverlay, resultContent } from './score.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const LOW_CONF = 0.5;
@@ -13,9 +13,10 @@ const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
 
 export class Viewer {
   /** @param opts.mode `original` (Bild mit Erkennung) oder `result` (lagegleich neu gezeichnet) */
-  constructor(canvas, tooltip, { onSelect, onZoom, onRegion, onCheck, onNote, mode = 'original' } = {}) {
+  constructor(canvas, tooltip, { onSelect, onZoom, onRegion, onCheck, onNote, onArc, mode = 'original' } = {}) {
     this.mode = mode;
     this.onNote = onNote ?? (() => {});
+    this.onArc = onArc ?? (() => {});
     this.canvas = canvas;
     this.tooltip = tooltip;
     this.onSelect = onSelect ?? (() => {});
@@ -297,13 +298,23 @@ export class Viewer {
     this.canvas.scrollTop = 0;
   }
 
+  /** Zoomen um den Faktor `f` – ohne Ankerpunkt zur letzten Mausposition über den Noten. */
   zoomBy(f, anchor) {
-    this.setZoom(this.zoom * f, anchor);
+    this.setZoom(this.zoom * f, anchor ?? this.pointerAnchor());
+  }
+
+  /** Letzte Zeigerposition über der Notenfläche (sonst Mitte). */
+  pointerAnchor() {
+    const r = this.canvas.getBoundingClientRect();
+    const p = this.lastPointer;
+    if (p && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom) return p;
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   }
 
   // ------------------------------------------------------------------ Events
   #bindEvents() {
     const c = this.canvas;
+    c.addEventListener('pointermove', (e) => (this.lastPointer = { x: e.clientX, y: e.clientY }), { passive: true });
 
     c.addEventListener('wheel', (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
@@ -393,13 +404,18 @@ export class Viewer {
       }
       if (wasClick) {
         const el = this.#elementAt(e);
-        if (el?.classList?.contains('check') && !this.#noteAt(e)) {
+        if (el?.classList?.contains('check') && this.#noteAt(e) == null && this.#arcAt(e) == null) {
           this.onCheck(Number(el.dataset.c), { x: e.clientX, y: e.clientY });
           return;
         }
         const note = this.#noteAt(e);
         if (note != null) {
           this.onNote(note, { x: e.clientX, y: e.clientY }, this.#toPage(e));
+          return;
+        }
+        const arc = this.#arcAt(e);
+        if (arc != null) {
+          this.onArc(arc, { x: e.clientX, y: e.clientY });
           return;
         }
         const hit = this.#hitSymbol(e);
@@ -438,6 +454,14 @@ export class Viewer {
     return null;
   }
 
+  #arcAt(e) {
+    for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      if (el.classList?.contains('arc-hit')) return Number(el.dataset.a);
+      if (el === this.canvas) break;
+    }
+    return null;
+  }
+
   #hitSymbol(e) {
     const el = this.#elementAt(e);
     return el?.classList?.contains('sym') ? Number(el.dataset.i) : null;
@@ -448,8 +472,11 @@ export class Viewer {
     if (!el || !this.page) return this.#hideTooltip();
     let html = null;
     const note = this.#noteAt(e);
+    const arc = note == null ? this.#arcAt(e) : null;
     if (note != null) {
       html = noteText(this.page.notes[note]);
+    } else if (arc != null) {
+      html = arcText(this.page.arcs[arc]);
     } else if (el.classList.contains('sym')) {
       const s = this.page.symbols[Number(el.dataset.i)];
       const title = s.text ? `„${s.text}“` : shapeLabel(s.shape, s.kind);
