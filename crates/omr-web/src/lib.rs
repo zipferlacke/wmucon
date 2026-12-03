@@ -38,6 +38,9 @@ struct RecheckJson {
     report: omr_core::report::Report,
     added: usize,
     removed: usize,
+    page: usize,
+    can_undo: bool,
+    can_redo: bool,
 }
 
 #[wasm_bindgen]
@@ -49,6 +52,9 @@ pub struct Session {
     ocr: Option<Ocr>,
     ai: Option<omr_engine::ai::SegModel>,
     lang: TextLang,
+    /// Rückgängig/Wiederholen: (Seite, früherer Stand)
+    undo: Vec<(usize, PageState)>,
+    redo: Vec<(usize, PageState)>,
 }
 
 #[wasm_bindgen]
@@ -58,7 +64,7 @@ impl Session {
     pub fn new(bytes: Vec<u8>, name: String) -> Result<Session, JsError> {
         let sources = load_bytes(bytes).map_err(js_err)?;
         let n = sources.len();
-        Ok(Session { name, sources, images: vec![None; n], pages: vec![None; n], ocr: None, ai: None, lang: TextLang::Auto })
+        Ok(Session { name, sources, images: vec![None; n], pages: vec![None; n], ocr: None, ai: None, lang: TextLang::Auto, undo: vec![], redo: vec![] })
     }
 
     #[wasm_bindgen(js_name = pageCount)]
@@ -149,8 +155,25 @@ impl Session {
         let img = self.images[page].clone().ok_or_else(|| js_err("Seitenbild fehlt"))?;
         let hint: Hint = serde_json::from_str(&format!("\"{hint}\"")).map_err(js_err)?;
         let (new_state, added, removed) = session::recheck_page(&st, img, Region { x, y, w, h }, hint, self.ocr.as_ref(), self.lang);
-        self.pages[page] = Some(new_state);
-        let r = RecheckJson { report: session::make_report(&self.done()), added, removed };
+        if let Some(old) = self.pages[page].replace(new_state) {
+            self.undo.push((page, old));
+            if self.undo.len() > 50 {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        let r = RecheckJson { report: session::make_report(&self.done()), added, removed, page, can_undo: !self.undo.is_empty(), can_redo: false };
+        serde_json::to_string(&r).map_err(js_err)
+    }
+
+    /// Letzte Korrektur zurücknehmen (`redo = false`) bzw. wiederholen; leer, wenn nichts da ist.
+    #[wasm_bindgen(js_name = undoRedo)]
+    pub fn undo_redo(&mut self, redo: bool) -> Result<String, JsError> {
+        let Some((page, state)) = (if redo { self.redo.pop() } else { self.undo.pop() }) else { return Ok("null".into()) };
+        if let Some(current) = self.pages[page].replace(state) {
+            if redo { self.undo.push((page, current)) } else { self.redo.push((page, current)) }
+        }
+        let r = RecheckJson { report: session::make_report(&self.done()), added: 0, removed: 0, page, can_undo: !self.undo.is_empty(), can_redo: !self.redo.is_empty() };
         serde_json::to_string(&r).map_err(js_err)
     }
 

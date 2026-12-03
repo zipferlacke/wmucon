@@ -221,6 +221,16 @@ async fn recheck_region(
     .map_err(|e| e.to_string())?
 }
 
+/// Strg+Z / Strg+Umschalt+Z: letzte Korrektur zurücknehmen bzw. wiederholen.
+#[tauri::command]
+fn undo_redo(state: State<AppState>, job_id: String, redo: bool) -> Result<Option<RecheckResult>, String> {
+    let mut jobs = state.jobs.lock().unwrap();
+    let job = jobs
+        .get_mut(&job_id)
+        .ok_or(i18n::tr("Unbekannter Durchlauf – bitte Datei erneut erkennen lassen.", "Unknown run – please recognize the file again."))?;
+    Ok(job::undo_redo(job, redo))
+}
+
 /// MusicXML mit den aktuellen Einstellungen (Strophen-Anordnung) neu schreiben und den Stand liefern.
 fn fresh_job(app: &AppHandle, state: &State<AppState>, id: &str) -> Result<JobInfo, String> {
     let settings = Settings::load(&config_dir(app)?);
@@ -322,6 +332,7 @@ pub fn run() {
             engine_status,
             analyze,
             recheck_region,
+            undo_redo,
             export_musicxml,
             open_in_musescore,
             model_status,

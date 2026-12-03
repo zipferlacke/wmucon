@@ -106,7 +106,7 @@ export class Viewer {
     const order = page.symbols
       .map((s, i) => i)
       .filter((i) => page.symbols[i].w > 0 && page.symbols[i].h > 0)
-      .filter((i) => !(wholeNotes && ['head', 'stem'].includes(page.symbols[i].kind)))
+      .filter((i) => !(wholeNotes && ['head', 'stem', 'flag', 'beam', 'augmentation-dot'].includes(page.symbols[i].kind)))
       .sort((a, b) => page.symbols[b].w * page.symbols[b].h - page.symbols[a].w * page.symbols[a].h);
     parts.push('<g class="g-symbols">');
     for (const i of order) {

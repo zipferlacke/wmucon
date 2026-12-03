@@ -30,6 +30,9 @@ pub struct JobInfo {
     /// aufbereitete Seitenbilder (PNG im Arbeitsordner)
     pub images: Vec<PathBuf>,
     pub musicxml: Option<PathBuf>,
+    /// Rückgängig/Wiederholen: frühere bzw. zurückgenommene Seitenstände (Seite, Stand)
+    pub undo: Vec<(usize, PageState)>,
+    pub redo: Vec<(usize, PageState)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -49,7 +52,14 @@ pub struct RecheckResult {
     pub report: Report,
     pub added: usize,
     pub removed: usize,
+    /// betroffene Seite (bei Rückgängig/Wiederholen dorthin wechseln)
+    pub page: usize,
+    pub can_undo: bool,
+    pub can_redo: bool,
 }
+
+/// So viele Schritte lassen sich zurücknehmen.
+const HISTORY: usize = 50;
 
 pub struct Ctx<'a> {
     pub cache_dir: PathBuf,
@@ -90,6 +100,25 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
     ctx.say("analyze", t2("Erkenne {} Seite(n) …", "Recognizing {} page(s) …", &[&n.to_string()]), Some(0.05));
 
     let done = AtomicUsize::new(0);
+    // Fortschritt je Seite (0..1, in Tausendsteln) – Seiten laufen parallel
+    let frac: Vec<std::sync::atomic::AtomicU32> = (0..n).map(|_| std::sync::atomic::AtomicU32::new(0)).collect();
+    let report = |i: usize, f: f64, stage: &'static str| {
+        frac[i].store((f.clamp(0.0, 1.0) * 1000.0) as u32, Ordering::SeqCst);
+        let total: f64 = frac.iter().map(|a| a.load(Ordering::SeqCst) as f64 / 1000.0).sum::<f64>() / n.max(1) as f64;
+        let what = match stage {
+            "staves" => tr("Notenlinien suchen", "Finding staff lines"),
+            "ai" => tr("KI: Notenköpfe", "AI: note heads"),
+            "ocr" => tr("Texte lesen", "Reading text"),
+            "symbols" => tr("Zeichen, Noten und Takte erkennen", "Recognizing symbols, notes and measures"),
+            _ => tr("fertig", "done"),
+        };
+        (ctx.emit)(Progress {
+            stage: "analyze",
+            message: t2("Seite {} von {}: {}", "Page {} of {}: {}", &[&(i + 1).to_string(), &n.to_string(), what]),
+            percent: Some(0.05 + 0.9 * total),
+            log: None,
+        });
+    };
     let pages: Vec<Result<(PageState, PathBuf), String>> = sources
         .par_iter()
         .enumerate()
@@ -97,10 +126,12 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             if ctx.cancel.load(Ordering::SeqCst) {
                 return Err(tr("Abgebrochen.", "Cancelled.").to_string());
             }
+            report(i, 0.0, "staves");
             let a = analyze_page(src).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
             let image = pages_dir.join(format!("page-{}.png", i + 1));
             a.image.save(&image).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
-            let state = session::recognize_page_ai(&a, ctx.ocr, ctx.text_lang, ctx.ai);
+            // Notenlinien ≈ 10 % der Seite, der Rest nach den Schritten der Erkennung
+            let state = session::recognize_page_progress(&a, ctx.ocr, ctx.text_lang, ctx.ai, &|stage, f| report(i, 0.1 + 0.9 * f, stage));
             let k = done.fetch_add(1, Ordering::SeqCst) + 1;
             let heads: usize = state.symbols.iter().filter(|s| s.kind == "head").count();
             (ctx.emit)(Progress {
@@ -126,7 +157,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
 
     let input_name = input.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let title = session::title_of(&pages).unwrap_or_else(|| input.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-    let mut job = JobInfo { dir, title, pages, images, musicxml: None };
+    let mut job = JobInfo { dir, title, pages, images, musicxml: None, undo: vec![], redo: vec![] };
     write_musicxml(&mut job);
 
     let result = AnalysisResult {
@@ -165,9 +196,28 @@ pub fn recheck(
     let st = job.pages.get(page).ok_or(tr("Seite gibt es nicht", "Page does not exist"))?.clone();
     let img = image::open(&job.images[page]).map_err(|e| e.to_string())?.to_luma8();
     let (new_state, added, removed) = session::recheck_page(&st, img, region, hint, ocr, lang);
-    job.pages[page] = new_state;
+    let old = std::mem::replace(&mut job.pages[page], new_state);
+    job.undo.push((page, old));
+    if job.undo.len() > HISTORY {
+        job.undo.remove(0);
+    }
+    job.redo.clear();
     write_musicxml(job);
-    Ok(RecheckResult { report: make_report(&job.pages), added, removed })
+    Ok(RecheckResult { report: make_report(&job.pages), added, removed, page, can_undo: !job.undo.is_empty(), can_redo: false })
+}
+
+/// Letzte Korrektur zurücknehmen (`redo = false`) bzw. wiederholen (`redo = true`).
+/// `None`, wenn es nichts zurückzunehmen bzw. zu wiederholen gibt.
+pub fn undo_redo(job: &mut JobInfo, redo: bool) -> Option<RecheckResult> {
+    let (page, state) = if redo { job.redo.pop()? } else { job.undo.pop()? };
+    let current = std::mem::replace(&mut job.pages[page], state);
+    if redo {
+        job.undo.push((page, current));
+    } else {
+        job.redo.push((page, current));
+    }
+    write_musicxml(job);
+    Some(RecheckResult { report: make_report(&job.pages), added: 0, removed: 0, page, can_undo: !job.undo.is_empty(), can_redo: !job.redo.is_empty() })
 }
 
 #[cfg(test)]
@@ -209,6 +259,18 @@ mod tests {
         assert_eq!(r.added, 1);
         assert_eq!(r.report.pages[0].staves.len(), 6);
         assert_eq!(r.report.pages[0].measures.len(), 16);
+        assert!(r.can_undo && !r.can_redo);
+
+        // Rückgängig: wieder 5 Zeilen, nochmal: 6 → 5 → zurück; Wiederholen: 6
+        let u = undo_redo(&mut job, false).unwrap();
+        assert_eq!(u.report.pages[0].staves.len(), 5);
+        assert!(u.can_redo);
+        let u = undo_redo(&mut job, false).unwrap();
+        assert_eq!(u.report.pages[0].staves.len(), 6);
+        assert!(!u.can_undo);
+        assert!(undo_redo(&mut job, false).is_none());
+        let u = undo_redo(&mut job, true).unwrap();
+        assert_eq!(u.report.pages[0].staves.len(), 5);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

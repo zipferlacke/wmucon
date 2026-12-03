@@ -293,9 +293,25 @@ pub fn note_views(
                             if let Some(up) = stem_dir {
                                 v.up = up;
                             }
+                            // ein Kasten um die ganze Note: auch Fähnchen und Punkte
+                            let sil = 2.0 * half;
+                            for s in symbols.iter().filter(|s| s.staff == Some(k as i64 + 1)) {
+                                let (cx, cy) = (s.x + s.w / 2.0, s.y + s.h / 2.0);
+                                let hit = match s.kind.as_str() {
+                                    "flag" => s.x < bx[2] + 0.3 * sil && s.x + s.w > bx[0] && s.y < bx[3] + 0.3 * sil && s.y + s.h > bx[1] - 0.3 * sil,
+                                    "augmentation-dot" => cx - e.x > 0.3 * sil && cx - e.x < 2.6 * sil && cy > ymin - 0.9 * sil && cy < ymax + 0.6 * sil,
+                                    _ => false,
+                                };
+                                if hit {
+                                    bx = [bx[0].min(s.x), bx[1].min(s.y), bx[2].max(s.x + s.w), bx[3].max(s.y + s.h)];
+                                }
+                            }
+                            if v.dots > 0 {
+                                bx[2] = bx[2].max(e.x + (0.75 + 0.5 * v.dots as f64) * sil);
+                            }
                             // Fähnchen/Balken ragen rechts bzw. am Halsende hinaus
                             if e.dur < 1.0 {
-                                bx[2] = bx[2].max(e.x + 1.4 * il);
+                                bx[2] = bx[2].max(e.x + 1.4 * sil);
                             }
                             v.bbox = [bx[0], bx[1], bx[2] - bx[0], bx[3] - bx[1]];
                         }

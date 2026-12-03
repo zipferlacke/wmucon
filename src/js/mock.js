@@ -208,6 +208,7 @@ export async function invoke(cmd, args) {
       }
       return { report: current.report, added, removed };
     }
+    case 'undo_redo': return null;
     case 'cancel_analysis': return null;
     case 'open_job_folder': throw new Error('In der Browser-Vorschau nicht verfügbar.');
     case 'open_in_musescore': throw new Error('In der Browser-Vorschau nicht verfügbar.');

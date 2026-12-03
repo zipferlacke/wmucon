@@ -21,8 +21,8 @@
   <releases>
     <release version="0.0.7" date="2026-12-03">
       <description>
-        <p>The Flatpak now reports its correct version number.</p>
-        <p xml:lang="de">Das Flatpak kennt jetzt seine richtige Versionsnummer.</p>
+        <p>The Flatpak now reports its correct version number; undo/redo for corrections; “not relevant” is remembered; progress with steps and estimated time left.</p>
+        <p xml:lang="de">Das Flatpak kennt jetzt seine richtige Versionsnummer; Rückgängig/Wiederholen für Korrekturen; „nicht relevant“ wird gemerkt; Fortschritt mit Schritten und geschätzter Restzeit.</p>
       </description>
     </release>
     <release version="0.0.6" date="2026-12-03">

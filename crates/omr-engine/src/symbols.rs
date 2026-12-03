@@ -1686,7 +1686,8 @@ pub fn detect_with(
                 _ => {}
             }
         }
-        if !handled && inline {
+        let ignored = corr.iter().any(|(r, h)| matches!(h, Hint::Ignore) && inside(r, cx, cy));
+        if !handled && inline && !ignored {
             unknown.push((x0, y0, w, h, k, g));
         }
     }
@@ -1707,6 +1708,97 @@ pub fn detect_with(
             s.grade = Some(g.prob as f64);
         }
         overlay.push(s);
+    }
+
+    // Punkt neben einem Kopf, dessen Akkord punktiert ist (der Punkt der zweiten Kopfreihe): als Punkt
+    // übernehmen statt als unbekanntes Zeichen
+    let dot_like = |x: f64, y: f64, w: f64, h: f64, k: usize, heads: &mut Vec<Head>| -> bool {
+        let sil = staff_il(staves, k, x);
+        if w > 0.75 * sil || h > 0.75 * sil {
+            return false;
+        }
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        let cand = heads
+            .iter()
+            .enumerate()
+            .filter(|(_, hd)| hd.staff == k && cx - hd.x > 0.4 * sil && cx - hd.x < 2.6 * sil && (hd.y - cy).abs() < 0.9 * sil)
+            .min_by(|a, b| ((a.1.y - cy).abs()).total_cmp(&(b.1.y - cy).abs()))
+            .map(|(i, _)| i);
+        let Some(i) = cand else { return false };
+        let chord_dotted = heads[i].dot || heads[i].stem.is_some_and(|s| heads.iter().any(|o| o.stem == Some(s) && o.dot));
+        if chord_dotted {
+            heads[i].dot = true;
+        }
+        chord_dotted
+    };
+    let mut unknown = unknown;
+    unknown.retain(|&(x, y, w, h, k, _)| {
+        if dot_like(x, y, w, h, k, &mut heads) {
+            overlay.push(sym("augmentation-dot", "AUGMENTATION_DOT", "dots", x, y, w, h, 0.8, k));
+            false
+        } else {
+            true
+        }
+    });
+    // Vorzeichen direkt vor Köpfen gezielt nachsehen – im Maßstab der jeweiligen Notenzeile (kleine
+    // ♭ vor Noten in Scans gehen bei der Suche nach freien Flecken oft unter, weil sie Kopf oder
+    // Hilfslinie berühren)
+    if let Some(g) = gray {
+        let mut cand: Vec<(f64, f64, f64)> = Vec::new();
+        let mut owner: Vec<usize> = Vec::new();
+        for (i, hd) in heads.iter().enumerate() {
+            if hd.acc.is_some() || hd.x < headers[hd.staff].end + 1.5 * il {
+                continue;
+            }
+            let sil = staff_il(staves, hd.staff, hd.x);
+            for d in [1.25, 1.55, 1.85] {
+                for dy in [-0.45, -0.15, 0.0] {
+                    let (cx, cy) = (hd.x - d * sil, hd.y + dy * sil);
+                    // kein anderer Kopf an der Stelle (Sekunde im Akkord) und überhaupt Tinte
+                    if heads.iter().any(|o| (o.x - cx).abs() < 0.7 * sil && (o.y - cy).abs() < 0.5 * sil) {
+                        continue;
+                    }
+                    if fill_ratio(&clean, cx - 0.35 * sil, cy - 0.9 * sil, cx + 0.35 * sil, cy + 0.6 * sil) < 0.12 {
+                        continue;
+                    }
+                    cand.push((cx, cy, sil));
+                    owner.push(i);
+                }
+            }
+        }
+        if !cand.is_empty() {
+            let res = crate::glyphs::classify_scaled(g, &cand);
+            if std::env::var("OMR_ACC").is_ok() {
+                for (j, r) in res.iter().enumerate() {
+                    if r.class != "background" {
+                        eprintln!("Vorzeichen-Kandidat {:.0},{:.0}: {} {:.2} ({} {:.2})", cand[j].0, cand[j].1, r.class, r.prob, r.second, r.second_prob);
+                    }
+                }
+                eprintln!("{} Kandidaten", cand.len());
+            }
+            let mut best: std::collections::HashMap<usize, (f32, &'static str, usize)> = std::collections::HashMap::new();
+            for (j, r) in res.iter().enumerate() {
+                if matches!(r.class, "sharp" | "flat" | "natural") && r.prob >= 0.85 {
+                    let e = best.entry(owner[j]).or_insert((0.0, r.class, j));
+                    if r.prob > e.0 {
+                        *e = (r.prob, r.class, j);
+                    }
+                }
+            }
+            for (i, (p, class, j)) in best {
+                let acc = match class {
+                    "sharp" => Acc::Sharp,
+                    "flat" => Acc::Flat,
+                    _ => Acc::Natural,
+                };
+                heads[i].acc = Some(acc);
+                let (cx, cy, sil) = cand[j];
+                overlay.push(sym("alter", &class.to_uppercase(), "accidentals", cx - 0.45 * sil, cy - 1.1 * sil, 0.9 * sil, 1.9 * sil, p as f64, heads[i].staff));
+                if std::env::var("OMR_NOTES").is_ok() {
+                    eprintln!("  Vorzeichen {class} vor Kopf {:.0},{:.0} ({p:.2})", heads[i].x, heads[i].y);
+                }
+            }
+        }
     }
 
     // Unerklärte Tinte: alles, was erkannt wurde, als Maske abziehen. Reste ab etwa einem halben
@@ -1800,6 +1892,25 @@ pub fn detect_with(
             let Some(k) = staff_of(x + w / 2.0, y + h / 2.0) else { continue };
             // sehr lange dünne Reste (Bogen, Linienrest, Text am Rand) nicht melden
             if w > 6.0 * il || h > 6.0 * il || (c.area as f64) < 0.15 * w * h {
+                continue;
+            }
+            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+            if corr.iter().any(|(r, hn)| matches!(hn, Hint::Ignore) && inside(r, cx, cy)) {
+                continue;
+            }
+            // flacher Rest zwischen zwei Halsenden: Balken(stück) – gehört zu den Noten
+            if h <= 1.3 * il && w >= 0.8 * il {
+                let tip_near = |xx: f64| {
+                    stems.iter().any(|st| {
+                        let tip = if st.up { st.y0 } else { st.y1 };
+                        (st.x - xx).abs() < 0.9 * il && tip > y - 1.2 * il && tip < y + h + 1.2 * il
+                    })
+                };
+                if tip_near(x) || tip_near(x + w) {
+                    continue;
+                }
+            }
+            if dot_like(x, y, w, h, k, &mut heads) {
                 continue;
             }
             // dünner senkrechter Rest neben einem Kopf: Hals der zweiten Stimme (die Note ist erkannt)

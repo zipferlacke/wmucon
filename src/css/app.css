@@ -529,7 +529,12 @@
       display: flex;
       gap: 0.25rem;
       overflow-x: auto;
+      overflow-y: hidden;
       max-width: 50%;
+      /* Platz für die Zahl oben rechts am Knopf (sonst abgeschnitten und der Bereich scrollt) */
+      padding: 0.5rem 0.5rem 0.15rem 0;
+      margin: -0.5rem 0 -0.15rem;
+      scrollbar-width: thin;
 
       & button {
         position: relative;

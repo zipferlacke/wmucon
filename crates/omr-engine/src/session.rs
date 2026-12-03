@@ -43,8 +43,31 @@ pub fn recognize_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang) -> Pa
 
 /// Wie [`recognize_page`], mit KI-Modell für die Notenköpfe (langsamer, genauer bei Scans).
 pub fn recognize_page_ai(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>) -> PageState {
+    recognize_page_progress(a, ocr, lang, ai, &|_, _| {})
+}
+
+/// Wie [`recognize_page_ai`], meldet den Fortschritt der Seite: (Schritt, Anteil 0..1).
+/// Schritte: `ai` (KI-Karte der Notenköpfe), `ocr` (Texte), `symbols` (Zeichen, Noten, Takte), `done`.
+pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>, progress: &dyn Fn(&'static str, f64)) -> PageState {
+    // Anteile grob nach gemessener Laufzeit (KI-Karte ist der größte Brocken)
+    let (w_ai, w_ocr) = match (ai.is_some(), ocr.is_some()) {
+        (true, true) => (0.5, 0.2),
+        (true, false) => (0.6, 0.0),
+        (false, true) => (0.0, 0.35),
+        (false, false) => (0.0, 0.0),
+    };
+    if ai.is_some() {
+        progress("ai", 0.0);
+    }
     let map = ai.and_then(|m| segment(a, m)).map(std::sync::Arc::new);
-    recognize_page_map(a, ocr, lang, map)
+    if ocr.is_some() {
+        progress("ocr", w_ai);
+    }
+    let texts = ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default();
+    progress("symbols", w_ai + w_ocr);
+    let st = recognize_page_corr(a, ocr, lang, map, Vec::new(), Some(texts));
+    progress("done", 1.0);
+    st
 }
 
 /// Mit bereits gerechneter KI-Karte.
@@ -386,6 +409,11 @@ pub fn make_report(pages: &[PageState]) -> Report {
         for r in &state.auto_fixed {
             checks.push(omr_core::report::Check { kind: "auto", x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() });
         }
+        // vom Nutzer als „nicht relevant“ markierte Stellen bleiben ausgeblendet (auch nach neuer Erkennung)
+        checks.retain(|c| {
+            let (cx, cy) = (c.x + c.w / 2.0, c.y + c.h / 2.0);
+            !state.corrections.iter().any(|(r, h)| *h == Hint::Ignore && cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h)
+        });
         checks.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
         let (notes, info) = crate::music::note_views(&state.music, &state.staves, &state.symbols, &checks, il);
         page.notes = notes;
