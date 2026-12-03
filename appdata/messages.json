@@ -8,6 +8,13 @@
     "changelog":[
         {
             "date":"2026-12-03",
+            "version":"0.0.7",
+            "changes":[
+                "Flatpak: die App kennt jetzt ihre richtige Versionsnummer (vorher meldete sie sich intern immer als 0.1.0)."
+            ]
+        },
+        {
+            "date":"2026-12-03",
             "version":"0.0.6",
             "changes":[
                 "Zoomen geht immer zur Mausposition – mit Knöpfen, Tasten (+/−), Strg+Mausrad und Trackpad, im Original wie im Ergebnis.",

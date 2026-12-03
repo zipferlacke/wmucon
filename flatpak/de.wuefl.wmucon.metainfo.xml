@@ -19,6 +19,12 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.7" date="2026-12-03">
+      <description>
+        <p>The Flatpak now reports its correct version number.</p>
+        <p xml:lang="de">Das Flatpak kennt jetzt seine richtige Versionsnummer.</p>
+      </description>
+    </release>
     <release version="0.0.6" date="2026-12-03">
       <description>
         <p>Zoom to the mouse pointer, collapsible sidebar, slurs and ties shown and deletable, note menu shows dot and accidental state, no more false heavy barlines; new AI note model (note values from head, stem, beams/flags and dots), missing barlines in old prints are completed, staves of different size on one page; measures with problems are tinted violet with the suspected spot in red, every voice is checked, unexplained ink is reported (and missed noteheads recovered), result view shows beams, time signatures, braces, lyrics and dynamics.</p>
