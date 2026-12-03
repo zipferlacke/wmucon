@@ -350,17 +350,37 @@ pub fn make_report(pages: &[PageState]) -> Report {
         // „Bitte prüfen“: Lücken/überfüllte Takte, unbekannte Zeichen, automatisch ergänzte Stellen
         let il = state.scale.map(|s| s.interline as f64).unwrap_or(20.0);
         let mut checks = crate::music::measure_checks(&state.music, &state.staves, time, il);
-        for u in state.symbols.iter().filter(|s| s.kind == "unknown") {
+        // Takt (Index, Fläche) einer Stelle in Zeile k
+        let area_of = |k: usize, x: f64| -> (Option<usize>, Option<[f64; 4]>) {
+            let mut mi = 0;
+            for sys in &state.music.systems {
+                for m in &sys.measures {
+                    if sys.staves.contains(&k) && x >= m.left - 0.3 * il && x < m.right + 0.3 * il {
+                        let st = &state.staves[k];
+                        return (Some(mi), Some([m.left, st.top - 1.0 * il, m.right - m.left, st.bottom - st.top + 2.0 * il]));
+                    }
+                    mi += 1;
+                }
+            }
+            (None, None)
+        };
+        // unerklärte Reste, die in erkanntem Text liegen (Liedtext, Anweisungen), sind erklärt
+        let in_text = |u: &Symbol| state.texts.iter().any(|t| u.x < t.x + t.w && u.x + u.w > t.x && u.y < t.y + t.h && u.y + u.h > t.y);
+        for u in state.symbols.iter().filter(|s| s.kind == "unknown" || (s.kind == "ink" && !in_text(s))) {
+            let staff = u.staff.unwrap_or(1).max(1) as usize - 1;
+            let (measure, area) = area_of(staff, u.x + u.w / 2.0);
             checks.push(omr_core::report::Check {
-                kind: "unknown",
+                kind: if u.kind == "ink" { "ink" } else { "unknown" },
                 x: u.x,
                 y: u.y,
                 w: u.w,
                 h: u.h,
-                staff: u.staff.unwrap_or(1).max(1) as usize - 1,
-                measure: None,
+                staff,
+                measure,
                 missing: None,
                 guess: u.text.clone(),
+                area,
+                voice: None,
             });
         }
         for r in &state.auto_fixed {
@@ -370,6 +390,25 @@ pub fn make_report(pages: &[PageState]) -> Report {
         let (notes, info) = crate::music::note_views(&state.music, &state.staves, &state.symbols, &checks, il);
         page.notes = notes;
         page.staff_info = info;
+        for i in page.staff_info.iter_mut() {
+            i.time = time.map(|(b, t)| (b as u32, t as u32));
+        }
+        // Dynamik und Sprungtexte (für die Ergebnisansicht)
+        page.directions.clear();
+        for sys in &state.music.systems {
+            for m in &sys.measures {
+                for &(j, x, name) in &m.dynamics {
+                    if let Some(&k) = sys.staves.get(j) {
+                        page.directions.push((k, x, "dynamics", name.to_string()));
+                    }
+                }
+                if let Some(&k) = sys.staves.first() {
+                    for (_, text) in &m.words {
+                        page.directions.push((k, m.left, "words", text.clone()));
+                    }
+                }
+            }
+        }
         page.arcs = state.arcs.clone();
         page.checks = checks;
     }

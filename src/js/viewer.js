@@ -51,12 +51,7 @@ export class Viewer {
       // Ergebnis: Papier, neu gezeichnete Noten, darüber dieselben Prüfstellen wie im Original
       parts.push(`<rect class="r-paper" x="0" y="0" width="${W}" height="${H}"/>`);
       // Prüfstellen unter die Noten, damit nichts verdeckt wird
-      parts.push('<g class="g-checks">');
-      (page.checks ?? []).forEach((c, i) => {
-        if (c.kind === 'unknown') return;
-        parts.push(`<rect class="check ${c.kind}" data-c="${i}" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}"/>`);
-      });
-      parts.push('</g>');
+      parts.push(checksSvg(page, false));
       parts.push(resultContent(page));
       parts.push('</svg>');
       this.canvas.innerHTML = parts.join('');
@@ -127,12 +122,8 @@ export class Viewer {
     parts.push(notesOverlay(page));
 
     // „Bitte prüfen“: rot (Lücke, zu voll, unbekanntes Zeichen), gelb (vom Programm ergänzt)
-    parts.push('<g class="g-checks">');
-    (page.checks ?? []).forEach((c, i) => {
-      parts.push(`<rect class="check ${c.kind}" data-c="${i}" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}"/>`);
-      parts.push(`<text class="check-label" x="${c.x + c.w / 2}" y="${c.y - 6}">?</text>`);
-    });
-    parts.push('</g></svg>');
+    parts.push(checksSvg(page, true));
+    parts.push('</svg>');
 
     this.canvas.innerHTML = parts.join('');
     this.svg = this.canvas.querySelector('svg');
@@ -511,6 +502,30 @@ export class Viewer {
   }
 }
 
+/**
+ * Prüfstellen: der betroffene Takt (je Zeile) violett, die vermutete Fehlerstelle rot.
+ * Lässt sich die Stelle nicht eingrenzen, ist der ganze Takt rot.
+ */
+function checksSvg(page, labels) {
+  const out = ['<g class="g-checks">'];
+  const seen = new Set();
+  for (const c of page.checks ?? []) {
+    if (!c.area) continue;
+    const key = c.area.map((v) => Math.round(v)).join(',');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const [x, y, w, h] = c.area;
+    out.push(`<rect class="check-area" x="${x}" y="${y}" width="${w}" height="${h}"/>`);
+  }
+  (page.checks ?? []).forEach((c, i) => {
+    if (!labels && c.kind === 'unknown') return;
+    out.push(`<rect class="check ${c.kind}" data-c="${i}" x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}"/>`);
+    if (labels) out.push(`<text class="check-label" x="${c.x + c.w / 2}" y="${c.y - 6}">?</text>`);
+  });
+  out.push('</g>');
+  return out.join('');
+}
+
 /** Beschreibung einer Prüfstelle (Tooltip und Menü). */
 export function checkText(c) {
   const dur = (q) => {
@@ -518,7 +533,7 @@ export function checkText(c) {
     const k = names[Math.abs(q)];
     return k ? t(`dur.${k}`) : t('dur.quarters', { n: Math.abs(q) });
   };
-  const m = c.measure != null ? t('check.inMeasure', { n: c.measure + 1 }) : '';
+  const m = (c.measure != null ? t('check.inMeasure', { n: c.measure + 1 }) : '') + (c.voice ? t('check.inVoice', { v: c.voice }) : '');
   const hint = `<br><span class="muted">${t('check.clickToFix')}</span>`;
   // vermutliche Ursache je nach fehlender Länge
   const dottedGap = [0.375, 0.75, 1.5, 3].includes(Math.abs(c.missing ?? 0));
@@ -531,6 +546,7 @@ export function checkText(c) {
       const g = c.guess ? `<br>${t('check.guess', { g: t(`guess.${c.guess}`) })}` : '';
       return `<b>${t('check.title')}</b><br>${t('check.unknown')}${g}${hint}`;
     }
+    case 'ink': return `<b>${t('check.title')}</b><br>${t('check.ink')}${m}${hint}`;
     case 'auto': return `<b>${t('check.titleAuto')}</b><br>${t('check.auto')}`;
     default: return t('check.title');
   }

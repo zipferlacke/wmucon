@@ -1690,6 +1690,12 @@ pub fn detect_with(
             unknown.push((x0, y0, w, h, k, g));
         }
     }
+    // Unbekannte Flecken: steckt ein Notenkopf darin (z. B. hohler Kopf mit aufgebrochenem Ring, an
+    // Hals und Linie geklebt)? Dann als Note übernehmen statt „unbekannt“.
+    let mut unknown = unknown;
+    if let Some(g) = gray {
+        unknown.retain(|&(x, y, w, h, k, _)| recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) == 0);
+    }
     for &(x, y, w, h, k, g) in &unknown {
         if std::env::var("OMR_UNKNOWN").is_ok() {
             eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
@@ -1701,6 +1707,115 @@ pub fn detect_with(
             s.grade = Some(g.prob as f64);
         }
         overlay.push(s);
+    }
+
+    // Unerklärte Tinte: alles, was erkannt wurde, als Maske abziehen. Reste ab etwa einem halben
+    // Notenkopf, die zu nichts gehören (auch wenn sie an einer erkannten Note hängen), werden
+    // gemeldet – oder als Kopf übernommen, wenn das Notenmodell dort sicher einen sieht.
+    {
+        let (wd, ht) = (clean.width as usize, clean.height as usize);
+        let mut mask = vec![false; wd * ht];
+        let stamp_rect = |x0: f64, y0: f64, x1: f64, y1: f64, mask: &mut Vec<bool>| {
+            let (a, b) = ((x0.floor().max(0.0)) as usize, (x1.ceil().max(0.0) as usize).min(wd.saturating_sub(1)));
+            let (c, d) = ((y0.floor().max(0.0)) as usize, (y1.ceil().max(0.0) as usize).min(ht.saturating_sub(1)));
+            for yy in c..=d {
+                for xx in a..=b {
+                    mask[yy * wd + xx] = true;
+                }
+            }
+        };
+        let m = 0.15 * il;
+        for o in overlay.iter().filter(|o| o.kind != "unknown" && o.kind != "slur") {
+            stamp_rect(o.x - m, o.y - m, o.x + o.w + m, o.y + o.h + m, &mut mask);
+        }
+        for st in &stems {
+            stamp_rect(st.x - 0.2 * il, st.y0 - m, st.x + 0.2 * il, st.y1 + m, &mut mask);
+        }
+        for h in &heads {
+            let sil = staff_il(staves, h.staff, h.x);
+            stamp_rect(h.x - 0.8 * sil, h.y - 0.62 * sil, h.x + 0.8 * sil, h.y + 0.62 * sil, &mut mask);
+        }
+        for &(x, y, w, h, _, _) in &unknown {
+            stamp_rect(x - m, y - m, x + w + m, y + h + m, &mut mask);
+        }
+        // Balken: Band zwischen den Halsenden benachbarter Hälse mit Balken (auch Teilbalken)
+        {
+            let mut bs: Vec<&Stem> = stems.iter().filter(|st| st.beamed || st.flags > 0).collect();
+            bs.sort_by(|a, b| a.x.total_cmp(&b.x));
+            for (ai, a) in bs.iter().enumerate() {
+                let tip_a = if a.up { a.y0 } else { a.y1 };
+                let depth = (a.flags.max(1) as f64) * 0.8 * il + 0.3 * il;
+                // Teilbalken/Fähnchen am Hals selbst
+                let dir = if a.up { 1.0 } else { -1.0 };
+                let (ya, yb) = if a.up { (tip_a - 0.3 * il, tip_a + depth) } else { (tip_a - depth, tip_a + 0.3 * il) };
+                stamp_rect(a.x - 1.4 * il, ya, a.x + 1.4 * il, yb, &mut mask);
+                for b in bs.iter().skip(ai + 1).take(3) {
+                    if b.x - a.x > 6.0 * il || b.up != a.up {
+                        break;
+                    }
+                    let tip_b = if b.up { b.y0 } else { b.y1 };
+                    let n = ((b.x - a.x) / (0.25 * il)).ceil().max(1.0) as usize;
+                    for i in 0..=n {
+                        let t = i as f64 / n as f64;
+                        let x = a.x + t * (b.x - a.x);
+                        let y = tip_a + t * (tip_b - tip_a);
+                        let (y0, y1) = if dir > 0.0 { (y - 0.3 * il, y + depth) } else { (y - depth, y + 0.3 * il) };
+                        stamp_rect(x - 0.15 * il, y0, x + 0.15 * il, y1, &mut mask);
+                    }
+                }
+            }
+        }
+        // Bögen als Linie mit Rand
+        for c in &curves {
+            let (_, by, _, bh) = c.bbox;
+            let apex = if c.above { by } else { by + bh };
+            let (mx, cy) = ((c.x0 + c.x1) / 2.0, 2.0 * apex - (c.y0 + c.y1) / 2.0);
+            for i in 0..=40 {
+                let t = i as f64 / 40.0;
+                let px = (1.0 - t) * (1.0 - t) * c.x0 + 2.0 * (1.0 - t) * t * mx + t * t * c.x1;
+                let py = (1.0 - t) * (1.0 - t) * c.y0 + 2.0 * (1.0 - t) * t * cy + t * t * c.y1;
+                stamp_rect(px - 0.3 * il, py - 0.3 * il, px + 0.3 * il, py + 0.3 * il, &mut mask);
+            }
+        }
+        let mut res = Binary { width: clean.width, height: clean.height, data: vec![false; wd * ht] };
+        for st in staves.iter() {
+            // nur im Notensystem und knapp darum (Ziffern, Text darunter/darüber nicht)
+            let y0 = (st.top - 1.2 * il).max(0.0) as usize;
+            let y1 = ((st.bottom + 1.2 * il) as usize).min(ht - 1);
+            let x0 = (st.left.max(0.0)) as usize;
+            let x1 = (st.right as usize).min(wd - 1);
+            for yy in y0..=y1 {
+                for xx in x0..=x1 {
+                    let i = yy * wd + xx;
+                    if clean.data[i] && !mask[i] {
+                        res.data[i] = true;
+                    }
+                }
+            }
+        }
+        let (_, comps) = components(&res, true);
+        let min_area = 0.3 * il * il;
+        for c in comps.iter().filter(|c| c.area as f64 >= min_area && (c.w().max(c.h()) as f64) >= 0.5 * il) {
+            let (x, y, w, h) = (c.x0 as f64, c.y0 as f64, c.w() as f64, c.h() as f64);
+            let Some(k) = staff_of(x + w / 2.0, y + h / 2.0) else { continue };
+            // sehr lange dünne Reste (Bogen, Linienrest, Text am Rand) nicht melden
+            if w > 6.0 * il || h > 6.0 * il || (c.area as f64) < 0.15 * w * h {
+                continue;
+            }
+            // dünner senkrechter Rest neben einem Kopf: Hals der zweiten Stimme (die Note ist erkannt)
+            if w <= 0.45 * il && h >= 1.2 * il && heads.iter().any(|hd| hd.staff == k && ((hd.x - 0.6 * il - x).abs() < 0.5 * il || (hd.x + 0.6 * il - x).abs() < 0.5 * il) && hd.y >= y - 1.0 * il && hd.y <= y + h + 1.0 * il) {
+                continue;
+            }
+            if let Some(g) = gray {
+                if recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) > 0 {
+                    continue;
+                }
+            }
+            if std::env::var("OMR_UNKNOWN").is_ok() {
+                eprintln!("Unerklärt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
+            }
+            overlay.push(sym("ink", "INK", "other", x - 0.2 * il, y - 0.2 * il, w + 0.4 * il, h + 0.4 * il, 0.0, k));
+        }
     }
     PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks }
 }
@@ -1805,6 +1920,82 @@ fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f
 }
 
 /// Köpfe filtern und Hals-Verweise anpassen.
+/// Sucht im Bereich mit dem Notenmodell nach Notenköpfen und übernimmt sichere Treffer (mit Hals,
+/// Fähnchen und Punkt nach dem Modell). Liefert die Zahl der übernommenen Köpfe.
+#[allow(clippy::too_many_arguments)]
+fn recover_heads(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>) -> usize {
+    let il = staff_il(staves, k, x + w / 2.0);
+    if w < 0.5 * il || h < 0.5 * il || w > 8.0 * il || h > 8.0 * il {
+        return 0;
+    }
+    let bottom = line_y(&staves[k], 4, x + w / 2.0);
+    let half = il / 2.0;
+    let mut cand = Vec::new();
+    let mut cx = x + 0.45 * il;
+    loop {
+        let s_lo = ((bottom - (y + h - 0.3 * il)) / half).ceil() as i32;
+        let s_hi = ((bottom - (y + 0.3 * il)) / half).floor() as i32;
+        for sp in s_lo..=s_hi.max(s_lo) {
+            cand.push((cx.min(x + w - 0.45 * il).max(x + 0.3 * il), bottom - sp as f64 * half, il));
+        }
+        if cx >= x + w - 0.45 * il {
+            break;
+        }
+        cx += 0.35 * il;
+    }
+    if cand.is_empty() || cand.len() > 400 {
+        return 0;
+    }
+    let res = crate::notes::classify(g, &cand);
+    if res.len() != cand.len() {
+        return 0;
+    }
+    let mut order: Vec<usize> = (0..res.len()).collect();
+    order.sort_by(|&a, &b| res[b].head_class().1.total_cmp(&res[a].head_class().1));
+    let mut added: Vec<(f64, f64)> = Vec::new();
+    for i in order {
+        let (kc, kp) = res[i].head_class();
+        let (sc, sp) = res[i].stem_class();
+        if !(1..=3).contains(&kc) || kp < 0.92 {
+            continue;
+        }
+        let (hx, hy, _) = cand[i];
+        if added.iter().any(|&(ax, ay)| (ax - hx).abs() < 1.1 * il && (ay - hy).abs() < 0.9 * il)
+            || heads.iter().any(|hd| (hd.x - hx).abs() < 0.9 * il && (hd.y - hy).abs() < 0.45 * il)
+        {
+            continue;
+        }
+        added.push((hx, hy));
+        let hi = heads.len();
+        let (dc, dp) = res[i].dot_count();
+        let mut head = Head { outer_w: if kc >= 2 { 1.2 * il } else { 0.0 }, x: hx, y: hy, filled: kc == 1, staff: k, steps: ((bottom - hy) / half).round() as i32, stem: None, dot: dp >= 0.5 && dc >= 1, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.8 };
+        if kc != 3 && sc > 0 && sp >= 0.8 {
+            let up = sc == 1;
+            // vorhandenen Hals daneben nutzen, sonst einen ergänzen
+            let near = stems.iter().position(|st| st.up == up && (st.x - (if up { hx + 0.55 * il } else { hx - 0.55 * il })).abs() < 0.5 * il && hy >= st.y0 - 0.8 * il && hy <= st.y1 + 0.8 * il);
+            let si = match near {
+                Some(si) => si,
+                None => {
+                    let sx = if up { hx + 0.55 * il } else { hx - 0.55 * il };
+                    let (y0, y1) = if up { (hy - 3.3 * il, hy) } else { (hy, hy + 3.3 * il) };
+                    let (fc, fp) = res[i].flag_count();
+                    stems.push(Stem { x: sx, y0, y1, up, heads: vec![], flags: if fp >= 0.6 { fc as u8 } else { 0 }, beamed: false });
+                    overlay.push(sym("stem", "STEM_MODEL", "stems", sx - 0.1 * il, y0, 0.2 * il, y1 - y0, sp as f64, k));
+                    stems.len() - 1
+                }
+            };
+            head.stem = Some(si);
+            stems[si].heads.push(hi);
+        }
+        overlay.push(sym("head", if kc == 1 { "NOTEHEAD_BLACK" } else { "NOTEHEAD_VOID" }, "heads", hx - 0.6 * il, hy - 0.5 * il, 1.2 * il, il, kp as f64, k));
+        if std::env::var("OMR_NOTES").is_ok() {
+            eprintln!("  Kopf im Fleck gefunden bei {hx:.0},{hy:.0} ({kc}, {kp:.2})");
+        }
+        heads.push(head);
+    }
+    added.len()
+}
+
 /// Linienabstand einer Notenzeile an der Stelle x (Zeilen einer Seite können verschieden groß sein).
 fn staff_il(staves: &[Staff], k: usize, x: f64) -> f64 {
     (line_y(&staves[k], 4, x) - line_y(&staves[k], 0, x)) / 4.0

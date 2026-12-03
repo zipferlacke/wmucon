@@ -824,6 +824,11 @@
       & .r-line, & .r-ledger, & .r-stem { stroke: var(--_ink); stroke-width: 1.3; }
       & .r-ledger { stroke-width: 1.6; }
       & .r-bar { stroke: var(--_ink); stroke-width: 2; }
+      & .r-beam { fill: var(--_ink); &.is-bad { fill: var(--_danger); } }
+      & .r-brace { fill: none; stroke: var(--_ink); stroke-width: 4; }
+      & .r-bracket { stroke: var(--_ink); stroke-width: 8; }
+      & .r-lyric, & .r-words { fill: var(--_ink); font-family: Georgia, "Times New Roman", serif; text-anchor: middle; }
+      & .r-words { font-style: italic; text-anchor: start; }
       & .r-note.is-bad .smufl { fill: var(--_danger); }
       & .r-note.is-bad line { stroke: var(--_danger); }
       & .r-hit {
@@ -1142,8 +1147,19 @@
   }
 }
 
-/* „Bitte prüfen“: rote Markierungen im Notenbild, Navigation in der Werkzeugleiste */
+/* „Bitte prüfen“: betroffener Takt violett, vermutete Fehlerstelle rot */
 .ov {
+  & .check-area {
+    fill: #7c3aed;
+    fill-opacity: 0.1;
+    stroke: #7c3aed;
+    stroke-opacity: 0.6;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  &.hide-checks .check-area { display: none; }
+
   & .check {
     fill: var(--clr-differ, #dc2626);
     fill-opacity: 0.14;

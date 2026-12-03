@@ -19,7 +19,11 @@
                 "Ganze statt Halbe, falsche Punkte und falsche Achtel bei Hälsen nach unten werden dadurch deutlich seltener; fehlende Hälse und übersehene Köpfe in Akkorden werden ergänzt, doppelt gefundene Köpfe zusammengefasst.",
                 "Alte Drucke ohne Taktstriche (nur Mensurstriche): die Takte werden aus ¢/C und den Notenwerten ergänzt; Schlussnoten (Doppelganze) gelten nicht mehr als Fehler.",
                 "Zeilen in verschiedener Größe auf einer Seite (z. B. Instrumente kleiner als der Chorsatz) werden je Zeile richtig ausgewertet.",
-                "Trainingswerkzeuge laufen auch auf dem Mac (Apple-GPU) und unter Asahi Linux; eigene Notenausgaben lassen sich mit page_crops.py nachtrainieren."
+                "Trainingswerkzeuge laufen auch auf dem Mac (Apple-GPU) und unter Asahi Linux; eigene Notenausgaben lassen sich mit page_crops.py nachtrainieren.",
+                "Takte mit Problem sind violett hinterlegt; rot markiert ist nur die Stelle, ab der der Fehler vermutet wird (aus dem Vergleich mit den anderen Stimmen). Lässt sie sich nicht eingrenzen, ist der ganze Takt rot.",
+                "Jede Stimme wird einzeln geprüft – fehlt in der zweiten Stimme eine Note, fällt das jetzt auf.",
+                "Neue Prüfung „unerklärte Tinte“: Reste ab etwa einem halben Notenkopf, die zu keinem erkannten Zeichen gehören, werden gemeldet; steckt sicher ein Notenkopf darin, wird die Note ergänzt (z. B. hohle Köpfe mit aufgebrochenem Ring).",
+                "Ergebnis-Ansicht zeigt jetzt auch Balken (wie MuseScore), Taktart, Klammern/Akkoladen, Liedtext, Dynamik und Texte, Sekunden im Akkord versetzt und Zeilen in eigener Größe."
             ]
         },
         {

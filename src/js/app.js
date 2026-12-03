@@ -448,7 +448,7 @@ function showRegionMenu(region, at, check = null) {
   issue.hidden = !check;
   issue.innerHTML = check ? checkText(check).replace(/<br><span class="muted">.*<\/span>$/, '') : '';
   $('#region-ok').hidden = !check;
-  $('#region-ok').querySelector('[data-i18n]').textContent = t(check?.kind === 'unknown' ? 'check.irrelevant' : 'region.ok');
+  $('#region-ok').querySelector('[data-i18n]').textContent = t(check?.kind === 'unknown' || check?.kind === 'ink' ? 'check.irrelevant' : 'region.ok');
   renderSuggestions(check);
   const m = $('#region-menu');
   m.hidden = false;
@@ -485,7 +485,7 @@ function renderSuggestions(check) {
   } else if (check?.kind === 'overfull') {
     items.push(`<button type="button" data-suggest="pick"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.value')}</button>`);
     items.push(`<button type="button" data-suggest="dot"><span class="msr" aria-hidden="true">touch_app</span>${t('suggest.undot')}</button>`);
-  } else if (check?.kind === 'unknown') {
+  } else if (check?.kind === 'unknown' || check?.kind === 'ink') {
     items.push(`<p class="small">${t('suggest.relevant')}</p>`);
   }
   box.innerHTML = items.join('');

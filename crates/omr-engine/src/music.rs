@@ -187,7 +187,7 @@ pub fn note_views(
     il: f64,
 ) -> (Vec<omr_core::report::NoteView>, Vec<omr_core::report::StaffView>) {
     use omr_core::report::{NoteView, StaffView};
-    let mut info = vec![StaffView { clef: "treble", key: 0 }; staves.len()];
+    let mut info = vec![StaffView { clef: "treble", key: 0, time_symbol: None, time: None, group: None }; staves.len()];
     let mut out = Vec::new();
     let mut mi = 0;
     for sys in &page.systems {
@@ -200,6 +200,13 @@ pub fn note_views(
                         Clef::Alto => "alto",
                     },
                     key: sys.keys[j],
+                    time_symbol: sys.time_symbol,
+                    time: None,
+                    group: sys
+                        .groups
+                        .iter()
+                        .find(|g| g.first == j && g.symbol != "none" && g.last > g.first)
+                        .and_then(|g| sys.staves.get(g.last).map(|&last| (k, last, g.symbol))),
                 };
             }
         }
@@ -209,15 +216,31 @@ pub fn note_views(
                 let st = &staves[k];
                 let bl = bottom_line(sys.clefs[j]);
                 let key = sys.keys[j];
-                let bad = checks.iter().any(|c| c.staff == k && c.measure == Some(mi) && matches!(c.kind, "gap" | "overfull"));
+                // rot nur ab der vermuteten Fehlerstelle (bzw. ganzer Takt) und in der betroffenen Stimme
+                let bad_at = |x: f64, voice: u8| {
+                    checks.iter().any(|c| {
+                        c.staff == k && c.measure == Some(mi) && matches!(c.kind, "gap" | "overfull") && c.voice.is_none_or(|v| v == voice.max(1)) && (c.kind == "gap" || x >= c.x - 0.1 * il)
+                    })
+                };
                 let two = ev.iter().any(|e| e.voice == 2);
                 // im Takt bereits gesetzte Vorzeichen je Stufe (für die Anzeige)
                 let mut current: HashMap<i32, i32> = HashMap::new();
-                for e in ev {
+                // Einsätze je Stimme
+                let mut onsets: HashMap<usize, f64> = HashMap::new();
+                for v in [1u8, 2] {
+                    let mut idx: Vec<usize> = (0..ev.len()).filter(|&i| ev[i].voice.max(1) == v).collect();
+                    idx.sort_by(|&a, &b| ev[a].x.total_cmp(&ev[b].x));
+                    let mut t = 0.0;
+                    for i in idx {
+                        onsets.insert(i, t);
+                        t += ev[i].dur;
+                    }
+                }
+                for (ei, e) in ev.iter().enumerate() {
                     let bottom = crate::raster::line_y(st, 4, e.x);
                     let half = (bottom - crate::raster::line_y(st, 0, e.x)) / 8.0;
                     let (base, dots) = base_of(e.dur);
-                    let mut v = NoteView { staff: k, measure: mi, x: e.x, dur: e.dur, base, dots, voice: e.voice, bad, fixed: e.fixed, notations: e.notations.clone(), ..Default::default() };
+                    let mut v = NoteView { staff: k, measure: mi, x: e.x, dur: e.dur, base, dots, voice: e.voice, onset: onsets.get(&ei).copied().unwrap_or(0.0), lyrics: e.lyrics.iter().map(|l| (l.verse, l.text.clone(), l.syllabic)).collect(), bad: bad_at(e.x, e.voice), fixed: e.fixed, notations: e.notations.clone(), ..Default::default() };
                     match &e.kind {
                         EventKind::Note { pitches, .. } => {
                             for p in pitches {
@@ -1742,13 +1765,69 @@ pub fn measure_checks(page: &PageMusic, staves: &[Staff], time: Option<(u32, u32
             // Schlusstakt alter Drucke: Doppelganze/Ganze als Schlussnote in allen Zeilen (länger als der Takt)
             let final_long = si + 1 == ns && i + 1 == n && m.staves.iter().all(|ev| ev.iter().max_by(|a, b| a.x.total_cmp(&b.x)).is_some_and(|e| e.dur >= 4.0));
             if !all_empty && !(edge && same && durs[0] < expect) && !final_long && !m.marks.contains(&"simile") {
+                // je Stimme Einsätze (x, Zeit, Dauer); Stimmen mit richtiger Länge sind Bezug für die Fehlersuche
+                let voices_of = |ev: &Vec<Event>| -> Vec<(u8, Vec<(f64, f64, f64)>)> {
+                    let mut res = Vec::new();
+                    for v in [1u8, 2] {
+                        let mut es: Vec<&Event> = ev.iter().filter(|e| e.voice.max(1) == v).collect();
+                        if es.is_empty() {
+                            continue;
+                        }
+                        es.sort_by(|a, b| a.x.total_cmp(&b.x));
+                        let mut t = 0.0;
+                        res.push((v, es.iter().map(|e| {
+                            let r = (e.x, t, e.dur);
+                            t += e.dur;
+                            r
+                        }).collect()));
+                    }
+                    res
+                };
+                let all: Vec<Vec<(u8, Vec<(f64, f64, f64)>)>> = m.staves.iter().map(voices_of).collect();
+                let reference: Vec<(f64, f64)> = all
+                    .iter()
+                    .flatten()
+                    .filter(|(_, on)| (on.iter().map(|e| e.2).sum::<f64>() - expect).abs() < 0.01)
+                    .flat_map(|(_, on)| on.iter().map(|&(x, t, _)| (x, t)))
+                    .collect();
                 for (j, &d) in durs.iter().enumerate() {
                     let k = sys.staves[j];
                     let st = &staves[k];
                     let (y, h) = (st.top - 1.0 * il, st.bottom - st.top + 2.0 * il);
-                    if d < expect - 0.01 && !split(si, i, j, d) {
+                    let area = Some([m.left, y, m.right - m.left, h]);
+                    // jede Stimme muss aufgehen (auch die zweite, sonst bleibt ein fehlender Ton unbemerkt)
+                    let mut bad: Option<(u8, f64)> = None;
+                    for (v, on) in &all[j] {
+                        let tot: f64 = on.iter().map(|e| e.2).sum();
+                        if (tot - expect).abs() > 0.01 && bad.is_none() {
+                            bad = Some((*v, tot));
+                        }
+                    }
+                    let Some((voice, tot)) = bad else { continue };
+                    if tot < expect - 0.01 && split(si, i, j, d) {
+                        continue;
+                    }
+                    // Fehlerstelle: erster Einsatz, der zeitlich nicht zu einer gleich stehenden Note einer
+                    // richtigen Stimme passt – der Fehler liegt in der Note davor
+                    let on = &all[j].iter().find(|(v, _)| *v == voice).map(|(_, o)| o.clone()).unwrap_or_default();
+                    let mut suspect: Option<f64> = None;
+                    for (n, &(x, t, _)) in on.iter().enumerate() {
+                        if let Some(&(_, tr)) = reference.iter().filter(|r| (r.0 - x).abs() < 0.6 * il).min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs())) {
+                            if (tr - t).abs() > 0.01 {
+                                suspect = Some(if n > 0 { on[n - 1].0 } else { x });
+                                break;
+                            }
+                        }
+                    }
+                    let voice = if all[j].len() > 1 { Some(voice) } else { None };
+                    let missing = Some(expect - tot);
+                    if let Some(sx) = suspect {
+                        let x0 = (sx - 0.8 * il).max(m.left);
+                        let kind = if tot < expect { "gap" } else { "overfull" };
+                        out.push(omr_core::report::Check { kind, x: x0, y, w: m.right - x0, h, staff: k, measure: Some(mi), missing, guess: None, area, voice });
+                    } else if tot < expect - 0.01 {
                         // größte Lücke zwischen Ereignissen (inkl. Taktanfang/-ende)
-                        let mut xs: Vec<f64> = m.staves[j].iter().map(|e| e.x).collect();
+                        let mut xs: Vec<f64> = on.iter().map(|e| e.0).collect();
                         xs.push(m.left + 0.5 * il);
                         xs.push(m.right);
                         xs.sort_by(f64::total_cmp);
@@ -1759,9 +1838,9 @@ pub fn measure_checks(page: &PageMusic, staves: &[Staff], time: Option<(u32, u32
                             x0 = c - 0.75 * il;
                             x1 = c + 0.75 * il;
                         }
-                        out.push(omr_core::report::Check { kind: "gap", x: x0, y, w: x1 - x0, h, staff: k, measure: Some(mi), missing: Some(expect - d), guess: None });
-                    } else if d > expect + 0.01 {
-                        out.push(omr_core::report::Check { kind: "overfull", x: m.left, y, w: m.right - m.left, h, staff: k, measure: Some(mi), missing: Some(expect - d), guess: None });
+                        out.push(omr_core::report::Check { kind: "gap", x: x0, y, w: x1 - x0, h, staff: k, measure: Some(mi), missing, guess: None, area, voice });
+                    } else {
+                        out.push(omr_core::report::Check { kind: "overfull", x: m.left, y, w: m.right - m.left, h, staff: k, measure: Some(mi), missing, guess: None, area, voice });
                     }
                 }
             }
