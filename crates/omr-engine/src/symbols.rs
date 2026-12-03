@@ -1075,6 +1075,169 @@ pub fn detect_with(
             overlay.push(sym("augmentation-dot", "AUGMENTATION_DOT", "dots", c.x0 as f64, c.y0 as f64, cw, ch, 0.7, h.staff));
         }
     }
+    // Notenmodell: je Kopf ein größerer Ausschnitt mit Hals, Balken/Fähnchen und Punkt. Wo es sich
+    // sicher ist, gilt seine Antwort (Kopfart, Hals vorhanden, Anzahl Fähnchen/Balken, Punkt).
+    // Köpfe, die die Kopfsuche übersehen hat (Akkorde mit eng liegenden Köpfen, Köpfe an Hilfslinien
+    // neben Liedtext): entlang jedes Halses am Kopfende auf dem Raster der Notenzeile nachsehen, ob
+    // das Notenmodell dort sicher einen Kopf sieht – passend zur Halsrichtung.
+    if let Some(g) = gray.filter(|_| std::env::var("OMR_NO_CAND").is_err()) {
+        let mut cand: Vec<(f64, f64, usize, usize)> = Vec::new(); // x, y, Hals, Zeile
+        for (si, st) in stems.iter().enumerate() {
+            let k = match st.heads.first() {
+                Some(&h) => heads[h].staff,
+                None => match staves.iter().enumerate().min_by(|a, b| {
+                    let d = |s: &Staff| ((line_y(s, 0, st.x) + line_y(s, 4, st.x)) / 2.0 - (st.y0 + st.y1) / 2.0).abs();
+                    d(a.1).total_cmp(&d(b.1))
+                }) {
+                    Some((k, _)) => k,
+                    None => continue,
+                },
+            };
+            let bottom = line_y(&staves[k], 4, st.x);
+            let half = (bottom - line_y(&staves[k], 0, st.x)) / 8.0;
+            let il = 2.0 * half; // Linienabstand dieser Zeile
+            let end = if st.up { st.y1 } else { st.y0 };
+            let inward = if st.up { -1.0 } else { 1.0 };
+            for side in [if st.up { -0.6 } else { 0.6 }] {
+                let hx = st.x + side * il;
+                let s_end = ((bottom - end) / half).round() as i32;
+                for ds in -3..=6 {
+                    let sp = s_end - (ds as f64 * inward) as i32;
+                    let hy = bottom - sp as f64 * half;
+                    // nur am Hals entlang (nicht darüber hinaus)
+                    if hy < st.y0 - 1.6 * il || hy > st.y1 + 1.6 * il {
+                        continue;
+                    }
+                    // Abstand zu vorhandenen Köpfen: mindestens eine Terz (sonst sieht das Modell den
+                    // Nachbarkopf im Ausschnitt)
+                    if heads.iter().any(|h| (h.x - hx).abs() < 1.3 * il && (h.y - hy).abs() < 0.9 * il) {
+                        continue;
+                    }
+                    // Tinte im Kopfbereich (hohle Köpfe: Rand) – leere Stellen gar nicht erst prüfen
+                    if fill_ratio(bin, hx - 0.55 * il, hy - 0.4 * il, hx + 0.55 * il, hy + 0.4 * il) < 0.18 {
+                        continue;
+                    }
+                    cand.push((hx, hy, si, k));
+                }
+            }
+        }
+        if !cand.is_empty() {
+            let pos: Vec<(f64, f64, f64)> = cand.iter().map(|c| (c.0, c.1, staff_il(staves, c.3, c.0))).collect();
+            let res = crate::notes::classify(g, &pos);
+            let mut added: Vec<(f64, f64)> = Vec::new();
+            // beste Kandidaten zuerst
+            let mut order: Vec<usize> = (0..res.len()).collect();
+            order.sort_by(|&a, &b| res[b].head_class().1.total_cmp(&res[a].head_class().1));
+            for i in order {
+                let (kc, kp) = res[i].head_class();
+                let (sc, sp) = res[i].stem_class();
+                let (hx, hy, si, k) = cand[i];
+                let up = stems[si].up;
+                if std::env::var("OMR_CAND").is_ok() {
+                    eprintln!("Kandidat {hx:.0},{hy:.0} Hals {:.0} oben {up}: Kopf {kc} {kp:.2} Hals {sc} {sp:.2}", stems[si].x);
+                }
+                // gleiche Halsrichtung: Akkordton; andere Richtung (sicher): zweite Stimme mit eigenem Hals
+                let same = (sc == 1) == up;
+                if !(1..=2).contains(&kc) || sc == 0 || (same && (kp < 0.9 || sp < 0.8)) || (!same && (kp < 0.7 || sp < 0.95)) {
+                    continue;
+                }
+                if added.iter().any(|&(x, y)| (x - hx).abs() < 1.3 * il && (y - hy).abs() < 0.9 * il) {
+                    continue;
+                }
+                added.push((hx, hy));
+                let hi = heads.len();
+                let si = if same {
+                    si
+                } else {
+                    let nup = sc == 1;
+                    let x = if nup { hx + 0.55 * il } else { hx - 0.55 * il };
+                    let (y0, y1) = if nup { (hy - 3.3 * il, hy) } else { (hy, hy + 3.3 * il) };
+                    stems.push(Stem { x, y0, y1, up: nup, heads: vec![], flags: 0, beamed: false });
+                    overlay.push(sym("stem", "STEM_MODEL", "stems", x - 0.1 * il, y0, 0.2 * il, y1 - y0, sp as f64, k));
+                    stems.len() - 1
+                };
+                heads.push(Head { outer_w: if kc == 2 { 1.2 * il } else { 0.0 }, x: hx, y: hy, filled: kc == 1, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.8 });
+                stems[si].heads.push(hi);
+                if std::env::var("OMR_NOTES").is_ok() {
+                    eprintln!("  Kopf ergänzt bei {hx:.0},{hy:.0} ({kc}, {kp:.2})");
+                }
+            }
+        }
+    }
+    // Kopfhöhe mit dem Notenmodell nachprüfen: eine Stufe höher/tiefer probieren und die Lage nehmen,
+    // an der das Modell am sichersten einen Kopf sieht (verschmierte Köpfe auf Linien in Scans)
+    if let Some(g) = gray.filter(|_| std::env::var("OMR_NO_REFINE").is_err()) {
+        let mut pos = Vec::with_capacity(heads.len() * 3);
+        let mut halves = Vec::with_capacity(heads.len());
+        for h in heads.iter() {
+            let k = h.staff;
+            let half = (line_y(&staves[k], 4, h.x) - line_y(&staves[k], 0, h.x)) / 8.0;
+            halves.push(half);
+            for d in [-1.0, 0.0, 1.0] {
+                pos.push((h.x, h.y + d * half, 2.0 * half));
+            }
+        }
+        let res = crate::notes::classify(g, &pos);
+        if res.len() == pos.len() {
+            let score = |r: &crate::notes::NoteGuess| r.head[1] + r.head[2] + r.head[3] + r.head[4];
+            for (i, h) in heads.iter_mut().enumerate() {
+                if h.conf >= 1.0 || h.forced.is_some() {
+                    continue;
+                }
+                let sc: Vec<f32> = (0..3).map(|j| score(&res[i * 3 + j])).collect();
+                let best = if sc[0] > sc[2] { 0 } else { 2 };
+                if sc[best] > sc[1] + 0.25 && sc[best] > 0.8 {
+                    let d = if best == 0 { -1.0 } else { 1.0 };
+                    let k = h.staff;
+                    h.y += d * halves[i];
+                    h.steps = steps_of(k, h.x, h.y);
+                    if std::env::var("OMR_NOTES").is_ok() {
+                        eprintln!("  Kopf {:.0} verschoben um {d} Stufe ({:.2} → {:.2})", h.x, sc[1], sc[best]);
+                    }
+                }
+            }
+        }
+    }
+    // doppelt gefundene Köpfe (gleiche Stelle, z. B. hohler Kopf als Ring und als Fläche): einen behalten
+    {
+        let mut keep = vec![true; heads.len()];
+        for i in 0..heads.len() {
+            for j in i + 1..heads.len() {
+                if !keep[i] || !keep[j] || heads[i].staff != heads[j].staff {
+                    continue;
+                }
+                let sil = staff_il(staves, heads[i].staff, heads[i].x);
+                if (heads[i].x - heads[j].x).abs() < 0.6 * sil && (heads[i].y - heads[j].y).abs() < 0.6 * sil {
+                    let (a, b) = if heads[i].conf >= heads[j].conf { (i, j) } else { (j, i) };
+                    keep[b] = false;
+                    if heads[b].dot {
+                        heads[a].dot = true;
+                    }
+                    if heads[a].stem.is_none() {
+                        heads[a].stem = heads[b].stem;
+                        if let Some(si) = heads[b].stem {
+                            stems[si].heads.push(a);
+                        }
+                    }
+                }
+            }
+        }
+        if keep.iter().any(|k| !k) {
+            let old = std::mem::take(&mut heads);
+            heads = reindex(old, &keep, &mut stems);
+            for st in stems.iter_mut() {
+                st.heads.sort_unstable();
+                st.heads.dedup();
+            }
+        }
+    }
+    if let Some(g) = gray {
+        let pos: Vec<(f64, f64, f64)> = heads.iter().map(|h| (h.x, h.y, staff_il(staves, h.staff, h.x))).collect();
+        let guess = crate::notes::classify(g, &pos);
+        if guess.len() == heads.len() {
+            apply_note_model(&mut heads, &mut stems, &guess, il, &mut overlay);
+        }
+    }
     // Korrektur „Punkt“: Note im Bereich (oder links daneben, wenn nur der Punkt markiert wurde)
     for (r, h) in corr {
         if *h != Hint::Dot {
@@ -1642,6 +1805,127 @@ fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f
 }
 
 /// Köpfe filtern und Hals-Verweise anpassen.
+/// Linienabstand einer Notenzeile an der Stelle x (Zeilen einer Seite können verschieden groß sein).
+fn staff_il(staves: &[Staff], k: usize, x: f64) -> f64 {
+    (line_y(&staves[k], 4, x) - line_y(&staves[k], 0, x)) / 4.0
+}
+
+/// Antworten des Notenmodells übernehmen (nur wo es sich sicher ist; Korrekturen des Nutzers
+/// bleiben unberührt).
+fn apply_note_model(heads: &mut Vec<Head>, stems: &mut Vec<Stem>, guess: &[crate::notes::NoteGuess], il: f64, overlay: &mut Vec<Symbol>) {
+    let dbg = std::env::var("OMR_NOTES").is_ok();
+    let user = |h: &Head| h.conf >= 1.0 || h.forced.is_some();
+    // 1. Kopfart und Punkte je Kopf
+    let mut keep = vec![true; heads.len()];
+    for (i, g) in guess.iter().enumerate() {
+        let h = &mut heads[i];
+        let (kc, kp) = g.head_class();
+        let (dc, dp) = g.dot_count();
+        if dbg {
+            eprintln!(
+                "Kopf {:.0},{:.0} gefüllt {} Punkt {} → Kopf {kc} {kp:.2} Hals {:?} Fähnchen {:?} Punkte {dc} {dp:.2}",
+                h.x, h.y, h.filled, h.dot, g.stem_class(), g.flag_count()
+            );
+        }
+        if user(h) {
+            continue;
+        }
+        // Doppelganze (Schlussnoten alter Drucke, |o|) kennt das Modell kaum – nicht verwerfen
+        let off = |n: &str| std::env::var(n).is_ok();
+        if kc == 0 && kp >= 0.8 && !h.breve && !off("OMR_NA_DROP") {
+            keep[i] = false;
+            continue;
+        }
+        match if off("OMR_NA_HEAD") { 99 } else { kc } {
+            1 if kp >= 0.6 => h.filled = true,
+            2 | 3 if kp >= 0.6 => h.filled = false,
+            4 if kp >= 0.8 => {
+                h.filled = false;
+                h.breve = true;
+            }
+            _ => {}
+        }
+        if dp >= 0.5 && !off("OMR_NA_DOTS") {
+            h.dot = dc >= 1;
+            if dc == 0 {
+                h.dot_maybe = false;
+            }
+        }
+    }
+    // 2. Hals: fehlt einer, obwohl das Modell sicher einen sieht → ergänzen (sonst wird aus der
+    //    halben eine ganze Note, aus der Viertel eine „ganze“ ohne Hals); ganze Noten vom Hals lösen
+    for (i, g) in guess.iter().enumerate() {
+        if !keep[i] || user(&heads[i]) {
+            continue;
+        }
+        let (sc, sp) = g.stem_class();
+        let (kc, _) = g.head_class();
+        if std::env::var("OMR_NA_STEM").is_ok() {
+            continue;
+        }
+        if heads[i].stem.is_none() && sc > 0 && sp >= 0.8 && kc != 3 && kc != 4 && !heads[i].breve {
+            let up = sc == 1;
+            let h = &heads[i];
+            let x = if up { h.x + 0.55 * il } else { h.x - 0.55 * il };
+            let (y0, y1) = if up { (h.y - 3.3 * il, h.y) } else { (h.y, h.y + 3.3 * il) };
+            // Kopf daneben auf gleicher Höhe des Halses (Akkord) mitnehmen
+            let mut members = vec![i];
+            for j in 0..heads.len() {
+                if j != i && keep[j] && heads[j].stem.is_none() && (heads[j].x - h.x).abs() < 0.4 * il && (heads[j].y - h.y).abs() < 3.0 * il {
+                    members.push(j);
+                }
+            }
+            let si = stems.len();
+            let (fc, fp) = g.flag_count();
+            stems.push(Stem { x, y0, y1, up, heads: members.clone(), flags: if fp >= 0.6 { fc as u8 } else { 0 }, beamed: false });
+            for &j in &members {
+                heads[j].stem = Some(si);
+            }
+            overlay.push(sym("stem", "STEM_MODEL", "stems", x - 0.1 * il, y0, 0.2 * il, y1 - y0, sp as f64, heads[i].staff));
+            if dbg {
+                eprintln!("  Hals ergänzt bei {:.0},{:.0} oben {up}", heads[i].x, heads[i].y);
+            }
+        } else if let Some(si) = heads[i].stem {
+            // hohler Kopf, sicher ohne Hals und ganze Note: vom Hals lösen
+            if sc == 0 && sp >= 0.9 && kc == 3 && !heads[i].filled {
+                stems[si].heads.retain(|&j| j != i);
+                heads[i].stem = None;
+            }
+        }
+    }
+    // 3. Fähnchen/Balken je Hals: Antworten der Köpfe am Hals mitteln
+    for st in stems.iter_mut() {
+        if st.heads.is_empty() || st.heads.iter().any(|&j| user(&heads[j])) || st.heads.iter().any(|&j| !heads[j].filled) {
+            continue;
+        }
+        let mut avg = [0f32; 4];
+        for &j in &st.heads {
+            for (k, v) in guess[j].flags.iter().enumerate() {
+                avg[k] += v / st.heads.len() as f32;
+            }
+        }
+        let (fc, fp) = avg.iter().copied().enumerate().fold((0, 0f32), |a, (k, v)| if v > a.1 { (k, v) } else { a });
+        // nur bei großer Sicherheit: die klassische Zählung ist auf sauberen Vorlagen sehr verlässlich
+        let need = 0.9;
+        if fp >= need && fc as u8 != st.flags && std::env::var("OMR_NA_FLAGS").is_err() {
+            if dbg {
+                eprintln!("  Hals {:.0}: Fähnchen {} → {fc} ({fp:.2})", st.x, st.flags);
+            }
+            st.flags = fc as u8;
+        }
+    }
+    // 4. sicher kein Kopf: entfernen (und angezeigte Punkte daneben)
+    if keep.iter().any(|k| !k) {
+        let old = std::mem::take(heads);
+        *heads = reindex(old, &keep, stems);
+    }
+    // Punkte, die das Modell verworfen hat, nicht mehr anzeigen
+    overlay.retain(|s| {
+        s.kind != "augmentation-dot"
+            || heads.iter().any(|h| h.dot && s.x - h.x > 0.0 && s.x - h.x < 2.6 * il && (s.y + s.h / 2.0 - h.y).abs() < 1.0 * il)
+    });
+}
+
 fn reindex(heads: Vec<Head>, keep: &[bool], stems: &mut [Stem]) -> Vec<Head> {
     let mut map = vec![usize::MAX; heads.len()];
     let mut out = Vec::new();
