@@ -16,12 +16,13 @@ pub struct CategoryInfo {
 
 /// Reihenfolge = Reihenfolge in der Legende.
 pub const CATEGORIES: &[CategoryInfo] = &[
-    CategoryInfo { id: "notes", label: "Noten", color: "#2563eb" },
-    CategoryInfo { id: "stems", label: "Hälse, Fähnchen & Balken", color: "#0891b2" },
-    CategoryInfo { id: "rests", label: "Pausen", color: "#16a34a" },
-    CategoryInfo { id: "accidentals", label: "Vorzeichen & Tonart", color: "#db2777" },
-    CategoryInfo { id: "clefs", label: "Schlüssel", color: "#9333ea" },
-    CategoryInfo { id: "time", label: "Taktart", color: "#c026d3" },
+    // Noten und Pausen dunkelblau, Vorzeichen hellblau, Schlüssel/Taktart violett, Taktstriche orange
+    CategoryInfo { id: "notes", label: "Noten", color: "#1e40af" },
+    CategoryInfo { id: "stems", label: "Hälse, Fähnchen & Balken", color: "#1e3a8a" },
+    CategoryInfo { id: "rests", label: "Pausen", color: "#1e40af" },
+    CategoryInfo { id: "accidentals", label: "Vorzeichen & Tonart", color: "#0ea5e9" },
+    CategoryInfo { id: "clefs", label: "Schlüssel", color: "#7c3aed" },
+    CategoryInfo { id: "time", label: "Taktart", color: "#7c3aed" },
     CategoryInfo { id: "barlines", label: "Taktstriche & Klammern", color: "#ea580c" },
     CategoryInfo { id: "dots", label: "Punkte & Artikulation", color: "#ca8a04" },
     CategoryInfo { id: "expression", label: "Dynamik & Bögen", color: "#dc2626" },

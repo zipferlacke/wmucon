@@ -703,17 +703,20 @@
         fill-opacity: 0.18;
       }
     }
+    /* Takte: nur der Taktstrich (orange); stimmt etwas nicht, orange hinterlegt */
     & .measure {
-      fill-opacity: 0.1;
-      stroke-width: 1;
-      vector-effect: non-scaling-stroke;
+      fill: transparent;
+      stroke: none;
 
-      &.agree { fill: var(--clr-agree); stroke: var(--clr-agree); }
-      &.partial { fill: var(--clr-partial); stroke: var(--clr-partial); fill-opacity: 0.16; }
-      &.differ { fill: var(--clr-differ); stroke: var(--clr-differ); fill-opacity: 0.18; }
-      &.unconfirmed { fill: var(--clr-unconfirmed); stroke: var(--clr-unconfirmed); fill-opacity: 0.16; }
-      &.unknown { fill: none; stroke: #94a3b8; stroke-dasharray: 6 4; }
-      &.abnormal { stroke: var(--clr-differ); stroke-width: 2; }
+      &.partial,
+      &.differ,
+      &.abnormal { fill: #f97316; fill-opacity: 0.12; }
+    }
+    & .measure-bar {
+      stroke: #ea580c;
+      stroke-width: 2;
+      vector-effect: non-scaling-stroke;
+      pointer-events: none;
     }
     & .measure-label {
       pointer-events: none;
@@ -771,19 +774,19 @@
     & .g-notes {
       & .note {
         fill: transparent;
-        stroke: #2563eb;
+        stroke: #1e40af;
         stroke-width: 1.5;
         vector-effect: non-scaling-stroke;
         cursor: pointer;
 
-        &.is-rest { stroke: #7c3aed; }
+        &.is-rest { stroke: #1e40af; }
         &.is-fixed { stroke: #16a34a; }
         &.is-bad { stroke: var(--_danger); fill: rgb(220 38 38 / 0.08); }
         &:hover { fill: rgb(37 99 235 / 0.12); }
       }
       & .note-label {
         font-family: "Bravura WMucon";
-        fill: #2563eb;
+        fill: #1e40af;
         text-anchor: middle;
         pointer-events: none;
         paint-order: stroke;
@@ -867,6 +870,9 @@
     & p {
       margin: 0.15rem 0.3rem;
     }
+    & button[hidden] {
+      display: none;
+    }
     & button {
       display: inline-flex;
       align-items: center;
@@ -934,6 +940,32 @@
       border-top: 1px solid var(--_border);
       padding-top: 0.25rem;
       font-size: 0.9rem;
+    }
+  }
+
+  .region-menu {
+    & .menu-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding-left: 0.3rem;
+    }
+    &.is-check .menu-head b { color: var(--_danger); }
+    & .region-auto {
+      display: grid;
+      gap: 0.1rem;
+
+      &[hidden] { display: none; }
+      & .smufl { font-size: 1.5rem; min-width: 2rem; text-align: center; transform: translateY(0.12em); }
+    }
+    & .region-palette {
+      & summary { cursor: pointer; padding: 0.2rem 0.3rem; color: var(--_muted); }
+    }
+    & .region-staff {
+      display: grid;
+
+      &[hidden] { display: none; }
     }
   }
 
@@ -1155,9 +1187,9 @@
 /* „Bitte prüfen“: betroffener Takt violett, vermutete Fehlerstelle rot */
 .ov {
   & .check-area {
-    fill: #7c3aed;
-    fill-opacity: 0.1;
-    stroke: #7c3aed;
+    fill: #f97316;
+    fill-opacity: 0.12;
+    stroke: #ea580c;
     stroke-opacity: 0.6;
     stroke-width: 1.5;
     vector-effect: non-scaling-stroke;

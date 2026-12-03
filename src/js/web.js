@@ -161,6 +161,8 @@ export async function invoke(cmd, args = {}) {
     }
     case 'recheck_region':
       return call('recheck', { page: args.page, region: args.region, hint: args.hint });
+    case 'classify_region':
+      return call('classifyRegion', { page: args.page, region: args.region });
     case 'undo_redo':
       return call('undoRedo', { redo: args.redo });
     case 'cancel_analysis':

@@ -166,6 +166,14 @@ impl Session {
         serde_json::to_string(&r).map_err(js_err)
     }
 
+    /// „Was ist in diesem Rechteck?“ – JSON-Liste [Klasse, Wahrscheinlichkeit].
+    #[wasm_bindgen(js_name = classifyRegion)]
+    pub fn classify_region(&self, page: usize, x: f64, y: f64, w: f64, h: f64) -> Result<String, JsError> {
+        let st = self.pages.get(page).and_then(|p| p.as_ref()).ok_or_else(|| js_err("Seite gibt es nicht"))?;
+        let img = self.images[page].as_ref().ok_or_else(|| js_err("Seitenbild fehlt"))?;
+        serde_json::to_string(&session::classify_region(st, img, Region { x, y, w, h })).map_err(js_err)
+    }
+
     /// Letzte Korrektur zurücknehmen (`redo = false`) bzw. wiederholen; leer, wenn nichts da ist.
     #[wasm_bindgen(js_name = undoRedo)]
     pub fn undo_redo(&mut self, redo: bool) -> Result<String, JsError> {

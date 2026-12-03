@@ -458,3 +458,68 @@ pub fn make_report(pages: &[PageState]) -> Report {
     report
 }
 
+
+/// „Was ist in diesem Rechteck?“ – Zeichen-Klassifikator und Notenmodell im Maßstab der nächsten
+/// Notenzeile an einigen Stellen im Rechteck. Liefert die wahrscheinlichsten Deutungen (Klasse,
+/// Wahrscheinlichkeit), beste zuerst. Notenköpfe kommen als `note_quarter`, `note_half_dot` usw.
+pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec<(String, f32)> {
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let Some(k) = (0..st.staves.len()).min_by(|&a, &b| {
+        let d = |s: &Staff| ((s.top + s.bottom) / 2.0 - cy).abs();
+        d(&st.staves[a]).total_cmp(&d(&st.staves[b]))
+    }) else {
+        return vec![];
+    };
+    let s = &st.staves[k];
+    let il = (crate::raster::line_y(s, 4, cx) - crate::raster::line_y(s, 0, cx)) / 4.0;
+    // einige Stellen im Rechteck (bei kleinen Rechtecken nur die Mitte)
+    let mut pos = vec![(cx, cy, il)];
+    for (dx, dy) in [(-0.3, 0.0), (0.3, 0.0), (0.0, -0.3), (0.0, 0.3)] {
+        let (x, y) = (cx + dx * r.w.min(2.0 * il), cy + dy * r.h.min(2.0 * il));
+        pos.push((x, y, il));
+    }
+    let mut best: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+    let mut add = |c: &str, p: f32| {
+        if c == "background" || c == "other" {
+            return;
+        }
+        let e = best.entry(c.to_string()).or_insert(0.0);
+        *e = e.max(p);
+    };
+    for g in crate::glyphs::classify_scaled(img, &pos) {
+        add(g.class, g.prob);
+        add(g.second, g.second_prob);
+    }
+    // Notenkopf? Dann mit Notenwert aus dem Notenmodell
+    let bottom = crate::raster::line_y(s, 4, cx);
+    let half = il / 2.0;
+    let mut hp: Vec<(f64, f64, f64)> = Vec::new();
+    let steps = ((r.h / half).ceil() as i32).clamp(1, 12);
+    let s0 = ((bottom - (r.y + r.h)) / half).ceil() as i32;
+    for sp in s0..s0 + steps {
+        hp.push((cx, bottom - sp as f64 * half, il));
+    }
+    for g in crate::notes::classify(img, &hp) {
+        let (kc, kp) = g.head_class();
+        if kc == 0 || kp < 0.5 {
+            continue;
+        }
+        let (fc, _) = g.flag_count();
+        let (dc, _) = g.dot_count();
+        let (sc, _) = g.stem_class();
+        let base = match (kc, sc, fc) {
+            (3, _, _) => "whole",
+            (4, _, _) => "breve",
+            (2, _, _) => "half",
+            (1, 0, _) => "quarter",
+            (1, _, 0) => "quarter",
+            (1, _, 1) => "eighth",
+            _ => "sixteenth",
+        };
+        add(&format!("note_{base}{}", if dc > 0 { "_dot" } else { "" }), kp);
+    }
+    let mut out: Vec<(String, f32)> = best.into_iter().filter(|(_, p)| *p >= 0.2).collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    out.truncate(4);
+    out
+}

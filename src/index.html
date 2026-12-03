@@ -161,10 +161,18 @@
       </div>
       <div class="tooltip" id="tooltip" hidden></div>
       <div class="region-menu card" id="region-menu" hidden>
+        <header class="menu-head">
+          <b id="region-title"></b>
+          <button type="button" class="btn-ghost icon-only" data-hint="cancel" data-fallback="×" data-i18n-title="region.cancel"><span class="msr" aria-hidden="true">close</span></button>
+        </header>
+        <!-- Prüfstelle: was ist los, was passt vermutlich -->
         <p class="small region-issue" id="region-issue" hidden></p>
         <div class="region-suggest" id="region-suggest" hidden></div>
-        <p class="small muted" data-i18n="region.question">Was ist in diesem Bereich?</p>
-        <div class="glyph-row">
+        <!-- selbst markiertes Rechteck: was das Programm darin erkennt -->
+        <div class="region-auto" id="region-auto" hidden></div>
+        <details class="region-palette" id="region-palette">
+          <summary class="small" data-i18n="region.pick">Zeichen selbst wählen</summary>
+          <div class="glyph-row">
           <span class="row-label" data-i18n="region.note"></span>
           <button type="button" data-hint="noteWhole" data-i18n-title="region.noteWhole"><span class="smufl">&#xE1D2;</span></button>
           <button type="button" data-hint="noteHalf" data-i18n-title="region.noteHalf"><span class="smufl">&#xE1D3;</span></button>
@@ -191,12 +199,15 @@
           <button type="button" data-hint="natural" data-i18n-title="region.acc"><span class="smufl">&#xE261;</span></button>
           <button type="button" data-hint="barline" data-i18n-title="region.barline"><span class="bar-glyph" aria-hidden="true"></span></button>
         </div>
+        </details>
         <div class="menu-actions">
-          <button type="button" data-hint="erase"><span class="msr" aria-hidden="true">ink_eraser</span><span data-i18n="region.erase"></span></button>
-          <button type="button" data-hint="staff"><span class="msr" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
-          <button type="button" data-hint="nothing"><span class="msr" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
-          <button type="button" data-hint="ok" id="region-ok" hidden><span class="msr" aria-hidden="true">check</span><span data-i18n="region.ok"></span></button>
-          <button type="button" data-hint="cancel" class="muted"><span class="msr" aria-hidden="true">close</span><span data-i18n="region.cancel">Abbrechen</span></button>
+          <button type="button" data-hint="mark" id="region-mark" hidden><span class="msr" aria-hidden="true">select</span><span data-i18n="region.mark"></span></button>
+          <button type="button" data-hint="ok" id="region-ok" hidden><span class="msr" aria-hidden="true">visibility_off</span><span data-i18n="region.ok"></span></button>
+          <div class="region-staff" id="region-staff">
+            <button type="button" data-hint="erase"><span class="msr" aria-hidden="true">ink_eraser</span><span data-i18n="region.erase"></span></button>
+            <button type="button" data-hint="staff"><span class="msr" aria-hidden="true">format_line_spacing</span><span data-i18n="region.staff"></span></button>
+            <button type="button" data-hint="nothing"><span class="msr" aria-hidden="true">block</span><span data-i18n="region.nothing"></span></button>
+          </div>
         </div>
       </div>
 

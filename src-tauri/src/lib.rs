@@ -221,6 +221,23 @@ async fn recheck_region(
     .map_err(|e| e.to_string())?
 }
 
+/// „Was ist in diesem Rechteck?“ – wahrscheinlichste Zeichen (Klasse, Wahrscheinlichkeit).
+#[tauri::command]
+async fn classify_region(app: AppHandle, job_id: String, page: usize, region: Region) -> Result<Vec<(String, f32)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let jobs = state.jobs.lock().unwrap();
+        let job = jobs
+            .get(&job_id)
+            .ok_or(i18n::tr("Unbekannter Durchlauf – bitte Datei erneut erkennen lassen.", "Unknown run – please recognize the file again."))?;
+        let st = job.pages.get(page).ok_or(i18n::tr("Seite gibt es nicht", "Page does not exist"))?;
+        let img = image::open(&job.images[page]).map_err(|e| e.to_string())?.to_luma8();
+        Ok(omr_engine::session::classify_region(st, &img, region))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Strg+Z / Strg+Umschalt+Z: letzte Korrektur zurücknehmen bzw. wiederholen.
 #[tauri::command]
 fn undo_redo(state: State<AppState>, job_id: String, redo: bool) -> Result<Option<RecheckResult>, String> {
@@ -333,6 +350,7 @@ pub fn run() {
             analyze,
             recheck_region,
             undo_redo,
+            classify_region,
             export_musicxml,
             open_in_musescore,
             model_status,

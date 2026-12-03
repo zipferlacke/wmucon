@@ -516,17 +516,76 @@ function setRegionMode(on) {
 function showRegionMenu(region, at, check = null) {
   pendingRegion = region;
   pendingCheck = check;
+  const m = $('#region-menu');
+  // zwei Arten: Prüfstelle (rot) oder selbst gezogenes Rechteck
+  m.classList.toggle('is-check', !!check);
+  $('#region-title').textContent = check ? t('check.title') : t('region.title');
   const issue = $('#region-issue');
   issue.hidden = !check;
-  issue.innerHTML = check ? checkText(check).replace(/<br><span class="muted">.*<\/span>$/, '') : '';
+  issue.innerHTML = check ? checkText(check).replace(/^<b>[^<]*<\/b><br>/, '').replace(/<br><span class="muted">.*<\/span>$/, '') : '';
   $('#region-ok').hidden = !check;
-  $('#region-ok').querySelector('[data-i18n]').textContent = t(check?.kind === 'unknown' || check?.kind === 'ink' ? 'check.irrelevant' : 'region.ok');
+  $('#region-mark').hidden = !check;
+  $('#region-staff').hidden = !!check;
+  $('#region-ok').querySelector('[data-i18n]').textContent = t(['unknown', 'ink'].includes(check?.kind) ? 'check.irrelevant' : 'region.ok');
   renderSuggestions(check);
-  const m = $('#region-menu');
+  // Zeichenauswahl: im Prüf-Dialog eingeklappt, beim eigenen Rechteck offen, solange nichts erkannt ist
+  $('#region-palette').open = false;
+  const auto = $('#region-auto');
+  auto.hidden = true;
+  auto.innerHTML = '';
+  if (!check) autoRecognize(region);
   m.hidden = false;
+  placeMenu(m, at);
+}
+
+function placeMenu(m, at) {
   const r = m.getBoundingClientRect();
-  m.style.left = `${Math.min(at.x + 8, window.innerWidth - r.width - 8)}px`;
-  m.style.top = `${Math.min(at.y + 8, window.innerHeight - r.height - 8)}px`;
+  m.style.left = `${Math.max(8, Math.min(at.x + 8, window.innerWidth - r.width - 8))}px`;
+  m.style.top = `${Math.max(8, Math.min(at.y + 8, window.innerHeight - r.height - 8))}px`;
+}
+
+// Erkannte Klasse → Korrektur (Hinweis an die Erkennung) und Zeichen zum Anzeigen
+const CLASS_HINT = {
+  sharp: ['sharp', '\uE262'], flat: ['flat', '\uE260'], natural: ['natural', '\uE261'],
+  rest_whole: ['restWhole', '\uE4E3'], rest_half: ['restHalf', '\uE4E4'], rest_quarter: ['restQuarter', '\uE4E5'],
+  rest_8: ['restEighth', '\uE4E6'], rest_16: ['restSixteenth', '\uE4E7'], dot: ['dot', '\uE1E7'],
+  head_filled: ['head', '\uE0A4'], head_half: ['hollow', '\uE0A3'], head_whole: ['noteWhole', '\uE1D2'], head_breve: ['breve', '\uE1D0'],
+  note_whole: ['noteWhole', '\uE1D2'], note_half: ['noteHalf', '\uE1D3'], note_quarter: ['noteQuarter', '\uE1D5'],
+  note_eighth: ['noteEighth', '\uE1D7'], note_sixteenth: ['noteSixteenth', '\uE1D9'], note_breve: ['breve', '\uE1D0'],
+};
+
+/** Rechteck selbst gezogen: erkennen lassen, was darin ist, und die passende Korrektur anbieten. */
+async function autoRecognize(region) {
+  const box = $('#region-auto');
+  box.hidden = false;
+  box.innerHTML = `<p class="small muted">${t('region.recognizing')}</p>`;
+  let res = [];
+  try {
+    res = (await api.classifyRegion(state.result.jobId, state.pageIndex, region)) ?? [];
+  } catch {
+    res = [];
+  }
+  if (pendingRegion !== region) return; // Dialog inzwischen zu
+  const items = [];
+  for (const [cls, p] of res) {
+    const dotted = cls.endsWith('_dot');
+    const base = dotted ? cls.slice(0, -4) : cls;
+    const h = CLASS_HINT[base];
+    if (!h) continue;
+    const name = base.startsWith('note_')
+      ? (dotted ? t('value.dotted') : '') + t(`value.${{ note_sixteenth: '16th' }[base] ?? base.slice(5)}`)
+      : t(`guess.${base}`);
+    items.push(
+      `<button type="button" data-auto="${h[0]}" data-dot="${dotted ? 1 : 0}"><span class="smufl">${h[1]}${dotted ? ' \uE1E7' : ''}</span><span>${t('region.recognized', { what: name, p: Math.round(p * 100) })}</span></button>`,
+    );
+  }
+  if (items.length) {
+    box.innerHTML = `<p class="small muted">${t('region.apply')}</p>${items.slice(0, 3).join('')}`;
+  } else {
+    box.innerHTML = `<p class="small muted">${t('region.nothingRecognized')}</p>`;
+    $('#region-palette').open = true;
+  }
+  placeMenu($('#region-menu'), { x: parseFloat($('#region-menu').style.left) - 8, y: parseFloat($('#region-menu').style.top) - 8 });
 }
 
 function hideRegionMenu() {
@@ -596,6 +655,15 @@ async function onSuggestion(e) {
 }
 
 async function onRegionChoice(e) {
+  const a = e.target.closest('[data-auto]');
+  if (a && pendingRegion) {
+    const region = pendingRegion;
+    const dot = a.dataset.dot === '1';
+    $('#region-menu').hidden = true;
+    await applyHint(region, a.dataset.auto);
+    if (dot) await applyHint(region, 'dot');
+    return;
+  }
   const b = e.target.closest('[data-hint]');
   if (!b || !pendingRegion) return;
   const hint = b.dataset.hint;
@@ -603,6 +671,12 @@ async function onRegionChoice(e) {
   const check = pendingCheck;
   $('#region-menu').hidden = true;
   if (hint === 'cancel') return hideRegionMenu();
+  if (hint === 'mark') {
+    // Prüfstelle: selbst ein Rechteck eng um das Zeichen ziehen – dann wird es gezielt erkannt
+    hideRegionMenu();
+    setRegionMode(true);
+    return;
+  }
   if (hint === 'ok') {
     if (check) dismissed.add(checkKey(state.pageIndex, check));
     hideRegionMenu();

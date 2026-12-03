@@ -16,7 +16,10 @@
                 "Balkenstücke und Punkte, die zu einer erkannten Note gehören, gelten nicht mehr als unbekannt; der Kasten umfasst die ganze Note mit Punkt und Fähnchen.",
                 "Vorzeichen direkt vor Noten werden gezielt im Maßstab der jeweiligen Notenzeile gesucht.",
                 "Fortschritt beim Erkennen: Balken bewegt sich je Schritt (Notenlinien, KI, Texte, Zeichen), dazu Text und geschätzte Restzeit (lernt die Geschwindigkeit des Rechners).",
-                "Seiten-Knopf oben wird nicht mehr abgeschnitten."
+                "Seiten-Knopf oben wird nicht mehr abgeschnitten.",
+                "Neue Farben: Noten und Pausen dunkelblau, Vorzeichen hellblau, Schlüssel und Taktart violett, Taktstriche und Klammern orange. Takte sind nur noch als Taktstrich zu sehen; stimmt etwas nicht, ist der Takt orange hinterlegt.",
+                "Dialoge mit ✕ oben rechts. „Bitte prüfen“ zeigt nur noch passende Vorschläge, „Nicht relevant“ und „Zeichen selbst markieren“.",
+                "Selbst gezogenes Rechteck wird erkannt (z. B. „♯ (91 %)“) – ein Klick übernimmt es für die Note daneben; die Zeichenauswahl gibt es weiterhin zum Aufklappen."
             ]
         },
         {
