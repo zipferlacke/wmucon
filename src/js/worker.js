@@ -89,6 +89,12 @@ const handlers = {
   recheck({ page, region, hint }) {
     return JSON.parse(session.recheck(page, region.x, region.y, region.w, region.h, hint));
   },
+  classifyRegion({ page, region }) {
+    return JSON.parse(session.classifyRegion(page, region.x, region.y, region.w, region.h));
+  },
+  undoRedo({ redo }) {
+    return JSON.parse(session.undoRedo(redo));
+  },
   musicxml({ verses } = {}) {
     return session?.musicxml(verses ?? 'auto') ?? null;
   },

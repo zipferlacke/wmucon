@@ -148,6 +148,8 @@ pub enum Hint {
     PitchDown,
     /// Vorzeichen der Note im Bereich entfernen
     AccNone,
+    /// „Nicht relevant“: hier nichts melden (unbekannte Zeichen, unerklärte Tinte, Taktprüfung)
+    Ignore,
 }
 
 impl Hint {

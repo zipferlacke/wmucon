@@ -75,6 +75,7 @@ export class Viewer {
     for (const m of page.measures) {
       const cls = ['measure', m.status, m.abnormal ? 'abnormal' : ''].join(' ');
       parts.push(`<rect class="${cls}" data-m="${m.index}" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`);
+      parts.push(`<line class="measure-bar" x1="${m.x + m.w}" y1="${m.y}" x2="${m.x + m.w}" y2="${m.y + m.h}"/>`);
       if (m.number) parts.push(`<text class="measure-label" x="${m.x + 4}" y="${m.y + 20}">${escapeXml(m.number)}</text>`);
     }
     parts.push('</g>');
@@ -106,7 +107,7 @@ export class Viewer {
     const order = page.symbols
       .map((s, i) => i)
       .filter((i) => page.symbols[i].w > 0 && page.symbols[i].h > 0)
-      .filter((i) => !(wholeNotes && ['head', 'stem'].includes(page.symbols[i].kind)))
+      .filter((i) => !(wholeNotes && ['head', 'stem', 'flag', 'beam', 'augmentation-dot'].includes(page.symbols[i].kind)))
       .sort((a, b) => page.symbols[b].w * page.symbols[b].h - page.symbols[a].w * page.symbols[a].h);
     parts.push('<g class="g-symbols">');
     for (const i of order) {

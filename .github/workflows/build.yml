@@ -180,6 +180,21 @@ jobs:
 
       - uses: ./.github/actions/wuefl-libs
 
+      # Version aus dem Tag in die App (sonst meldet sich das Flatpak intern als 0.1.0) und – falls der
+      # Eintrag in der Metainfo fehlt – auch dort, damit Softwareverwaltungen die richtige Version zeigen
+      - name: Version aus dem Tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          sed -i -E '0,/"version": *"[^"]*"/s//"version": "'"$V"'"/' src-tauri/tauri.conf.json
+          grep -q "\"version\": \"$V\"" src-tauri/tauri.conf.json
+          M=flatpak/de.wuefl.wmucon.metainfo.xml
+          if ! grep -q "<release version=\"$V\"" "$M"; then
+            sed -i "s|<releases>|<releases>\n    <release version=\"$V\" date=\"$(date -u +%Y-%m-%d)\"/>|" "$M"
+          fi
+          grep -n "release version=\"$V\"" "$M"
+
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: wmucon-${{ matrix.arch }}.flatpak

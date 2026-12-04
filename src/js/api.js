@@ -38,6 +38,10 @@ export const api = {
   startupFile: () => (isTauri ? call('startup_file') : Promise.resolve(null)),
   cancel: () => call('cancel_analysis'),
   recheckRegion: (jobId, page, region, hint) => call('recheck_region', { jobId, page, region, hint }),
+  /** Letzte Korrektur zurücknehmen (`redo` = false) bzw. wiederholen; `null`, wenn nichts da ist. */
+  undoRedo: (jobId, redo) => call('undo_redo', { jobId, redo }),
+  /** Wahrscheinlichste Zeichen im Rechteck: [[Klasse, Wahrscheinlichkeit], …] */
+  classifyRegion: (jobId, page, region) => call('classify_region', { jobId, page, region }),
   exportMusicxml: (jobId, dest) => call('export_musicxml', { jobId, dest }),
   modelStatus: () => call('model_status'),
   systemLanguage: () => call('system_language'),

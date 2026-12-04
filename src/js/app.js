@@ -174,6 +174,16 @@ async function init() {
     if (document.body.dataset.view !== 'viewer' || e.target.closest('input, textarea, dialog')) return;
     if (e.key === 'r' || e.key === 'R') setRegionMode(!viewer.regionMode);
     if (e.key === 'n' || e.key === 'N') gotoCheck(e.shiftKey ? -1 : 1);
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
+      e.preventDefault();
+      undoRedo(e.shiftKey);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
+      e.preventDefault();
+      undoRedo(true);
+      return;
+    }
     if (e.key === '+' || e.key === '=') lastPane().zoomBy(1.25);
     if (e.key === '-') lastPane().zoomBy(1 / 1.25);
     if (e.key === 'Escape') viewer.cancelPick();
@@ -185,6 +195,8 @@ async function init() {
   $('#region-menu').addEventListener('click', onRegionChoice);
   $('#note-menu').addEventListener('click', onNoteChoice);
   $('#btn-result').addEventListener('click', () => setResultView(!resultOn()));
+  $('#btn-undo').addEventListener('click', () => undoRedo(false));
+  $('#btn-redo').addEventListener('click', () => undoRedo(true));
   // Seitenleiste ein-/ausblenden (wird gemerkt)
   const setSidebar = (on) => {
     $('.view-viewer').classList.toggle('no-sidebar', !on);
@@ -241,8 +253,18 @@ async function startAnalysis(path) {
   $('#progress-log').textContent = '';
   const bar = $('#progress-bar');
   bar.removeAttribute('value');
+  eta = { start: performance.now(), t0: null, p0: 0, pages: null, smooth: null };
+  $('#progress-eta').textContent = '';
   try {
     const result = await api.analyze(path);
+    // gemessene Zeit je Seite merken (Schätzung beim nächsten Mal, passend zu diesem Rechner)
+    if (eta.t0 != null && result?.report?.pages?.length) {
+      const per = (performance.now() - eta.t0) / 1000 / result.report.pages.length;
+      try {
+        const old = Number(localStorage.getItem('wmucon.secsPerPage')) || per;
+        localStorage.setItem('wmucon.secsPerPage', String(0.6 * per + 0.4 * old));
+      } catch {}
+    }
     showResult(result);
   } catch (e) {
     setView('start');
@@ -252,9 +274,58 @@ async function startAnalysis(path) {
 
 const LOG_LIMIT = 400;
 let logLines = [];
+let eta = null;
+
+/** Restzeit: aus dem bisherigen Tempo, am Anfang gestützt auf die gemerkte Zeit je Seite. */
+function updateEta(p) {
+  if (!eta || p.percent == null) return;
+  const now = performance.now();
+  if (p.stage === 'analyze' && eta.t0 == null) {
+    eta.t0 = now;
+    eta.p0 = p.percent;
+  }
+  const m = p.stage === 'analyze' && eta.pages == null && /(\d+)/.exec(p.message ?? '');
+  if (m) eta.pages = Number(m[1]);
+  const fmt = (s) => {
+    s = Math.max(1, Math.round(s));
+    return s < 60 ? t('progress.secs', { n: s }) : t('progress.mins', { m: Math.floor(s / 60), s: String(s % 60).padStart(2, '0') });
+  };
+  const el = $('#progress-eta');
+  const elapsed = (now - eta.start) / 1000;
+  if (eta.t0 == null) {
+    el.textContent = t('progress.elapsed', { e: fmt(elapsed) });
+    return;
+  }
+  const done = p.percent - eta.p0;
+  const left = 0.95 - p.percent;
+  let prior = null;
+  try {
+    const per = Number(localStorage.getItem('wmucon.secsPerPage'));
+    if (per && eta.pages) prior = Math.max(0, per * eta.pages - (now - eta.t0) / 1000);
+  } catch {}
+  let rate = null;
+  if (done > 0.02 && now - eta.t0 > 2000) rate = ((now - eta.t0) / 1000 / done) * left;
+  const w = Math.min(1, done / 0.3);
+  let est = rate != null && prior != null ? w * rate + (1 - w) * prior : (rate ?? prior);
+  if (est == null) {
+    el.textContent = t('progress.estimating', { e: fmt(elapsed) });
+    return;
+  }
+  eta.smooth = eta.smooth == null ? est : 0.7 * eta.smooth + 0.3 * est;
+  el.textContent = t('progress.eta', { r: fmt(eta.smooth), e: fmt(elapsed) });
+}
+// Restzeit auch zwischen den Meldungen weiterzählen
+setInterval(() => {
+  if (document.body.dataset.view === 'progress' && eta?.last) updateEta(eta.last);
+}, 1000);
+
 function handleProgress(p) {
   if (p.percent != null) $('#progress-bar').value = p.percent;
   if (p.message) $('#progress-stage').textContent = p.message;
+  if (eta) {
+    if (p.percent != null) eta.last = p;
+    updateEta(p);
+  }
   const line = p.log ?? (p.message ? `» ${p.message}` : null);
   if (line) {
     logLines.push(line);
@@ -268,6 +339,7 @@ function handleProgress(p) {
 // ====================================================================== Ergebnis
 function showResult(result) {
   state.result = result;
+  setHistory(null);
   logLines = [];
   setView('viewer');
   document.title = `WMucon – ${result.inputName}`;
@@ -444,17 +516,76 @@ function setRegionMode(on) {
 function showRegionMenu(region, at, check = null) {
   pendingRegion = region;
   pendingCheck = check;
+  const m = $('#region-menu');
+  // zwei Arten: Prüfstelle (rot) oder selbst gezogenes Rechteck
+  m.classList.toggle('is-check', !!check);
+  $('#region-title').textContent = check ? t('check.title') : t('region.title');
   const issue = $('#region-issue');
   issue.hidden = !check;
-  issue.innerHTML = check ? checkText(check).replace(/<br><span class="muted">.*<\/span>$/, '') : '';
+  issue.innerHTML = check ? checkText(check).replace(/^<b>[^<]*<\/b><br>/, '').replace(/<br><span class="muted">.*<\/span>$/, '') : '';
   $('#region-ok').hidden = !check;
-  $('#region-ok').querySelector('[data-i18n]').textContent = t(check?.kind === 'unknown' || check?.kind === 'ink' ? 'check.irrelevant' : 'region.ok');
+  $('#region-mark').hidden = !check;
+  $('#region-staff').hidden = !!check;
+  $('#region-ok').querySelector('[data-i18n]').textContent = t(['unknown', 'ink'].includes(check?.kind) ? 'check.irrelevant' : 'region.ok');
   renderSuggestions(check);
-  const m = $('#region-menu');
+  // Zeichenauswahl: im Prüf-Dialog eingeklappt, beim eigenen Rechteck offen, solange nichts erkannt ist
+  $('#region-palette').open = false;
+  const auto = $('#region-auto');
+  auto.hidden = true;
+  auto.innerHTML = '';
+  if (!check) autoRecognize(region);
   m.hidden = false;
+  placeMenu(m, at);
+}
+
+function placeMenu(m, at) {
   const r = m.getBoundingClientRect();
-  m.style.left = `${Math.min(at.x + 8, window.innerWidth - r.width - 8)}px`;
-  m.style.top = `${Math.min(at.y + 8, window.innerHeight - r.height - 8)}px`;
+  m.style.left = `${Math.max(8, Math.min(at.x + 8, window.innerWidth - r.width - 8))}px`;
+  m.style.top = `${Math.max(8, Math.min(at.y + 8, window.innerHeight - r.height - 8))}px`;
+}
+
+// Erkannte Klasse → Korrektur (Hinweis an die Erkennung) und Zeichen zum Anzeigen
+const CLASS_HINT = {
+  sharp: ['sharp', '\uE262'], flat: ['flat', '\uE260'], natural: ['natural', '\uE261'],
+  rest_whole: ['restWhole', '\uE4E3'], rest_half: ['restHalf', '\uE4E4'], rest_quarter: ['restQuarter', '\uE4E5'],
+  rest_8: ['restEighth', '\uE4E6'], rest_16: ['restSixteenth', '\uE4E7'], dot: ['dot', '\uE1E7'],
+  head_filled: ['head', '\uE0A4'], head_half: ['hollow', '\uE0A3'], head_whole: ['noteWhole', '\uE1D2'], head_breve: ['breve', '\uE1D0'],
+  note_whole: ['noteWhole', '\uE1D2'], note_half: ['noteHalf', '\uE1D3'], note_quarter: ['noteQuarter', '\uE1D5'],
+  note_eighth: ['noteEighth', '\uE1D7'], note_sixteenth: ['noteSixteenth', '\uE1D9'], note_breve: ['breve', '\uE1D0'],
+};
+
+/** Rechteck selbst gezogen: erkennen lassen, was darin ist, und die passende Korrektur anbieten. */
+async function autoRecognize(region) {
+  const box = $('#region-auto');
+  box.hidden = false;
+  box.innerHTML = `<p class="small muted">${t('region.recognizing')}</p>`;
+  let res = [];
+  try {
+    res = (await api.classifyRegion(state.result.jobId, state.pageIndex, region)) ?? [];
+  } catch {
+    res = [];
+  }
+  if (pendingRegion !== region) return; // Dialog inzwischen zu
+  const items = [];
+  for (const [cls, p] of res) {
+    const dotted = cls.endsWith('_dot');
+    const base = dotted ? cls.slice(0, -4) : cls;
+    const h = CLASS_HINT[base];
+    if (!h) continue;
+    const name = base.startsWith('note_')
+      ? (dotted ? t('value.dotted') : '') + t(`value.${{ note_sixteenth: '16th' }[base] ?? base.slice(5)}`)
+      : t(`guess.${base}`);
+    items.push(
+      `<button type="button" data-auto="${h[0]}" data-dot="${dotted ? 1 : 0}"><span class="smufl">${h[1]}${dotted ? ' \uE1E7' : ''}</span><span>${t('region.recognized', { what: name, p: Math.round(p * 100) })}</span></button>`,
+    );
+  }
+  if (items.length) {
+    box.innerHTML = `<p class="small muted">${t('region.apply')}</p>${items.slice(0, 3).join('')}`;
+  } else {
+    box.innerHTML = `<p class="small muted">${t('region.nothingRecognized')}</p>`;
+    $('#region-palette').open = true;
+  }
+  placeMenu($('#region-menu'), { x: parseFloat($('#region-menu').style.left) - 8, y: parseFloat($('#region-menu').style.top) - 8 });
 }
 
 function hideRegionMenu() {
@@ -524,6 +655,15 @@ async function onSuggestion(e) {
 }
 
 async function onRegionChoice(e) {
+  const a = e.target.closest('[data-auto]');
+  if (a && pendingRegion) {
+    const region = pendingRegion;
+    const dot = a.dataset.dot === '1';
+    $('#region-menu').hidden = true;
+    await applyHint(region, a.dataset.auto);
+    if (dot) await applyHint(region, 'dot');
+    return;
+  }
   const b = e.target.closest('[data-hint]');
   if (!b || !pendingRegion) return;
   const hint = b.dataset.hint;
@@ -531,11 +671,20 @@ async function onRegionChoice(e) {
   const check = pendingCheck;
   $('#region-menu').hidden = true;
   if (hint === 'cancel') return hideRegionMenu();
+  if (hint === 'mark') {
+    // Prüfstelle: selbst ein Rechteck eng um das Zeichen ziehen – dann wird es gezielt erkannt
+    hideRegionMenu();
+    setRegionMode(true);
+    return;
+  }
   if (hint === 'ok') {
     if (check) dismissed.add(checkKey(state.pageIndex, check));
     hideRegionMenu();
     applyDismissed();
     renderChecksNav();
+    // dauerhaft merken: auch nach einer neuen Erkennung dort nichts mehr melden (bei Takten der ganze Takt)
+    const a = check?.area && ['gap', 'overfull'].includes(check.kind) ? { x: check.area[0], y: check.area[1], w: check.area[2], h: check.area[3] } : region;
+    await applyHint(a, 'ignore');
     return;
   }
   await applyHint(region, hint);
@@ -547,6 +696,7 @@ async function applyHint(region, hint) {
   try {
     const res = await api.recheckRegion(state.result.jobId, state.pageIndex, region, hint);
     state.result.report = res.report;
+    setHistory(res);
     const page = res.report.pages[state.pageIndex];
     const fresh = page.staves
       .map((s, k) => (before.includes(`${Math.round(s.top)}:${Math.round(s.left)}`) ? -1 : k))
@@ -575,6 +725,36 @@ async function applyHint(region, hint) {
     hideRegionMenu();
   }
 }
+
+// ====================================================================== Rückgängig / Wiederholen
+function setHistory(res) {
+  $('#btn-undo').disabled = !res?.canUndo;
+  $('#btn-redo').disabled = !res?.canRedo;
+}
+
+/** Strg+Z (redo = false) bzw. Strg+Umschalt+Z / Strg+Y (redo = true). */
+async function undoRedo(redo) {
+  if (!state.result || busyHistory) return;
+  busyHistory = true;
+  try {
+    const res = await api.undoRedo(state.result.jobId, redo);
+    if (!res) {
+      notify(t(redo ? 'history.nothingRedo' : 'history.nothingUndo'), 'info', 2500);
+      return;
+    }
+    state.result.report = res.report;
+    setHistory(res);
+    renderSummary();
+    renderPageTabs();
+    showPage(res.page, { keepView: res.page === state.pageIndex });
+    notify(t(redo ? 'history.redone' : 'history.undone'), 'success', 2000);
+  } catch (err) {
+    notify(String(err), 'error', 8000);
+  } finally {
+    busyHistory = false;
+  }
+}
+let busyHistory = false;
 
 // ====================================================================== Note bearbeiten
 let noteSel = null; // { n, i, head, at }

@@ -124,12 +124,18 @@ pub(crate) fn crop_window(img: &GrayImage, cx: f64, cy: f64, il: f64, ww: usize,
 
 /// Klassifiziert Ausschnitte um die gegebenen Mittelpunkte. Leer, wenn kein Modell geladen ist.
 pub fn classify(img: &GrayImage, il: f64, centers: &[(f64, f64)]) -> Vec<Glyph> {
+    let c: Vec<(f64, f64, f64)> = centers.iter().map(|&(x, y)| (x, y, il)).collect();
+    classify_scaled(img, &c)
+}
+
+/// Wie [`classify`], mit eigenem Linienabstand je Stelle (Notenzeilen verschiedener Größe).
+pub fn classify_scaled(img: &GrayImage, centers: &[(f64, f64, f64)]) -> Vec<Glyph> {
     let Some(m) = model() else { return vec![] };
     let mut out = Vec::with_capacity(centers.len());
     for chunk in centers.chunks(128) {
         let mut input = NdTensor::<f32, 4>::zeros([chunk.len(), 1, H, W]);
         let dump = std::env::var("OMR_GLYPH_DUMP").ok();
-        for (i, &(cx, cy)) in chunk.iter().enumerate() {
+        for (i, &(cx, cy, il)) in chunk.iter().enumerate() {
             let c = crop(img, cx, cy, il);
             if let Some(dir) = &dump {
                 let im = GrayImage::from_fn(W as u32, H as u32, |x, y| image::Luma([(c[y as usize * W + x as usize] * 255.0) as u8]));
