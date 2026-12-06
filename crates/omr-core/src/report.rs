@@ -91,6 +91,8 @@ pub struct NoteView {
     /// Notenzeile (0-basiert) und Takt auf der Seite (0-basiert)
     pub staff: usize,
     pub measure: usize,
+    /// Nummer des Ereignisses im Takt dieser Zeile (Kennung `n{Seite}-{Takt}-{Zeile}-{ev}` im MusicXML)
+    pub ev: usize,
     pub x: f64,
     /// je Ton: Höhe im Bild, Stufe über der untersten Linie (0 = Linie, 1 = Zwischenraum …),
     /// Name (z. B. `F♯4`), anzuzeigendes Vorzeichen (−2 … 2, `None` = keins)

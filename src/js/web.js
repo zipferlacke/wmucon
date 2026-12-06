@@ -172,6 +172,8 @@ export async function invoke(cmd, args = {}) {
       for (const p of pending.values()) p.reject(new Error(t('web.cancelled')));
       pending.clear();
       return null;
+    case 'musicxml_text':
+      return call('musicxml', { verses: loadSettings().verseLayout ?? 'auto' });
     case 'export_musicxml': {
       const name = args.dest ?? `${inputName.replace(/\.[^.]+$/, '')}.musicxml`;
       download(await musicxmlBlob(), name);

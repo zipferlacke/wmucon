@@ -43,6 +43,8 @@ export const api = {
   /** Wahrscheinlichste Zeichen im Rechteck: [[Klasse, Wahrscheinlichkeit], …] */
   classifyRegion: (jobId, page, region) => call('classify_region', { jobId, page, region }),
   exportMusicxml: (jobId, dest) => call('export_musicxml', { jobId, dest }),
+  /** Aktuelles MusicXML als Text (Ergebnis-Ansicht) */
+  musicxmlText: (jobId) => call('musicxml_text', { jobId }),
   modelStatus: () => call('model_status'),
   systemLanguage: () => call('system_language'),
   openInMusescore: (jobId) => call('open_in_musescore', { jobId }),

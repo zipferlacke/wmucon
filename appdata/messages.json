@@ -7,6 +7,17 @@
 
     "changelog":[
         {
+            "date":"2026-12-06",
+            "version":"0.0.8",
+            "changes":[
+                "Ergebnis-Reiter neu: die erkannten Noten werden jetzt wie in MuseScore gesetzt (mit Verovio) – Hälse je Stimme, Balken, Bögen, Liedtext und Strophen; Titel, Komponist und Fußnoten stehen an ihrer Stelle wie im Original. Noten bleiben anklickbar.",
+                "Prüf-Markierungen (orange Takte, rote Stellen) auch im Ergebnis; mit dem Augen-Knopf oder der Taste M links und rechts ein- und ausblenden.",
+                "Breite von Original und Ergebnis mit dem Trenner in der Mitte verschiebbar (Doppelklick = Hälfte).",
+                "Fortschritt beim Erkennen: Liste aller Schritte je Seite (Notenlinien, KI, Texte, Noten) mit Prozent – fertige schwarz, kommende grau; der Balken läuft gleichmäßig weiter, die Restzeit zählt ruhig herunter und lernt die Dauer jedes Schritts auf diesem Rechner.",
+                "MusicXML enthält jetzt Balken (Achtel und kürzer je Zählzeit gruppiert)."
+            ]
+        },
+        {
             "date":"2026-12-03",
             "version":"0.0.7",
             "changes":[

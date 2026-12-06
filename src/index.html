@@ -58,9 +58,10 @@
     <section class="card progress-card">
       <h2 id="progress-title" data-i18n="progress.title">Erkennung läuft …</h2>
       <p class="muted" id="progress-file"></p>
-      <progress id="progress-bar" max="1"></progress>
-      <p id="progress-stage"></p>
+      <progress id="progress-bar" max="1" value="0"></progress>
       <p class="small muted" id="progress-eta"></p>
+      <ol class="progress-steps" id="progress-steps"></ol>
+      <p class="small muted" id="progress-stage"></p>
       <details>
         <summary data-i18n="progress.log">Protokoll</summary>
         <pre id="progress-log"></pre>
@@ -126,6 +127,7 @@
             <span class="msr" aria-hidden="true">flag</span><span id="checks-count"></span>
           </button>
           <button type="button" class="btn-ghost icon-only" id="btn-check-next2" data-fallback="›" data-i18n-title="check.next"><span class="msr" aria-hidden="true">chevron_right</span></button>
+          <button type="button" class="btn-ghost icon-only" id="btn-marks" aria-pressed="true" data-fallback="◐" data-i18n-title="marks.toggle"><span class="msr" aria-hidden="true">visibility</span></button>
         </div>
         <button type="button" class="btn-ghost" id="btn-region" aria-pressed="false" data-i18n-title="toolbar.regionTitle">
           <span class="msr" aria-hidden="true">select</span><span data-i18n="toolbar.region">Bereich prüfen</span>
@@ -157,6 +159,7 @@
       </div>
       <div class="panes" id="panes">
         <div class="canvas" id="canvas" tabindex="0"></div>
+        <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" tabindex="0" data-i18n-title="split.title" hidden><span class="grip" aria-hidden="true"></span></div>
         <div class="canvas canvas-result" id="canvas-result" tabindex="0" hidden></div>
       </div>
       <div class="tooltip" id="tooltip" hidden></div>

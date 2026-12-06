@@ -269,6 +269,32 @@
     & progress {
       width: 100%;
     }
+    /* alle Schritte: fertig schwarz, laufend fett, kommend grau */
+    & .progress-steps {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      max-height: 15rem;
+      overflow: auto;
+      position: relative;
+      font-variant-numeric: tabular-nums;
+
+      & li {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.15rem 0.25rem;
+
+        &.is-done { color: var(--_ink); }
+        &.is-running {
+          color: var(--_ink);
+          font-weight: 600;
+          background: color-mix(in srgb, var(--_ink) 6%, transparent);
+          border-radius: 4px;
+        }
+        &.is-pending { color: color-mix(in srgb, var(--_ink) 40%, transparent); }
+      }
+    }
     & pre {
       max-height: 16rem;
       overflow: auto;
@@ -623,19 +649,57 @@
     }
   }
 
-  /* Original und Ergebnis nebeneinander */
+  /* Original und Ergebnis nebeneinander, Breite mit dem Trenner verschiebbar */
   .panes {
+    --split: 0.5;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     min-height: 0;
 
     &.is-split {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 2px;
+      grid-template-columns: minmax(0, calc((100% - 10px) * var(--split))) 10px minmax(0, 1fr);
       background: var(--_border);
     }
-    & .canvas[hidden] {
+    & .canvas[hidden],
+    & .splitter[hidden] {
       display: none;
+    }
+
+    /* Prüf-Markierungen ausgeblendet (links und rechts) */
+    &.no-marks {
+      & .g-checks,
+      & .r-checks { display: none; }
+      & .g-measures .measure { fill: transparent; }
+      & .g-notes .note.is-bad { stroke: #1e40af; fill: transparent; }
+      & .g-notes .note-label.is-bad { fill: #1e40af; }
+      & .r-engraved .is-bad { fill: inherit; color: inherit; }
+      & .r-note.is-bad .smufl,
+      & .r-beam.is-bad { fill: var(--_ink); }
+      & .r-note.is-bad line { stroke: var(--_ink); }
+    }
+  }
+
+  .splitter {
+    position: relative;
+    display: grid;
+    place-items: center;
+    background: var(--_border);
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+
+    & .grip {
+      width: 4px;
+      height: 2.5rem;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--_ink) 35%, transparent);
+    }
+    &:hover,
+    &:focus-visible,
+    &.is-dragging {
+      background: color-mix(in srgb, #f97316 35%, var(--_border));
+
+      & .grip { background: #ea580c; }
     }
   }
 
@@ -836,6 +900,7 @@
       & .r-brace { fill: none; stroke: var(--_ink); stroke-width: 4; }
       & .r-bracket { stroke: var(--_ink); stroke-width: 8; }
       & .r-lyric, & .r-words { fill: var(--_ink); font-family: Georgia, "Times New Roman", serif; text-anchor: middle; }
+      & .r-credit { fill: var(--_ink); font-family: "Times New Roman", Times, serif; pointer-events: none; }
       & .r-words { font-style: italic; text-anchor: start; }
       & .r-note.is-bad .smufl { fill: var(--_danger); }
       & .r-note.is-bad line { stroke: var(--_danger); }
@@ -844,6 +909,26 @@
         cursor: pointer;
 
         &:hover { fill: rgb(37 99 235 / 0.12); }
+      }
+      /* mit Verovio gesetzt: Farben von Verovio, nur Treffer und Fehler einfärben */
+      & .r-engraved {
+        & .measure { fill: inherit; stroke: inherit; }
+        & .r-hit {
+          fill: inherit;
+          cursor: pointer;
+
+          &:hover { fill: #2563eb; color: #2563eb; }
+        }
+        & .is-bad { fill: var(--_danger); color: var(--_danger); }
+      }
+      & .r-check {
+        fill: #f97316;
+        fill-opacity: 0.14;
+        stroke: #ea580c;
+        stroke-opacity: 0.6;
+        stroke-width: 1.5;
+        vector-effect: non-scaling-stroke;
+        cursor: pointer;
       }
     }
   }

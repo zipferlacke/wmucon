@@ -12,6 +12,8 @@ let aiModel = null; // KI-Notenerkennung (Bytes)
 const MODELS = new URL('../models/', import.meta.url);
 
 const say = (stage, message, percent, log) => self.postMessage({ progress: { stage, message, percent, log } });
+// von der Erkennung (WebAssembly) aufgerufen: nächster Schritt einer Seite
+self.wmuconStep = (page, step) => self.postMessage({ progress: { stage: 'analyze', page, step } });
 
 async function fetchBytes(name) {
   const r = await fetch(new URL(name, MODELS));
@@ -75,9 +77,11 @@ const handlers = {
       }
     }
     const n = session.pageCount();
+    // Plan für die Fortschrittsanzeige, dann je Seite die Schritte melden
+    self.postMessage({ progress: { stage: 'plan', steps: session.steps(), pages: n } });
     for (let i = 0; i < n; i++) {
       say('analyze', t.page.replace('{}', i + 1).replace('{}', n), 0.05 + (0.9 * i) / n);
-      const log = session.analyze(i);
+      const log = session.analyzeWithSteps(i);
       say('analyze', t.page.replace('{}', i + 1).replace('{}', n), 0.05 + (0.9 * (i + 1)) / n, log);
     }
     const result = JSON.parse(session.result());

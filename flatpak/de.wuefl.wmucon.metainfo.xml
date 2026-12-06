@@ -19,6 +19,12 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.8" date="2026-12-06">
+      <description>
+        <p>Result view engraved like MuseScore (Verovio) with stems per voice, beams, lyrics, title and footnotes in place, notes still clickable; review marks in both views and switchable; resizable split between original and result; progress lists every step per page with percent, a steadily moving bar and a calm time estimate; MusicXML now contains beams.</p>
+        <p xml:lang="de">Ergebnis-Ansicht wie in MuseScore gesetzt (Verovio) mit Hälsen je Stimme, Balken, Liedtext, Titel und Fußnoten an ihrer Stelle, Noten weiter anklickbar; Prüf-Markierungen in beiden Ansichten und abschaltbar; Trenner zwischen Original und Ergebnis verschiebbar; Fortschritt mit allen Schritten je Seite und Prozent, gleichmäßigem Balken und ruhiger Restzeit; MusicXML enthält jetzt Balken.</p>
+      </description>
+    </release>
     <release version="0.0.7" date="2026-12-03">
       <description>
         <p>The Flatpak now reports its correct version number; undo/redo for corrections; “not relevant” is remembered; progress with steps and estimated time left; new colours by symbol type, measures shown as barlines with an orange tint on problems; redesigned dialogs, a drawn rectangle is recognised; beams between stems and staff-line remnants are no longer reported as unexplained ink; ¢/C shown as such.</p>

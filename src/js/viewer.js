@@ -4,6 +4,7 @@
 import { kindLabel, shapeLabel, statusLabel } from './labels.js';
 import { t } from './i18n.js';
 import { arcText, noteText, notesOverlay, resultContent } from './score.js';
+import { engravePage, linkNotes, staffBox } from './engrave.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const LOW_CONF = 0.5;
@@ -38,7 +39,7 @@ export class Viewer {
    * @param page PageReport  @param imageUrl string|null  @param categories CategoryInfo[]
    * @param opts.keepView Zoom & Scrollposition behalten  @param opts.fresh Indizes neu gefundener Notenzeilen
    */
-  setPage(page, imageUrl, categories, { keepView = false, fresh = [] } = {}) {
+  setPage(page, imageUrl, categories, { keepView = false, fresh = [], xml = null, pageIndex = 0 } = {}) {
     const view = keepView && this.svg ? { z: this.zoom, sl: this.canvas.scrollLeft, st: this.canvas.scrollTop } : null;
     this.page = page;
     this.colors = Object.fromEntries(categories.map((c) => [c.id, c.color]));
@@ -48,11 +49,30 @@ export class Viewer {
     const parts = [];
     parts.push(`<svg xmlns="${SVG_NS}" class="ov ${this.mode === 'result' ? 'is-result' : ''}" viewBox="0 0 ${W} ${H}">`);
     if (this.mode === 'result') {
-      // Ergebnis: Papier, neu gezeichnete Noten, darüber dieselben Prüfstellen wie im Original
+      // Ergebnis: Papier, das MusicXML mit Verovio gesetzt (wie in MuseScore), darunter die Prüfstellen.
+      // Ohne MusicXML (oder wenn Verovio nicht lädt): eigene, lagegleiche Zeichnung.
       parts.push(`<rect class="r-paper" x="0" y="0" width="${W}" height="${H}"/>`);
-      // Prüfstellen unter die Noten, damit nichts verdeckt wird
-      parts.push(checksSvg(page, false));
-      parts.push(resultContent(page));
+      const token = (this.renderToken = (this.renderToken ?? 0) + 1);
+      const fallback = () => {
+        if (token !== this.renderToken || !this.svg) return;
+        this.svg.querySelector('.r-engraved')?.remove();
+        this.svg.insertAdjacentHTML('beforeend', checksSvg(page, false) + resultContent(page));
+      };
+      if (xml) {
+        parts.push('<g class="r-checks"></g><g class="r-engraved"></g>');
+        engravePage(xml, pageIndex, page)
+          .then(({ svg, area, credits }) => {
+            if (token !== this.renderToken || !this.svg) return;
+            this.#placeEngraved(svg, page, pageIndex, area, credits);
+          })
+          .catch((e) => {
+            console.warn('Verovio', e);
+            fallback();
+          });
+      } else {
+        parts.push(checksSvg(page, false));
+        parts.push(resultContent(page));
+      }
       parts.push('</svg>');
       this.canvas.innerHTML = parts.join('');
       this.svg = this.canvas.querySelector('svg');
@@ -137,6 +157,42 @@ export class Viewer {
     } else {
       this.fit();
     }
+  }
+
+  /** Gesetzte Seite einfügen, Noten zuordnen und die Prüfstellen auf die gesetzten Takte legen. */
+  #placeEngraved(svgText, page, pageIndex, area, credits = []) {
+    const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+    const inner = doc.documentElement;
+    if (inner.nodeName !== 'svg') throw new Error('Verovio: kein SVG');
+    for (const [k, v] of Object.entries({ x: 0, y: area.y, width: page.width, height: area.h, preserveAspectRatio: 'xMidYMin meet' })) {
+      inner.setAttribute(k, v);
+    }
+    const host = this.svg.querySelector('.r-engraved');
+    host.replaceChildren(document.importNode(inner, true));
+    // Titel, Komponist, Fußnoten an ihrer Stelle (Schriftgröße: Punkt → Seitenpixel bei A4-Breite)
+    const px = page.width / (210 / 0.3528);
+    const texts = credits.map((c) => {
+      const size = c.size * px;
+      const anchor = c.justify === 'center' ? 'middle' : c.justify === 'right' ? 'end' : 'start';
+      return `<text class="r-credit" x="${c.x * page.width}" y="${c.y * page.height + size * 0.8}" font-size="${size}" text-anchor="${anchor}">${escapeXml(c.text)}</text>`;
+    });
+    host.insertAdjacentHTML('beforeend', texts.join(''));
+    const staffOf = linkNotes(host, page, pageIndex);
+    // Prüfstellen: Takt orange (je Zeile), anklickbar wie im Original
+    const out = [];
+    const seen = new Set();
+    (page.checks ?? []).forEach((c, i) => {
+      if (c.measure == null || c.staff == null) return;
+      const key = `${c.measure}-${c.staff}`;
+      if (seen.has(key)) return;
+      const el = staffOf.get(key);
+      const b = el && staffBox(this.svg, el);
+      if (!b) return;
+      seen.add(key);
+      const pad = (b.y1 - b.y0) * 0.35;
+      out.push(`<rect class="r-check" data-c="${i}" x="${b.x0}" y="${b.y0 - pad}" width="${b.x1 - b.x0}" height="${b.y1 - b.y0 + 2 * pad}"/>`);
+    });
+    this.svg.querySelector('.r-checks').innerHTML = out.join('');
   }
 
   /** Auf den nächsten Klick ins Notenbild warten (Seitenkoordinaten); `null` bei Abbruch (Esc). */
@@ -396,7 +452,7 @@ export class Viewer {
       }
       if (wasClick) {
         const el = this.#elementAt(e);
-        if (el?.classList?.contains('check') && this.#noteAt(e) == null && this.#arcAt(e) == null) {
+        if ((el?.classList?.contains('check') || el?.classList?.contains('r-check')) && this.#noteAt(e) == null && this.#arcAt(e) == null) {
           this.onCheck(Number(el.dataset.c), { x: e.clientX, y: e.clientY });
           return;
         }
@@ -440,7 +496,10 @@ export class Viewer {
   /** Note unter dem Zeiger (Kasten im Original, Trefferfläche in der Ergebnisansicht). */
   #noteAt(e) {
     for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
-      if (el.classList?.contains('note') || el.classList?.contains('r-hit')) return Number(el.dataset.n);
+      if (el.classList?.contains('note') && el.dataset.n != null) return Number(el.dataset.n);
+      // gesetzte Noten (Verovio): getroffen wird ein Teil der Note, die Kennung hängt an der Gruppe
+      const hit = el.closest?.('.r-hit');
+      if (hit) return Number(hit.dataset.n);
       if (el === this.canvas) break;
     }
     return null;
@@ -481,7 +540,7 @@ export class Viewer {
       html = b.foundByAudiveris
         ? t('tip.staff', { n: Number(el.dataset.h) + 1 })
         : `<b>${t('tip.staff', { n: Number(el.dataset.h) + 1 })}</b>`;
-    } else if (el.classList.contains('check')) {
+    } else if (el.classList.contains('check') || el.classList.contains('r-check')) {
       html = checkText(this.page.checks[Number(el.dataset.c)]);
     } else if (el.classList.contains('measure')) {
       const m = this.page.measures[Number(el.dataset.m)];

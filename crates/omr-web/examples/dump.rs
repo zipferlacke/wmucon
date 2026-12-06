@@ -5,6 +5,11 @@ fn main() {
     let out = std::path::PathBuf::from(&a[1]);
     std::fs::create_dir_all(&out).unwrap();
     let mut s = omr_web::Session::new(bytes, "lied.pdf".into()).map_err(|_| "Datei").unwrap();
+    // OMR_OCR=<ordner mit det.onnx und rec.onnx>: mit Texterkennung
+    if let Ok(d) = std::env::var("OMR_OCR") {
+        let d = std::path::PathBuf::from(d);
+        s.load_ocr(std::fs::read(d.join("det.onnx")).unwrap(), std::fs::read(d.join("rec.onnx")).unwrap(), None, None).map_err(|_| "OCR").unwrap();
+    }
     for i in 0..s.page_count() {
         println!("{}", s.analyze(i).map_err(|_| "Seite").unwrap());
         std::fs::write(out.join(format!("page{i}.png")), s.page_png(i).unwrap()).unwrap();
