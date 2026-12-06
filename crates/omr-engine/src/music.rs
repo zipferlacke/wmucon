@@ -240,7 +240,7 @@ pub fn note_views(
                     let bottom = crate::raster::line_y(st, 4, e.x);
                     let half = (bottom - crate::raster::line_y(st, 0, e.x)) / 8.0;
                     let (base, dots) = base_of(e.dur);
-                    let mut v = NoteView { staff: k, measure: mi, x: e.x, dur: e.dur, base, dots, voice: e.voice, onset: onsets.get(&ei).copied().unwrap_or(0.0), lyrics: e.lyrics.iter().map(|l| (l.verse, l.text.clone(), l.syllabic)).collect(), bad: bad_at(e.x, e.voice), fixed: e.fixed, notations: e.notations.clone(), ..Default::default() };
+                    let mut v = NoteView { staff: k, measure: mi, ev: ei, x: e.x, dur: e.dur, base, dots, voice: e.voice, onset: onsets.get(&ei).copied().unwrap_or(0.0), lyrics: e.lyrics.iter().map(|l| (l.verse, l.text.clone(), l.syllabic)).collect(), bad: bad_at(e.x, e.voice), fixed: e.fixed, notations: e.notations.clone(), ..Default::default() };
                     match &e.kind {
                         EventKind::Note { pitches, .. } => {
                             for p in pitches {
@@ -2134,10 +2134,14 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
         let mut last_clef: Option<Clef> = None;
         let mut last_key: Option<i32> = None;
         for (pi, page) in pages.iter().enumerate() {
+            // Takt auf der Seite (wie in der Notenansicht) für die Kennungen der Noten
+            let mut page_mi = 0usize;
             for (si, sys) in page.systems.iter().enumerate() {
                 let lay = meta.layout.get(pi);
                 for (mi, m) in sys.measures.iter().enumerate() {
                     number += 1;
+                    page_mi += 1;
+                    let page_m = page_mi - 1;
                     // Taktbreite wie im Original (erster Takt inkl. Schlüssel/Tonart)
                     let width = match (&geo, lay) {
                         (Some(g), Some(l)) if !l.staves.is_empty() => {
@@ -2248,7 +2252,8 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                             let mut dyns: Vec<(f64, &'static str)> = m.dynamics.iter().filter(|d| d.0 == p).map(|d| (d.1, d.2)).collect();
                             dyns.sort_by(|a, b| a.0.total_cmp(&b.0));
                             let mut di = 0;
-                            for e in events {
+                            let beams = beam_marks(events, beat_group(time));
+                            for (ei, e) in events.iter().enumerate() {
                                 if prev.is_none_or(|v| v == 1) {
                                     while di < dyns.len() && (dyns[di].0 <= e.x + 0.5 * DYN_X_SLACK || e.voice != 1) {
                                         if e.voice != 1 {
@@ -2264,7 +2269,9 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                                 }
                                 prev = Some(e.voice);
                                 sum += e.dur;
-                                write_event(&mut x, e, two);
+                                // Kennung: Seite, Takt auf der Seite, Notenzeile, Ereignis (Ergebnis-Ansicht ordnet so zu)
+                                let id = format!("n{pi}-{page_m}-{}-{ei}", sys.staves.get(p).copied().unwrap_or(p));
+                                write_event(&mut x, e, two, &id, &beams[ei]);
                             }
                             // übrige Dynamik (hinter der letzten Note) am Taktende
                             for d in &dyns[di..] {
@@ -2328,13 +2335,92 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
 /// Dynamik gilt für die Note, unter der sie beginnt (etwas links davon ist üblich)
 const DYN_X_SLACK: f64 = 30.0;
 
-fn write_event(x: &mut String, e: &Event, voices: bool) {
+/// Länge einer Balkengruppe in Vierteln (wie MuseScore: 4/4 und ¢ in Halben, 6/8 … in punktierten Vierteln).
+fn beat_group(time: (u32, u32)) -> f64 {
+    match time {
+        (b, 8) if b % 3 == 0 => 1.5,
+        (4, 4) => 2.0,
+        (_, 2) => 2.0,
+        _ => 1.0,
+    }
+}
+
+/// Balken je Ereignis (`begin`/`continue`/`end`/`forward hook`/`backward hook` je Balkenebene):
+/// aufeinanderfolgende Achtel und kürzere derselben Stimme innerhalb einer Zählzeit-Gruppe.
+fn beam_marks(events: &[Event], group: f64) -> Vec<Vec<&'static str>> {
+    let mut out = vec![Vec::new(); events.len()];
+    let flags = |e: &Event| -> usize {
+        if !matches!(e.kind, EventKind::Note { .. }) {
+            return 0;
+        }
+        match note_type(e.dur).0 {
+            Some("eighth") => 1,
+            Some("16th") => 2,
+            Some("32nd") => 3,
+            _ => 0,
+        }
+    };
+    for v in [1u8, 2] {
+        let mut idx: Vec<usize> = (0..events.len()).filter(|&i| events[i].voice.max(1) == v).collect();
+        idx.sort_by(|&a, &b| events[a].x.total_cmp(&events[b].x));
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut cur: Vec<usize> = Vec::new();
+        let mut t = 0.0;
+        let mut start = 0.0;
+        for i in idx {
+            let e = &events[i];
+            let same = !cur.is_empty() && ((start + 1e-6) / group).floor() == ((t + 1e-6) / group).floor();
+            if flags(e) == 0 || !same {
+                if cur.len() >= 2 {
+                    groups.push(std::mem::take(&mut cur));
+                }
+                cur.clear();
+            }
+            if flags(e) > 0 {
+                if cur.is_empty() {
+                    start = t;
+                }
+                cur.push(i);
+            }
+            t += e.dur;
+        }
+        if cur.len() >= 2 {
+            groups.push(cur);
+        }
+        for g in groups {
+            let max = g.iter().map(|&i| flags(&events[i])).max().unwrap_or(1);
+            for level in 1..=max {
+                for (pos, &i) in g.iter().enumerate() {
+                    let has = |p: usize| g.get(p).is_some_and(|&j| flags(&events[j]) >= level);
+                    if !has(pos) {
+                        continue;
+                    }
+                    let left = pos > 0 && has(pos - 1);
+                    let right = has(pos + 1);
+                    out[i].push(match (left, right, level) {
+                        (_, _, 1) if pos == 0 => "begin",
+                        (_, _, 1) if pos + 1 == g.len() => "end",
+                        (_, _, 1) => "continue",
+                        (false, true, _) => "begin",
+                        (true, true, _) => "continue",
+                        (true, false, _) => "end",
+                        (false, false, _) if pos == 0 => "forward hook",
+                        (false, false, _) => "backward hook",
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn write_event(x: &mut String, e: &Event, voices: bool, id: &str, beams: &[&str]) {
     let voice = if voices { format!("<voice>{}</voice>", e.voice) } else { String::new() };
     let d = ((e.dur * DIV as f64).round() as i64).max(1);
     let (ty, dots) = note_type(e.dur);
     match &e.kind {
         EventKind::Rest => {
-            let _ = write!(x, "      <note><rest/><duration>{d}</duration>{voice}");
+            let _ = write!(x, "      <note id=\"{id}\"><rest/><duration>{d}</duration>{voice}");
             if let Some(t) = ty {
                 let _ = write!(x, "<type>{t}</type>");
             }
@@ -2345,7 +2431,11 @@ fn write_event(x: &mut String, e: &Event, voices: bool) {
         }
         EventKind::Note { pitches, .. } => {
             for (i, p) in pitches.iter().enumerate() {
-                x.push_str("      <note>");
+                if i == 0 {
+                    let _ = write!(x, "      <note id=\"{id}\">");
+                } else {
+                    let _ = write!(x, "      <note id=\"{id}-{i}\">");
+                }
                 if i > 0 {
                     x.push_str("<chord/>");
                 }
@@ -2364,6 +2454,11 @@ fn write_event(x: &mut String, e: &Event, voices: bool) {
                 }
                 for _ in 0..dots {
                     x.push_str("<dot/>");
+                }
+                if i == 0 {
+                    for (l, b) in beams.iter().enumerate() {
+                        let _ = write!(x, "<beam number=\"{}\">{b}</beam>", l + 1);
+                    }
                 }
                 let slurs: Vec<&Arc> = if i == 0 { e.arcs.iter().filter(|a| !a.tie).collect() } else { vec![] };
                 let marks: &[&'static str] = if i == 0 { &e.notations } else { &[] };
@@ -2587,5 +2682,49 @@ mod tests_unbarred {
         let mut p = page(vec![vec![n(10.0, 3.0), n(60.0, 2.0), n(120.0, 3.0)], vec![n(12.0, 4.0), n(110.0, 4.0)]], Some("cut"));
         split_unbarred(&mut p, 10.0);
         assert_eq!(p.systems[0].measures.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod tests_beams {
+    use super::*;
+
+    fn n(x: f64, dur: f64) -> Event {
+        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![] }
+    }
+
+    #[test]
+    fn achtel_je_halbe_gruppiert() {
+        // 4/4: vier Achtel, Halbe → die vier Achtel unter einem Balken (eine Halbe)
+        let ev = vec![n(1.0, 0.5), n(2.0, 0.5), n(3.0, 0.5), n(4.0, 0.5), n(5.0, 2.0)];
+        let b = beam_marks(&ev, beat_group((4, 4)));
+        assert!(b[4].is_empty());
+        assert_eq!(b[0], vec!["begin"]);
+        assert_eq!(b[1], vec!["continue"]);
+        assert_eq!(b[3], vec!["end"]);
+        // Viertel davor: die Achtel liegen über der Takthälfte → zwei Gruppen
+        let ev = vec![n(0.0, 1.0), n(1.0, 0.5), n(2.0, 0.5), n(3.0, 0.5), n(4.0, 0.5), n(5.0, 1.0)];
+        let b = beam_marks(&ev, beat_group((4, 4)));
+        assert_eq!(b[2], vec!["end"]);
+        assert_eq!(b[3], vec!["begin"]);
+    }
+
+    #[test]
+    fn punktierte_achtel_mit_sechzehntel() {
+        // punktierte Achtel + Sechzehntel: ein Balken, an der Sechzehntel ein Fähnchen-Stummel nach links
+        let ev = vec![n(0.0, 0.75), n(1.0, 0.25), n(2.0, 1.0), n(3.0, 2.0)];
+        let b = beam_marks(&ev, beat_group((4, 4)));
+        assert_eq!(b[0], vec!["begin"]);
+        assert_eq!(b[1], vec!["end", "backward hook"]);
+    }
+
+    #[test]
+    fn keine_gruppe_ueber_die_takthaelfte() {
+        // Viertel, Viertel, Achtel | Achtel … : die Achtel an der Halben-Grenze nicht verbinden
+        let ev = vec![n(0.0, 1.0), n(1.0, 0.5), n(2.0, 0.5), n(3.0, 0.5), n(4.0, 0.5), n(5.0, 1.0)];
+        let b = beam_marks(&ev, 1.0);
+        assert_eq!(b[1], vec!["begin"]);
+        assert_eq!(b[2], vec!["end"]);
+        assert_eq!(b[3], vec!["begin"]);
     }
 }

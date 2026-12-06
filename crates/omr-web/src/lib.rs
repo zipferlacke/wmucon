@@ -12,6 +12,13 @@
 use image::GrayImage;
 use omr_engine::input::{load_bytes, PageSource};
 use omr_engine::ocr::{Ocr, TextLang};
+
+#[wasm_bindgen]
+extern "C" {
+    /// Im Worker definiert: meldet den nächsten Schritt einer Seite an die Oberfläche.
+    #[wasm_bindgen(js_name = wmuconStep)]
+    fn wmucon_step(page: usize, step: &str);
+}
 use omr_engine::page::analyze_page;
 use omr_engine::session::{self, PageState};
 use omr_engine::{Hint, Region};
@@ -100,9 +107,34 @@ impl Session {
 
     /// Eine Seite erkennen. Liefert eine Zeile fürs Protokoll.
     pub fn analyze(&mut self, index: usize) -> Result<String, JsError> {
+        self.analyze_with(index, &|_| {})
+    }
+
+    /// Wie `analyze`, meldet jeden Schritt (`staves`, `ai`, `ocr`, `symbols`, `done`) an die
+    /// globale Funktion `wmuconStep(seite, schritt)` des Workers.
+    #[wasm_bindgen(js_name = analyzeWithSteps)]
+    pub fn analyze_with_steps(&mut self, index: usize) -> Result<String, JsError> {
+        self.analyze_with(index, &|step| wmucon_step(index, step))
+    }
+
+    /// Schritte, die `analyze` je Seite durchläuft (für die Fortschrittsanzeige).
+    pub fn steps(&self) -> Vec<String> {
+        let mut out = vec!["staves".to_string()];
+        if self.ai.is_some() {
+            out.push("ai".into());
+        }
+        if self.ocr.is_some() {
+            out.push("ocr".into());
+        }
+        out.push("symbols".into());
+        out
+    }
+
+    fn analyze_with(&mut self, index: usize, step: &dyn Fn(&str)) -> Result<String, JsError> {
         let src = self.sources.get(index).ok_or_else(|| js_err("Seite gibt es nicht"))?;
+        step("staves");
         let a = analyze_page(src).map_err(js_err)?;
-        let st = session::recognize_page_ai(&a, self.ocr.as_ref(), self.lang, self.ai.as_ref());
+        let st = session::recognize_page_progress(&a, self.ocr.as_ref(), self.lang, self.ai.as_ref(), &|stage, _| step(stage));
         let heads = st.symbols.iter().filter(|s| s.kind == "head").count();
         let log = omr_core::i18n::t2(
             "Seite {}: {} Notenzeile(n), {} Noten, {} Textzeile(n){}",

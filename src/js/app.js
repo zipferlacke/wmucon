@@ -1,5 +1,6 @@
 // WMucon – Oberfläche: Startseite → Fortschritt → Viewer.
 
+import { ProgressTracker } from './progress.js';
 import { api, fileUrl, isTauri, isWeb, onFileDrop, onProgress, pickFile, pickSavePath } from './api.js';
 import { Legend } from './legend.js';
 import { categoryLabel, kindLabel, roleLabel, shapeLabel } from './labels.js';
@@ -62,16 +63,105 @@ $('#canvas-result').addEventListener('scroll', () => syncView(resultView, viewer
 
 function setResultView(on) {
   $('#canvas-result').hidden = !on;
+  $('#splitter').hidden = !on;
   $('#panes').classList.toggle('is-split', on);
   $('#btn-result').setAttribute('aria-pressed', String(on));
   try {
     localStorage.setItem('wmucon.result', on ? '1' : '0');
   } catch {}
-  if (on && state.result) {
-    const { report } = state.result;
-    resultView.setPage(report.pages[state.pageIndex], null, report.categories);
-    syncView(viewer, resultView);
+  if (on && state.result) showResultPage();
+}
+
+// ---------------------------------------------------------------- Prüf-Markierungen ein/aus
+const marksOn = () => {
+  try {
+    return localStorage.getItem('wmucon.marks') !== '0';
+  } catch {
+    return true;
   }
+};
+function setMarks(on) {
+  try {
+    localStorage.setItem('wmucon.marks', on ? '1' : '0');
+  } catch {}
+  applyMarks();
+}
+/** Orange Takte und rote Stellen in beiden Ansichten zeigen oder verbergen. */
+function applyMarks() {
+  const on = marksOn();
+  $('#panes').classList.toggle('no-marks', !on);
+  const b = $('#btn-marks');
+  b.setAttribute('aria-pressed', String(on));
+  b.querySelector('.msr').textContent = on ? 'visibility' : 'visibility_off';
+}
+
+// ---------------------------------------------------------------- Trenner Original | Ergebnis
+const SPLIT_KEY = 'wmucon.split';
+function setSplit(f) {
+  f = Math.min(0.85, Math.max(0.15, f));
+  $('#panes').style.setProperty('--split', String(f));
+  $('#splitter').setAttribute('aria-valuenow', String(Math.round(f * 100)));
+  try {
+    localStorage.setItem(SPLIT_KEY, String(f));
+  } catch {}
+}
+function initSplitter() {
+  const panes = $('#panes');
+  const sp = $('#splitter');
+  let saved = 0.5;
+  try {
+    saved = Number(localStorage.getItem(SPLIT_KEY)) || 0.5;
+  } catch {}
+  setSplit(saved);
+  sp.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    sp.setPointerCapture(e.pointerId);
+    sp.classList.add('is-dragging');
+    const move = (ev) => {
+      const r = panes.getBoundingClientRect();
+      setSplit((ev.clientX - r.left) / r.width);
+    };
+    const up = () => {
+      sp.classList.remove('is-dragging');
+      sp.removeEventListener('pointermove', move);
+      sp.removeEventListener('pointerup', up);
+      sp.removeEventListener('pointercancel', up);
+    };
+    sp.addEventListener('pointermove', move);
+    sp.addEventListener('pointerup', up);
+    sp.addEventListener('pointercancel', up);
+  });
+  sp.addEventListener('dblclick', () => setSplit(0.5));
+  sp.addEventListener('keydown', (e) => {
+    const cur = Number(panes.style.getPropertyValue('--split')) || 0.5;
+    if (e.key === 'ArrowLeft') setSplit(cur - 0.05);
+    else if (e.key === 'ArrowRight') setSplit(cur + 0.05);
+    else return;
+    e.preventDefault();
+  });
+}
+
+/**
+ * Ergebnis-Ansicht der aktuellen Seite: das aktuelle MusicXML (nach jeder Korrektur neu) mit
+ * Verovio gesetzt; ohne MusicXML die eigene Zeichnung.
+ */
+let resultRequest = 0;
+async function showResultPage(opts = {}) {
+  if (!resultOn() || !state.result) return;
+  const { report, jobId } = state.result;
+  const i = state.pageIndex;
+  const page = report.pages[i];
+  if (!page) return;
+  const req = ++resultRequest;
+  let xml = null;
+  if (state.result.hasMusicxml !== false) {
+    xml = await api.musicxmlText(jobId).catch(() => null);
+  }
+  if (req !== resultRequest || state.result?.report !== report || state.pageIndex !== i) return;
+  resultView.setPage(page, null, report.categories, { ...opts, xml, pageIndex: i });
+  applyMarks();
+  syncView(viewer, resultView);
 }
 
 // Trackpad-Pinch (Linux: kommt vom GTK-Fenster, sonst würde die ganze Oberfläche gezoomt)
@@ -174,6 +264,7 @@ async function init() {
     if (document.body.dataset.view !== 'viewer' || e.target.closest('input, textarea, dialog')) return;
     if (e.key === 'r' || e.key === 'R') setRegionMode(!viewer.regionMode);
     if (e.key === 'n' || e.key === 'N') gotoCheck(e.shiftKey ? -1 : 1);
+    if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey) setMarks(!marksOn());
     if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
       e.preventDefault();
       undoRedo(e.shiftKey);
@@ -195,6 +286,8 @@ async function init() {
   $('#region-menu').addEventListener('click', onRegionChoice);
   $('#note-menu').addEventListener('click', onNoteChoice);
   $('#btn-result').addEventListener('click', () => setResultView(!resultOn()));
+  $('#btn-marks').addEventListener('click', () => setMarks(!marksOn()));
+  initSplitter();
   $('#btn-undo').addEventListener('click', () => undoRedo(false));
   $('#btn-redo').addEventListener('click', () => undoRedo(true));
   // Seitenleiste ein-/ausblenden (wird gemerkt)
@@ -251,22 +344,14 @@ async function startAnalysis(path) {
   $('#progress-file').textContent = typeof path === 'string' ? path : (path?.name ?? '');
   $('#progress-stage').textContent = t('progress.starting');
   $('#progress-log').textContent = '';
-  const bar = $('#progress-bar');
-  bar.removeAttribute('value');
-  eta = { start: performance.now(), t0: null, p0: 0, pages: null, smooth: null };
   $('#progress-eta').textContent = '';
+  progress.start();
   try {
     const result = await api.analyze(path);
-    // gemessene Zeit je Seite merken (Schätzung beim nächsten Mal, passend zu diesem Rechner)
-    if (eta.t0 != null && result?.report?.pages?.length) {
-      const per = (performance.now() - eta.t0) / 1000 / result.report.pages.length;
-      try {
-        const old = Number(localStorage.getItem('wmucon.secsPerPage')) || per;
-        localStorage.setItem('wmucon.secsPerPage', String(0.6 * per + 0.4 * old));
-      } catch {}
-    }
+    progress.done();
     showResult(result);
   } catch (e) {
+    progress.stop();
     setView('start');
     notify(String(e), 'error', 12000);
   }
@@ -274,58 +359,13 @@ async function startAnalysis(path) {
 
 const LOG_LIMIT = 400;
 let logLines = [];
-let eta = null;
-
-/** Restzeit: aus dem bisherigen Tempo, am Anfang gestützt auf die gemerkte Zeit je Seite. */
-function updateEta(p) {
-  if (!eta || p.percent == null) return;
-  const now = performance.now();
-  if (p.stage === 'analyze' && eta.t0 == null) {
-    eta.t0 = now;
-    eta.p0 = p.percent;
-  }
-  const m = p.stage === 'analyze' && eta.pages == null && /(\d+)/.exec(p.message ?? '');
-  if (m) eta.pages = Number(m[1]);
-  const fmt = (s) => {
-    s = Math.max(1, Math.round(s));
-    return s < 60 ? t('progress.secs', { n: s }) : t('progress.mins', { m: Math.floor(s / 60), s: String(s % 60).padStart(2, '0') });
-  };
-  const el = $('#progress-eta');
-  const elapsed = (now - eta.start) / 1000;
-  if (eta.t0 == null) {
-    el.textContent = t('progress.elapsed', { e: fmt(elapsed) });
-    return;
-  }
-  const done = p.percent - eta.p0;
-  const left = 0.95 - p.percent;
-  let prior = null;
-  try {
-    const per = Number(localStorage.getItem('wmucon.secsPerPage'));
-    if (per && eta.pages) prior = Math.max(0, per * eta.pages - (now - eta.t0) / 1000);
-  } catch {}
-  let rate = null;
-  if (done > 0.02 && now - eta.t0 > 2000) rate = ((now - eta.t0) / 1000 / done) * left;
-  const w = Math.min(1, done / 0.3);
-  let est = rate != null && prior != null ? w * rate + (1 - w) * prior : (rate ?? prior);
-  if (est == null) {
-    el.textContent = t('progress.estimating', { e: fmt(elapsed) });
-    return;
-  }
-  eta.smooth = eta.smooth == null ? est : 0.7 * eta.smooth + 0.3 * est;
-  el.textContent = t('progress.eta', { r: fmt(eta.smooth), e: fmt(elapsed) });
-}
-// Restzeit auch zwischen den Meldungen weiterzählen
-setInterval(() => {
-  if (document.body.dataset.view === 'progress' && eta?.last) updateEta(eta.last);
-}, 1000);
+const progress = new ProgressTracker({ list: $('#progress-steps'), bar: $('#progress-bar'), eta: $('#progress-eta') });
 
 function handleProgress(p) {
-  if (p.percent != null) $('#progress-bar').value = p.percent;
-  if (p.message) $('#progress-stage').textContent = p.message;
-  if (eta) {
-    if (p.percent != null) eta.last = p;
-    updateEta(p);
-  }
+  // Seiten-Schritte zeigt die Liste; hier nur Laden, Modelle, Hinweise
+  if (p.stage === 'plan') $('#progress-stage').textContent = '';
+  else if (p.message && p.stage !== 'analyze') $('#progress-stage').textContent = p.message;
+  progress.handle(p);
   const line = p.log ?? (p.message ? `» ${p.message}` : null);
   if (line) {
     logLines.push(line);
@@ -422,10 +462,7 @@ function showPage(i, opts = {}) {
     b.setAttribute('aria-selected', String(Number(b.dataset.page) === i));
   }
   viewer.setPage(page, fileUrl(pageImages[i]), report.categories, opts);
-  if (resultOn()) {
-    resultView.setPage(page, null, report.categories, opts);
-    syncView(viewer, resultView);
-  }
+  showResultPage(opts);
   hideNoteMenu();
   const hasSymbols = page.symbols.length > 0;
   $('#conf-panel').hidden = !hasSymbols;

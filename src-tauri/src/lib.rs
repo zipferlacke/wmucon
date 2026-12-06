@@ -50,13 +50,12 @@ fn ensure_ai(app: &AppHandle, emit: &dyn Fn(Progress)) -> Option<Arc<omr_engine:
             stage: "models",
             message: i18n::t2("Lade KI-Modell „{}“ (nur beim ersten Mal) … {} %", "Downloading AI model “{}” (first run only) … {} %", &[label, &format!("{:.0}", p * 100.0)]),
             percent: None,
-            log: None,
-        })
+            log: None, ..Default::default() })
     };
     let paths = match models::ensure(&data, &models::AI, &progress) {
         Ok(p) => p,
         Err(e) => {
-            emit(Progress { stage: "models", message: i18n::t2("KI-Erkennung übersprungen: {}", "AI recognition skipped: {}", &[&e]), percent: None, log: Some(e) });
+            emit(Progress { stage: "models", message: i18n::t2("KI-Erkennung übersprungen: {}", "AI recognition skipped: {}", &[&e]), percent: None, log: Some(e), ..Default::default() });
             return None;
         }
     };
@@ -68,7 +67,7 @@ fn ensure_ai(app: &AppHandle, emit: &dyn Fn(Progress)) -> Option<Arc<omr_engine:
         }
         Err(e) => {
             let _ = std::fs::remove_file(&paths[0]);
-            emit(Progress { stage: "models", message: i18n::t2("KI-Erkennung übersprungen: {}", "AI recognition skipped: {}", &[&e.to_string()]), percent: None, log: None });
+            emit(Progress { stage: "models", message: i18n::t2("KI-Erkennung übersprungen: {}", "AI recognition skipped: {}", &[&e.to_string()]), percent: None, log: None, ..Default::default() });
             None
         }
     }
@@ -93,11 +92,10 @@ fn ensure_ocr(app: &AppHandle, cyrillic: bool, emit: &dyn Fn(Progress)) -> Optio
             stage: "models",
             message: i18n::t2("Lade KI-Modell „{}“ (nur beim ersten Mal) … {} %", "Downloading AI model “{}” (first run only) … {} %", &[label, &format!("{:.0}", p * 100.0)]),
             percent: None,
-            log: None,
-        })
+            log: None, ..Default::default() })
     };
     let skip = |e: String| {
-        emit(Progress { stage: "models", message: i18n::t2("Texterkennung übersprungen: {}", "Text recognition skipped: {}", &[&e]), percent: None, log: Some(e) });
+        emit(Progress { stage: "models", message: i18n::t2("Texterkennung übersprungen: {}", "Text recognition skipped: {}", &[&e]), percent: None, log: Some(e), ..Default::default() });
     };
     let latin = match models::ensure(&data, &models::LATIN, &progress) {
         Ok(p) => p,
@@ -110,7 +108,7 @@ fn ensure_ocr(app: &AppHandle, cyrillic: bool, emit: &dyn Fn(Progress)) -> Optio
         match models::ensure(&data, &models::CYRILLIC, &progress) {
             Ok(p) => Some(p),
             Err(e) => {
-                emit(Progress { stage: "models", message: i18n::t2("Kyrillische Texterkennung nicht verfügbar: {}", "Cyrillic text recognition unavailable: {}", &[&e]), percent: None, log: None });
+                emit(Progress { stage: "models", message: i18n::t2("Kyrillische Texterkennung nicht verfügbar: {}", "Cyrillic text recognition unavailable: {}", &[&e]), percent: None, log: None, ..Default::default() });
                 None
             }
         }
@@ -272,6 +270,14 @@ fn export_musicxml(app: AppHandle, state: State<AppState>, job_id: String, dest:
     Ok(dest.display().to_string())
 }
 
+/// Aktuelles MusicXML als Text (für die Ergebnis-Ansicht).
+#[tauri::command]
+fn musicxml_text(app: AppHandle, state: State<AppState>, job_id: String) -> Result<String, String> {
+    let info = fresh_job(&app, &state, &job_id)?;
+    let src = info.musicxml.ok_or(i18n::tr("Es wurden noch keine Noten erkannt.", "No notes have been recognized yet."))?;
+    std::fs::read_to_string(src).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn open_in_musescore(app: AppHandle, state: State<AppState>, job_id: String) -> Result<(), String> {
     let info = fresh_job(&app, &state, &job_id)?;
@@ -352,6 +358,7 @@ pub fn run() {
             undo_redo,
             classify_region,
             export_musicxml,
+            musicxml_text,
             open_in_musescore,
             model_status,
             system_language,

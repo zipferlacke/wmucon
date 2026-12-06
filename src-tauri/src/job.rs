@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub stage: &'static str,
@@ -20,6 +20,16 @@ pub struct Progress {
     /// 0..1, `None` = unbestimmt
     pub percent: Option<f64>,
     pub log: Option<String>,
+    /// Schrittliste der Erkennung (`staves`, `ai`, `ocr`, `symbols`) und Seitenzahl – einmal am Anfang
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pages: Option<usize>,
+    /// Seite (0-basiert) und Schritt, der gerade beginnt (`done` = Seite fertig)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -75,7 +85,7 @@ pub struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn say(&self, stage: &'static str, message: impl Into<String>, percent: Option<f64>) {
-        (self.emit)(Progress { stage, message: message.into(), percent, log: None });
+        (self.emit)(Progress { stage, message: message.into(), percent, log: None, ..Default::default() });
     }
 }
 
@@ -98,6 +108,16 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
     let sources = omr_engine::input::load(input).map_err(|e| e.to_string())?;
     let n = sources.len();
     ctx.say("analyze", t2("Erkenne {} Seite(n) …", "Recognizing {} page(s) …", &[&n.to_string()]), Some(0.05));
+    // Plan für die Fortschrittsanzeige: diese Schritte je Seite
+    let mut steps = vec!["staves"];
+    if ctx.ai.is_some() {
+        steps.push("ai");
+    }
+    if ctx.ocr.is_some() {
+        steps.push("ocr");
+    }
+    steps.push("symbols");
+    (ctx.emit)(Progress { stage: "plan", steps: Some(steps), pages: Some(n), ..Default::default() });
 
     let done = AtomicUsize::new(0);
     // Fortschritt je Seite (0..1, in Tausendsteln) – Seiten laufen parallel
@@ -117,7 +137,11 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             message: t2("Seite {} von {}: {}", "Page {} of {}: {}", &[&(i + 1).to_string(), &n.to_string(), what]),
             percent: Some(0.05 + 0.9 * total),
             log: None,
-        });
+            page: Some(i),
+            step: Some(match stage {
+                "staves" | "ai" | "ocr" | "symbols" => stage,
+                _ => "done",
+            }), ..Default::default() });
     };
     let pages: Vec<Result<(PageState, PathBuf), String>> = sources
         .par_iter()
@@ -148,8 +172,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
                         &state.texts.len().to_string(),
                         &if state.notes.is_empty() { String::new() } else { format!(" – {}", state.notes.join(" ")) },
                     ],
-                )),
-            });
+                )), ..Default::default() });
             Ok((state, image))
         })
         .collect();
