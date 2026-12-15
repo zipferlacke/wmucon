@@ -1025,6 +1025,9 @@ function initSettingsDialog() {
   const f = $('#settings-form');
 
   $('#btn-settings').addEventListener('click', async () => {
+    api.appVersion().then((v) => {
+      $('#app-version').textContent = v ? t('settings.version', { v }) : t('settings.versionWeb');
+    });
     const s = state.settings;
     f.musescorePath.value = s.musescorePath ?? '';
     f.ocr.checked = s.ocr !== false;

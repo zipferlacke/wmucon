@@ -1204,7 +1204,13 @@
     & .dialog-actions {
       display: flex;
       justify-content: flex-end;
+      align-items: center;
       gap: 0.5rem;
+
+      /* Versionsnummer links unten im Einstellungs-Dialog */
+      & .app-version {
+        margin-right: auto;
+      }
     }
   }
 

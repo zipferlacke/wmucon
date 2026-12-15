@@ -43,6 +43,8 @@ export const api = {
   /** Wahrscheinlichste Zeichen im Rechteck: [[Klasse, Wahrscheinlichkeit], …] */
   classifyRegion: (jobId, page, region) => call('classify_region', { jobId, page, region }),
   exportMusicxml: (jobId, dest) => call('export_musicxml', { jobId, dest }),
+  /** Versionsnummer der App (in der Browser-Version `null`) */
+  appVersion: async () => (isTauri ? T.app.getVersion().catch(() => null) : null),
   /** Aktuelles MusicXML als Text (Ergebnis-Ansicht) */
   musicxmlText: (jobId) => call('musicxml_text', { jobId }),
   modelStatus: () => call('model_status'),
