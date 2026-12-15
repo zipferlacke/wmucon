@@ -173,7 +173,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container:
       # GNOME 49 = Freedesktop 25.08: dessen Rust ist neu genug (rten braucht ≥ 1.94)
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
       - uses: actions/checkout@v5

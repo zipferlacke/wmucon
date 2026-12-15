@@ -25,6 +25,7 @@
           <li>New: accidentals in hard-to-read scans are recognized automatically more often.</li>
           <li>New: the review dialog suggests what an unknown symbol is, applied with one click.</li>
           <li>New: the app version is shown in the settings.</li>
+          <li>Bug fix: the Linux version (Flatpak) uses the current, supported GNOME runtime.</li>
           <li>Bug fix: entered accidentals are shown and kept after recalculation.</li>
           <li>Bug fix: corrected spots are no longer reported as unknown again.</li>
           <li>Bug fix: the view no longer jumps when a review spot is clicked.</li>
@@ -32,6 +33,7 @@
           <li xml:lang="de">Neu: Vorzeichen in schwer lesbaren Scans werden häufiger automatisch erkannt.</li>
           <li xml:lang="de">Neu: „Bitte prüfen“ zeigt bei unbekannten Zeichen gleich einen Vorschlag, der sich mit einem Klick übernehmen lässt.</li>
           <li xml:lang="de">Neu: Die Versionsnummer der App steht in den Einstellungen.</li>
+          <li xml:lang="de">Bugfix: Die Linux-Version (Flatpak) nutzt die aktuelle, weiter unterstützte GNOME-Laufzeitumgebung.</li>
           <li xml:lang="de">Bugfix: Eingetragene Vorzeichen (♭, ♯, ♮) werden angezeigt und bleiben nach dem Neuberechnen erhalten.</li>
           <li xml:lang="de">Bugfix: Korrigierte Stellen werden nicht mehr erneut als „unbekannt“ gemeldet.</li>
           <li xml:lang="de">Bugfix: Beim Anklicken einer Prüfstelle springt die Ansicht nicht mehr weg.</li>

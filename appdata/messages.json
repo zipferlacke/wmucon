@@ -13,6 +13,7 @@
                 "Neu: Vorzeichen in schwer lesbaren Scans werden häufiger automatisch erkannt.",
                 "Neu: „Bitte prüfen“ zeigt bei unbekannten Zeichen gleich einen Vorschlag, der sich mit einem Klick übernehmen lässt.",
                 "Neu: Die Versionsnummer der App steht in den Einstellungen.",
+                "Bugfix: Die Linux-Version (Flatpak) nutzt die aktuelle, weiter unterstützte GNOME-Laufzeitumgebung.",
                 "Bugfix: Eingetragene Vorzeichen (♭, ♯, ♮) werden angezeigt und bleiben nach dem Neuberechnen erhalten.",
                 "Bugfix: Korrigierte Stellen werden nicht mehr erneut als „unbekannt“ gemeldet.",
                 "Bugfix: Beim Anklicken einer Prüfstelle springt die Ansicht nicht mehr weg.",
