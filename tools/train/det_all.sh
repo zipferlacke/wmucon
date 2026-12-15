@@ -1,23 +1,21 @@
 #!/bin/sh
-# Erkennungsmodell komplett erzeugen: Stücke → MuseScore → verschlechterte Notenzeilen → Training.
+# Erkennungsmodell komplett: Trainingsdaten erzeugen (Fertiges wird übersprungen), dann trainieren.
 #   sh det_all.sh [arbeitsordner] [epochen]
-# Läuft auf dem Mac (Apple-GPU), mit NVIDIA-GPU oder auf der CPU. Abgebrochene Schritte werden beim
-# nächsten Aufruf übersprungen, sobald ihr Ergebnis da ist.
+# Liegt im Arbeitsordner schon ein det.pt (abgebrochener Lauf, auch von einem anderen Rechner),
+# geht das Training dort weiter. Läuft auf dem Mac (Apple-GPU), mit NVIDIA-GPU oder auf der CPU.
 set -e
 cd "$(dirname "$0")"
 W="${1:-det_arbeit}"
 EP="${2:-30}"
 mkdir -p "$W"
-# 1. Stücke: gemischte Notation (music21-Korpus) und Klaviersätze
-[ -d "$W/xml" ] || python3 gen_pieces.py "$W/xml" 300 7
-[ -d "$W/pxml" ] || python3 gen_piano.py "$W/pxml" 200 11
-# 2. mit MuseScore rendern (Bild + Zeichen-Rahmen aus dem SVG)
-python3 render.py "$W/xml" "$W/seiten"
-python3 render.py "$W/pxml" "$W/pseiten"
-# 3. Notenzeilen-Streifen, je Seite 3 bzw. 2 verschiedene Verschlechterungen (Scan, Foto, Kopie …)
-[ -f "$W/det_a/labels.jsonl" ] || python3 det_strips.py "$W/seiten" labels.json "$W/det_a" 3 1
-[ -f "$W/det_b/labels.jsonl" ] || python3 det_strips.py "$W/pseiten" labels.json "$W/det_b" 2 2
-# 4. trainieren (weitertrainieren: viertes Argument = det.pt)
-python3 train_det.py "$W/det_a,$W/det_b" "$W/det.onnx" "$EP"
+# 1. Daten: gemischte Notation und Klaviersätze
+python3 det_data.py "$W/stuecke" --stuecke 300 --varianten 3 --seed 1
+python3 det_data.py "$W/klavier" --klavier 200 --varianten 2 --seed 2
+# 2. Training (neu oder fortsetzen)
+if [ -f "$W/det.pt" ]; then
+  python3 train_det.py "$W/stuecke,$W/klavier" "$W/det.onnx" "$EP" "$W/det.pt"
+else
+  python3 train_det.py "$W/stuecke,$W/klavier" "$W/det.onnx" "$EP"
+fi
 echo
 echo "Fertig: $W/det.onnx und $W/det.json – beide bitte zurückschicken."

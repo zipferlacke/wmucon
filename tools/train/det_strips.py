@@ -10,8 +10,11 @@ Engine tut: gerade gerichtet, 8 px je Linienabstand, 16 Linienabstände hoch (12
 bei y = 64; dazu eine kleine Restschräge wie nach einer echten Schräglagen-Korrektur.
 
 Ausgabe: ausgabe_ordner/streifen/NNNNNN.png und ausgabe_ordner/labels.jsonl mit je Zeile
-{"img": "...png", "group": 0..99 (Stück, für die Trennung Training/Prüfung),
+{"img": "...png", "page": Seite, "group": 0..99 (Stück, für die Trennung Training/Prüfung),
  "boxes": [[klasse, x0, y0, x1, y1], …]} in Streifen-Pixeln; Klassen in ausgabe_ordner/classes.json.
+
+Wird nach jeder Seite gespeichert; ein erneuter Aufruf überspringt fertige Seiten (abgebrochene
+Läufe gehen dort weiter, neue Seiten im Eingabeordner kommen dazu).
 """
 import json
 import random
@@ -65,10 +68,24 @@ def label_of(cls, key):
     return None if lab in (None, "skip", "other", "background") else lab
 
 
+# schon Fertiges übernehmen: Seiten überspringen, Nummern danach weiterzählen
+labels_file = out / "labels.jsonl"
+done = set()
 n = 0
-rows = []
+if labels_file.exists():
+    for line in labels_file.read_text().splitlines():
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # halb geschriebene letzte Zeile
+        done.add(r.get("page"))
+        n = max(n, int(r["img"].split(".")[0]) + 1)
+labels_out = open(labels_file, "a")
 pages = sorted(p for src in srcs for p in src.glob("*-*.json"))
-for pi, js in enumerate(pages):
+todo = [p for p in pages if str(p.resolve()) not in done]
+if done:
+    print(f"{len(pages) - len(todo)} Seiten schon fertig, {len(todo)} übrig", flush=True)
+for pi, js in enumerate(todo):
     d = json.loads(js.read_text())
     png = js.with_suffix(".png")
     if not png.exists():
@@ -86,6 +103,7 @@ for pi, js in enumerate(pages):
     items = [(label_of(c, k), x0, y0, x1, y1) for c, k, x0, y0, x1, y1 in d["items"]]
     items = [it for it in items if it[0] is not None]
     width = int(img.shape[1] * PX / il0)
+    rows = []
     for _v in range(variants):
         g, M, _s = augment.degrade(img, rnd, nrng)
         for yc in centers:
@@ -113,11 +131,12 @@ for pi, js in enumerate(pages):
                 boxes.append([CI[lab], round(x0 * PX / il0, 1), round(v0, 1), round(x1 * PX / il0, 1), round(v1, 1)])
             name = f"{n:06d}.png"
             cv2.imwrite(str(out / "streifen" / name), strip)
-            rows.append({"img": name, "group": group, "boxes": boxes})
+            rows.append({"img": name, "page": str(js.resolve()), "group": group, "boxes": boxes})
             n += 1
+    # Seite fertig: auf einmal anhängen (bei Abbruch fehlt höchstens diese Seite)
+    labels_out.write("".join(json.dumps(r) + "\n" for r in rows))
+    labels_out.flush()
     if pi % 20 == 0:
-        print(f"{pi}/{len(pages)} Seiten, {n} Streifen", flush=True)
-with open(out / "labels.jsonl", "w") as f:
-    for r in rows:
-        f.write(json.dumps(r) + "\n")
+        print(f"{pi}/{len(todo)} Seiten, {n} Streifen", flush=True)
+labels_out.close()
 print("fertig:", n, "Streifen,", len(CLASSES), "Klassen")

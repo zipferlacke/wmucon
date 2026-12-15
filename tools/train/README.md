@@ -56,21 +56,36 @@ Lizenz; Eingabe ein Streifen 128 px hoch (16 Linienabstände, 8 px je Linienabst
 
 Trainingsdaten: Stücke aus dem music21-Korpus, mit MuseScore gesetzt. Das Modell lernt nur aus
 Bildern (PNG, verschlechtert wie Scan/Foto/Kopie); aus MuseScores SVG kommen nur die Lösungen
-(welches Zeichen wo liegt). Alles in einem Schritt:
+(welches Zeichen wo liegt).
+
+**1. Daten erzeugen** – `det_data.py` (Stücke → MuseScore → Notenzeilen-Streifen). Alles schon
+Vorhandene wird übersprungen, auch nach einem Abbruch mitten im Schritt; neue Seiten kommen dazu.
+
+```sh
+python3 det_data.py daten/stuecke --stuecke 300 --varianten 3
+python3 det_data.py daten/klavier --klavier 200 --varianten 2
+python3 det_data.py daten/alt --seiten schon_gerenderte_seiten --varianten 3
+```
+
+**2. Trainieren** – `train_det.py`, neu oder weiter. Beliebige Datenordner, mit `:gewicht` öfter
+je Epoche (z. B. eigene Seiten zum Feintraining):
+
+```sh
+python3 train_det.py daten/stuecke,daten/klavier det.onnx 30            # neu
+python3 train_det.py daten/stuecke,daten/klavier det.onnx 30 det.pt     # weiter, wo es aufgehört hat
+python3 train_det.py daten/eigene:5,daten/stuecke det.onnx 34 det.pt    # gezielt nachtrainieren
+```
+
+Nach jeder Epoche wird `det.pt` geschrieben (Modell, Optimierer, Epoche) – damit lässt sich ein
+Lauf auch auf einem anderen Rechner fortsetzen. Am Ende steht je Klasse, wie viele Zeichen auf
+Stücken außerhalb des Trainings gefunden wurden (Genauigkeit = wie viele Funde stimmen,
+Vollständigkeit = wie viele Zeichen gefunden wurden), und `det.onnx` + `det.json` werden exportiert.
+
+**Alles in einem** – `det_all.sh` erzeugt beide Datensätze (Fertiges übersprungen) und trainiert;
+liegt im Arbeitsordner schon ein `det.pt`, geht es dort weiter:
 
 ```sh
 sh det_all.sh det_arbeit 30
-```
-
-Das erzeugt `det_arbeit/det.onnx` und `det_arbeit/det.json`. Am Ende steht je Klasse, wie viele
-Zeichen auf Stücken außerhalb des Trainings gefunden wurden (Genauigkeit = wie viele Funde stimmen,
-Vollständigkeit = wie viele Zeichen gefunden wurden).
-
-Einzeln:
-
-```sh
-python3 det_strips.py seiten labels.json det_a 3   # Streifen + Rahmen (labels.jsonl)
-python3 train_det.py det_a,det_b det.onnx 30 [det.pt]
 ```
 
 ## Auf eine eigene Notenausgabe nachtrainieren

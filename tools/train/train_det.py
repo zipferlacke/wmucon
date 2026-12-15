@@ -1,7 +1,16 @@
 #!/usr/bin/env python3
 """Erkennungsmodell (alle Zeichen einer Notenzeile auf einmal) trainieren und als ONNX exportieren.
 
-  python3 train_det.py daten_ordner[,weitere] det.onnx [epochen] [start.pt]
+  python3 train_det.py daten_ordner[:gewicht][,weitere[:gewicht]] det.onnx [epochen] [start.pt]
+
+Ordner aus det_data.py, beliebig viele; `:gewicht` nimmt einen Ordner so oft in jede Epoche
+(z. B. `eigene_seiten:5,stuecke,klavier`, um gezielt auf eigene Seiten nachzutrainieren, ohne das
+Übrige zu verlernen).
+
+Fortsetzen: Nach jeder Epoche wird det.pt geschrieben (Modell, Optimierer, Lernraten-Plan, Epoche).
+Mit demselben Aufruf und det.pt als viertem Argument geht ein abgebrochener Lauf genau dort weiter
+(auch auf einem anderen Rechner, z. B. vom Container auf den Mac); `epochen` ist die Gesamtzahl.
+Ein älteres det.pt nur mit Gewichten dient als Startpunkt für einen neuen Lauf.
 
 Daten aus det_strips.py. Eigenes kleines Netz in der Art von CenterNet (keine fremde Lizenz):
 Eingabe 1 × 128 × B Graustufen (0 = Tinte, 1 = Papier), 8 px je Linienabstand, B beliebig
@@ -30,22 +39,30 @@ from device import pick_device
 dev = pick_device()
 torch.manual_seed(0)
 random.seed(0)
-dirs = [Path(p) for p in sys.argv[1].split(",")]
+specs = [a.rsplit(":", 1) if a.rsplit(":", 1)[-1].isdigit() else [a, "1"] for a in sys.argv[1].split(",")]
+dirs = [(Path(p), int(w)) for p, w in specs]
 out = sys.argv[2]
 epochs = int(sys.argv[3]) if len(sys.argv) > 3 else 20
 start = sys.argv[4] if len(sys.argv) > 4 else None
 
 H, STRIDE, TILE = 128, 4, 512
-classes = json.loads((dirs[0] / "classes.json").read_text())
+classes = json.loads((dirs[0][0] / "classes.json").read_text())
 K = len(classes)
-rows = []
-for d in dirs:
+train_rows, val_rows = [], []
+for d, weight in dirs:
+    if json.loads((d / "classes.json").read_text()) != classes:
+        sys.exit(f"{d}: andere Klassen als {dirs[0][0]} – Daten mit derselben labels.json erzeugen")
     for line in (d / "labels.jsonl").read_text().splitlines():
-        r = json.loads(line)
+        try:
+            r = json.loads(line)
+        except json.JSONDecodeError:
+            continue
         r["path"] = str(d / "streifen" / r["img"])
-        rows.append(r)
-train_rows = [r for r in rows if r["group"] >= 10]
-val_rows = [r for r in rows if r["group"] < 10]
+        # Stücke mit Gruppe < 10 nur zur Prüfung (nie im Training)
+        if r["group"] < 10:
+            val_rows.append(r)
+        else:
+            train_rows += [r] * weight
 print(f"{len(train_rows)} Streifen Training, {len(val_rows)} Prüfung, {K} Klassen, Gerät {dev}", flush=True)
 
 
@@ -154,16 +171,29 @@ def focal(logit, gt):
 
 
 model = Det(K).to(dev)
-if start:
-    model.load_state_dict(torch.load(start, map_location=dev))
+ckpt = torch.load(start, map_location="cpu") if start else None
+if ckpt is not None:
+    model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt)
 print(f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f} Mio. Parameter", flush=True)
 workers = 0 if dev.type == "mps" else min(4, (torch.get_num_threads() or 2))
 dl = torch.utils.data.DataLoader(Strips(train_rows, True), batch_size=16, shuffle=True, num_workers=workers, drop_last=True)
 opt = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=1e-4)
 steps = epochs * max(1, len(dl))
 sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps, pct_start=0.1)
+first = 0
+if ckpt is not None and "epoch" in ckpt:
+    opt.load_state_dict(ckpt["opt"])
+    for st in opt.state.values():
+        for k, v in st.items():
+            if torch.is_tensor(v):
+                st[k] = v.to(dev)
+    first = min(ckpt["epoch"], epochs)
+    # Lernraten-Plan an derselben Stelle fortsetzen (Anteil der Epochen; Datenmenge darf anders sein)
+    sched.last_epoch = int(first / epochs * steps) - 1
+    sched.step()
+    print(f"setze fort nach Epoche {first}", flush=True)
 
-for ep in range(epochs):
+for ep in range(first, epochs):
     model.train()
     t0, tot, nb = time.time(), 0.0, 0
     for x, heat, size, off, mask in dl:
@@ -179,7 +209,8 @@ for ep in range(epochs):
         tot += loss.item()
         nb += 1
     print(f"Epoche {ep + 1}/{epochs}: Verlust {tot / max(nb, 1):.3f} ({time.time() - t0:.0f} s)", flush=True)
-    torch.save(model.state_dict(), out.replace(".onnx", ".pt"))
+    torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "epoch": ep + 1, "classes": classes},
+               out.replace(".onnx", ".pt"))
 
 
 def decode(heat, size, off, thr=0.3):
