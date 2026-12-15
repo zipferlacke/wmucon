@@ -19,6 +19,12 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.9" date="2026-12-15">
+      <description>
+        <p>Corrections stay visible: an accidental you enter is drawn before the note and spots you explained are no longer reported; a warning instead of “applied” when an accidental finds no note; the view no longer jumps when clicking a review spot; unknown marks are examined with the symbol model during recognition, so clear ♭/♯/♮ are taken over directly; the review dialog shows the model’s suggestion at once.</p>
+        <p xml:lang="de">Korrekturen bleiben sichtbar: eingetragene Vorzeichen werden vor der Note gezeichnet, erklärte Stellen nicht mehr gemeldet; Hinweis statt „übernommen“, wenn ein Vorzeichen keine Note findet; die Ansicht springt beim Anklicken einer Prüfstelle nicht mehr; unbekannte Zeichen werden bei der Erkennung mit dem Zeichenmodell geprüft, sichere ♭/♯/♮ direkt übernommen; der Prüf-Dialog zeigt den Vorschlag des Modells sofort.</p>
+      </description>
+    </release>
     <release version="0.0.8" date="2026-12-06">
       <description>
         <p>Result view engraved like MuseScore (Verovio) with stems per voice, beams, lyrics, title and footnotes in place, notes still clickable; review marks in both views and switchable; resizable split between original and result; progress lists every step per page with percent, a steadily moving bar and a calm time estimate; MusicXML now contains beams.</p>

@@ -171,6 +171,12 @@ impl Hint {
     pub fn is_symbol(self) -> bool {
         !matches!(self, Hint::Staff | Hint::Nothing)
     }
+
+    /// Der Nutzer hat gesagt, was hier steht: unbekannte Zeichen und unerklärte Tinte im Bereich
+    /// nicht mehr melden (auch nach neuer Erkennung).
+    pub fn explains(self) -> bool {
+        self.is_symbol()
+    }
 }
 
 pub struct RegionResult {

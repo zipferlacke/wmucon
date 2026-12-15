@@ -7,6 +7,17 @@
 
     "changelog":[
         {
+            "date":"2026-12-15",
+            "version":"0.0.9",
+            "changes":[
+                "Korrekturen bleiben sichtbar: ein eingetragenes ♭/♯/♮ wird jetzt im Original vor der Note gezeichnet, und Stellen, für die du gesagt hast, was dort steht, werden nicht mehr als „unbekannt“ oder „unerklärte Tinte“ gemeldet – auch nicht nach dem Neuberechnen.",
+                "Vorzeichen ohne passende Note: statt „Korrektur übernommen“ kommt jetzt ein Hinweis, und es wird nichts gemerkt. Beim gezogenen Rechteck wird die Note rechts auf ganzer Höhe des Rechtecks gesucht.",
+                "Die Ansicht springt beim Anklicken einer Prüfstelle nicht mehr weg (Hinzoomen nur noch beim Weiterblättern mit N bzw. den Pfeilen).",
+                "Unbekannte Flecken und unerklärte Tinte werden bei der Erkennung mit dem Zeichenmodell genau angesehen (wie bei „Bereich prüfen“): sichere ♭/♯/♮ vor einer Note werden gleich als Vorzeichen übernommen.",
+                "„Bitte prüfen“ bei unbekannten Zeichen zeigt sofort, was das Modell dort erkennt – ein Klick übernimmt es."
+            ]
+        },
+        {
             "date":"2026-12-06",
             "version":"0.0.8",
             "changes":[

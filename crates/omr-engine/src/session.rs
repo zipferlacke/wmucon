@@ -186,6 +186,7 @@ fn second_pass(
             }
         }
     }
+
     (rec, corrections, auto)
 }
 
@@ -215,8 +216,29 @@ pub fn musicxml(title: &str, pages: &[PageState], verses: VerseLayout) -> Option
 
 /// „Schau hier nochmal“: Bereich mit Hinweis neu prüfen und die Seite neu erkennen.
 /// `img` = aufbereitetes Seitenbild. Liefert neue Seite, hinzugefügte und entfernte Notenzeilen.
+/// Bereich neu prüfen bzw. Korrektur anwenden. Liefert den neuen Zustand und (hinzugefügt, entfernt):
+/// bei Notenzeilen deren Anzahl; bei Zeichen-Korrekturen `added` = 1, wenn sie gegriffen hat
+/// (Vorzeichen: eine Note dafür gefunden), sonst 0.
 pub fn recheck_page(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr: Option<&Ocr>, lang: TextLang) -> (PageState, usize, usize) {
-    recheck_inner(st, img, region, hint, ocr, lang)
+    let (new_state, added, removed) = recheck_inner(st, img, region, hint, ocr, lang);
+    if !hint.is_symbol() {
+        return (new_state, added, removed);
+    }
+    let applied = match hint {
+        // das Vorzeichen des Nutzers ist gezeichnet (am Rechteck oder links vor der Note darin)
+        Hint::Flat | Hint::Sharp | Hint::Natural => {
+            let il = st.scale.map(|s| s.interline as f64).unwrap_or(20.0);
+            new_state.symbols.iter().any(|s| {
+                s.kind == "alter" && s.grade.is_some_and(|g| g >= 0.999) && s.x < region.x + region.w + 0.5 * il && s.x + s.w > region.x - 2.5 * il && s.y < region.y + region.h + 2.0 * il && s.y + s.h > region.y - 2.0 * il
+            })
+        }
+        _ => true,
+    };
+    if !applied {
+        // nicht gegriffen: nichts merken (sonst wäre die Stelle „erklärt“, ohne dass sich etwas ändert)
+        return (st.clone(), 0, 0);
+    }
+    (new_state, 1, 0)
 }
 
 fn recheck_inner(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr: Option<&Ocr>, lang: TextLang) -> (PageState, usize, usize) {
@@ -267,6 +289,13 @@ fn recheck_inner(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr
     let known = (hint.is_symbol() || ocr.is_none()).then(|| st.texts.clone());
     let mut new_state = recognize_page_corr(&a, ocr, lang, st.ai.clone(), corrections, known);
     new_state.notes = st.notes.clone();
+    // automatisch Ergänztes bleibt zum Nachsehen markiert – außer dort, wo der Nutzer gerade korrigiert hat
+    let touched = |r: &Region| r.x < region.x + region.w && r.x + r.w > region.x && r.y < region.y + region.h && r.y + r.h > region.y;
+    for r in st.auto_fixed.iter().filter(|r| !touched(r)) {
+        if !new_state.auto_fixed.iter().any(|q| (q.x - r.x).abs() < 0.5 && (q.y - r.y).abs() < 0.5) {
+            new_state.auto_fixed.push(*r);
+        }
+    }
     (new_state, added, removed)
 }
 
@@ -409,10 +438,14 @@ pub fn make_report(pages: &[PageState]) -> Report {
         for r in &state.auto_fixed {
             checks.push(omr_core::report::Check { kind: "auto", x: r.x, y: r.y, w: r.w, h: r.h, ..Default::default() });
         }
-        // vom Nutzer als „nicht relevant“ markierte Stellen bleiben ausgeblendet (auch nach neuer Erkennung)
+        // vom Nutzer als „nicht relevant“ markierte Stellen bleiben ausgeblendet (auch nach neuer Erkennung);
+        // wo der Nutzer gesagt hat, was steht, keine „unbekannt“/„Tinte“-Meldung mehr
         checks.retain(|c| {
             let (cx, cy) = (c.x + c.w / 2.0, c.y + c.h / 2.0);
-            !state.corrections.iter().any(|(r, h)| *h == Hint::Ignore && cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h)
+            !state.corrections.iter().any(|(r, h)| {
+                let inside = cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h;
+                inside && (*h == Hint::Ignore || (h.explains() && matches!(c.kind, "unknown" | "ink")))
+            })
         });
         checks.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
         let (notes, info) = crate::music::note_views(&state.music, &state.staves, &state.symbols, &checks, il);
@@ -466,16 +499,20 @@ pub fn make_report(pages: &[PageState]) -> Report {
 /// „Was ist in diesem Rechteck?“ – Zeichen-Klassifikator und Notenmodell im Maßstab der nächsten
 /// Notenzeile an einigen Stellen im Rechteck. Liefert die wahrscheinlichsten Deutungen (Klasse,
 /// Wahrscheinlichkeit), beste zuerst. Notenköpfe kommen als `note_quarter`, `note_half_dot` usw.
-pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec<(String, f32)> {
-    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    let Some(k) = (0..st.staves.len()).min_by(|&a, &b| {
+/// Nächste Notenzeile zu `cy` und ihr Linienabstand an der Stelle `cx`.
+fn staff_near(staves: &[Staff], cx: f64, cy: f64) -> Option<(usize, f64)> {
+    let k = (0..staves.len()).min_by(|&a, &b| {
         let d = |s: &Staff| ((s.top + s.bottom) / 2.0 - cy).abs();
-        d(&st.staves[a]).total_cmp(&d(&st.staves[b]))
-    }) else {
-        return vec![];
-    };
-    let s = &st.staves[k];
-    let il = (crate::raster::line_y(s, 4, cx) - crate::raster::line_y(s, 0, cx)) / 4.0;
+        d(&staves[a]).total_cmp(&d(&staves[b]))
+    })?;
+    let s = &staves[k];
+    Some((k, (crate::raster::line_y(s, 4, cx) - crate::raster::line_y(s, 0, cx)) / 4.0))
+}
+
+/// Zeichenmodell auf einen Bereich (Mitte und vier Stellen darum, im Maßstab der Notenzeile):
+/// beste Wahrscheinlichkeit je Klasse.
+fn glyph_guesses(img: &image::GrayImage, il: f64, r: Region) -> std::collections::HashMap<String, f32> {
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
     // einige Stellen im Rechteck (bei kleinen Rechtecken nur die Mitte)
     let mut pos = vec![(cx, cy, il)];
     for (dx, dy) in [(-0.3, 0.0), (0.3, 0.0), (0.0, -0.3), (0.0, 0.3)] {
@@ -494,6 +531,20 @@ pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec
         add(g.class, g.prob);
         add(g.second, g.second_prob);
     }
+    best
+}
+
+pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec<(String, f32)> {
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    let Some((k, il)) = staff_near(&st.staves, cx, cy) else {
+        return vec![];
+    };
+    let s = &st.staves[k];
+    let mut best = glyph_guesses(img, il, r);
+    let mut add = |c: &str, p: f32| {
+        let e = best.entry(c.to_string()).or_insert(0.0);
+        *e = e.max(p);
+    };
     // Notenkopf? Dann mit Notenwert aus dem Notenmodell
     let bottom = crate::raster::line_y(s, 4, cx);
     let half = il / 2.0;
