@@ -52,12 +52,51 @@ $('#canvas-result').addEventListener('pointerenter', () => (paneUnderMouse = res
 const lastPane = () => (paneUnderMouse === resultView && resultOn() ? resultView : viewer);
 
 /** Zoom und Scrollposition von `src` auf `dst` übertragen (beide Seiten gleich groß). */
+/**
+ * Gleichlauf Original ↔ Ergebnis. Der Satz verteilt die Takte anders als das Original; deshalb
+ * wird über die Takte abgebildet: was in der Mitte der einen Ansicht steht (Takt und Stelle darin),
+ * kommt in die Mitte der anderen. Ohne Zuordnung (eigene Zeichnung) laufen beide 1:1.
+ */
+let syncLock = null;
 function syncView(src, dst) {
   if (!resultOn() || !src.svg || !dst.svg) return;
+  // die Gegenrichtung des eben selbst ausgelösten Scrollens nicht zurückspiegeln
+  if (syncLock === src) return;
+  syncLock = dst;
+  requestAnimationFrame(() => requestAnimationFrame(() => (syncLock = null)));
   if (Math.abs(dst.zoom - src.zoom) > 1e-6) dst.setZoom(src.zoom);
-  if (Math.abs(dst.canvas.scrollLeft - src.canvas.scrollLeft) > 1) dst.canvas.scrollLeft = src.canvas.scrollLeft;
-  if (Math.abs(dst.canvas.scrollTop - src.canvas.scrollTop) > 1) dst.canvas.scrollTop = src.canvas.scrollTop;
+  const pairs = resultView.pairs;
+  if (!pairs?.length) {
+    if (Math.abs(dst.canvas.scrollLeft - src.canvas.scrollLeft) > 1) dst.canvas.scrollLeft = src.canvas.scrollLeft;
+    if (Math.abs(dst.canvas.scrollTop - src.canvas.scrollTop) > 1) dst.canvas.scrollTop = src.canvas.scrollTop;
+    return;
+  }
+  const [from, to] = src === resultView ? ['r', 'o'] : ['o', 'r'];
+  const sc = src.canvas.getBoundingClientRect();
+  const p = new DOMPoint(sc.left + sc.width / 2, sc.top + sc.height / 2).matrixTransform(src.svg.getScreenCTM().inverse());
+  const q = mapPoint(pairs, p, from, to);
+  const at = new DOMPoint(q.x, q.y).matrixTransform(dst.svg.getScreenCTM());
+  const dc = dst.canvas.getBoundingClientRect();
+  const dx = at.x - (dc.left + dc.width / 2);
+  const dy = at.y - (dc.top + dc.height / 2);
+  if (Math.abs(dx) > 1) dst.canvas.scrollLeft += dx;
+  if (Math.abs(dy) > 1) dst.canvas.scrollTop += dy;
 }
+
+/** Punkt über den nächstgelegenen Takt (Anteil in x und y) von einer Ansicht in die andere abbilden. */
+function mapPoint(pairs, p, from, to) {
+  const dist = (b) => Math.hypot(Math.max(b.x0 - p.x, 0, p.x - b.x1), Math.max(b.y0 - p.y, 0, p.y - b.y1));
+  let best = pairs[0];
+  for (const pr of pairs) if (dist(pr[from]) < dist(best[from])) best = pr;
+  const a = best[from];
+  const b = best[to];
+  const clamp = (v) => Math.min(1.5, Math.max(-0.5, v));
+  const fx = clamp((p.x - a.x0) / Math.max(1, a.x1 - a.x0));
+  const fy = clamp((p.y - a.y0) / Math.max(1, a.y1 - a.y0));
+  return { x: b.x0 + fx * (b.x1 - b.x0), y: b.y0 + fy * (b.y1 - b.y0) };
+}
+// sobald der Satz steht (asynchron), an das Original angleichen
+resultView.onEngraved = () => syncView(viewer, resultView);
 $('#canvas').addEventListener('scroll', () => syncView(viewer, resultView), { passive: true });
 $('#canvas-result').addEventListener('scroll', () => syncView(resultView, viewer), { passive: true });
 

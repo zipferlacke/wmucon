@@ -19,6 +19,18 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.10" date="2026-12-15">
+      <description>
+        <ul>
+          <li>Bug fix: accidentals (♯, ♭, ♮) are shown in the result view and in the exported file.</li>
+          <li>Bug fix: original and result show the same spot when scrolling and zooming, also with a moved split.</li>
+          <li>Bug fix: a sharp split by a staff line is no longer recognised as a quarter rest.</li>
+          <li xml:lang="de">Bugfix: Vorzeichen (♯, ♭, ♮) werden in der Ergebnis-Ansicht und in der exportierten Datei angezeigt.</li>
+          <li xml:lang="de">Bugfix: Original und Ergebnis zeigen beim Scrollen und Zoomen dieselbe Stelle, auch bei verschobener Aufteilung.</li>
+          <li xml:lang="de">Bugfix: Ein von einer Notenlinie geteiltes Kreuz wird nicht mehr als Viertelpause erkannt.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.9" date="2026-12-15">
       <description>
         <ul>

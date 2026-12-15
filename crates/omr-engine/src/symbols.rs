@@ -214,6 +214,47 @@ fn accidental_from_blob(g: &image::GrayImage, staves: &[Staff], heads: &mut [Hea
     true
 }
 
+/// Sieht das Zeichenmodell (Mitte und vier Stellen darum, im Maßstab der Notenzeile) hier eher ein
+/// Vorzeichen als eine Pause?
+fn looks_like_accidental(g: &image::GrayImage, staves: &[Staff], k: usize, (x, y, w, h): (f64, f64, f64, f64)) -> bool {
+    let sil = staff_il(staves, k, x + w / 2.0);
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let mut pos = vec![(cx, cy, sil)];
+    for (dx, dy) in [(-0.3, 0.0), (0.3, 0.0), (0.0, -0.3), (0.0, 0.3)] {
+        pos.push((cx + dx * w.min(2.0 * sil), cy + dy * h.min(2.0 * sil), sil));
+    }
+    let (mut acc, mut rest) = (0f32, 0f32);
+    for r in crate::glyphs::classify_scaled(g, &pos) {
+        for (c, p) in [(r.class, r.prob), (r.second, r.second_prob)] {
+            if matches!(c, "sharp" | "flat" | "natural") {
+                acc = acc.max(p);
+            } else if c.starts_with("rest") {
+                rest = rest.max(p);
+            }
+        }
+    }
+    acc > rest
+}
+
+/// Teil eines schon erkannten Vorzeichens (z. B. die von einer Notenlinie abgetrennte Hälfte eines ♯):
+/// gleiche Spalte, direkt darüber oder darunter → dem Vorzeichen zuschlagen → `true`.
+fn joins_accidental(overlay: &mut [Symbol], staves: &[Staff], (x, y, w, h): (f64, f64, f64, f64), k: usize) -> bool {
+    let sil = staff_il(staves, k, x + w / 2.0);
+    let Some(s) = overlay.iter_mut().find(|s| {
+        s.kind == "alter" && {
+            let ov = (s.x + s.w).min(x + w) - s.x.max(x);
+            let gap = (y - (s.y + s.h)).max(s.y - (y + h));
+            ov > 0.5 * w.min(s.w) && gap < 0.6 * sil && (s.h + h + gap.max(0.0)) < 4.5 * sil
+        }
+    }) else {
+        return false;
+    };
+    let (x0, y0) = (s.x.min(x), s.y.min(y));
+    let (x1, y1) = ((s.x + s.w).max(x + w), (s.y + s.h).max(y + h));
+    (s.x, s.y, s.w, s.h) = (x0, y0, x1 - x0, y1 - y0);
+    true
+}
+
 fn sym(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f64, conf: f64, staff: usize) -> Symbol {
     Symbol {
         id: 0,
@@ -1421,7 +1462,7 @@ pub fn detect_with(
     }
 
     // ------------------------------------------------------------ 6. Pausen, Hilfslinien
-    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay);
+    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay, gray);
     ledgers(bin, staves, &heads, il, scale.line as f64, &mut overlay);
     for (r, h) in corr {
         let dur = match h {
@@ -1766,7 +1807,7 @@ pub fn detect_with(
     // Unbekannte Flecken genau ansehen: sicheres ♭/♯/♮ mit einer Note rechts daneben wird zu deren
     // Vorzeichen (oft ein ♭, dessen Strich als Hals erkannt wurde – übrig bleibt nur der Bauch)
     if let Some(g) = gray {
-        unknown.retain(|&(x, y, w, h, k, _)| !accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k));
+        unknown.retain(|&(x, y, w, h, k, _)| !(joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k)));
     }
     for &(x, y, w, h, k, g) in &unknown {
         if std::env::var("OMR_UNKNOWN").is_ok() {
@@ -2004,7 +2045,7 @@ pub fn detect_with(
                 if recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) > 0 {
                     continue;
                 }
-                if accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k) {
+                if joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k) {
                     continue;
                 }
             }
@@ -2664,6 +2705,7 @@ fn find_rests(
     barlines: &[Barline],
     il: f64,
     overlay: &mut Vec<Symbol>,
+    gray: Option<&image::GrayImage>,
 ) -> (Vec<Rest>, Vec<(f64, usize)>) {
     let mut out = Vec::new();
     let mut similes = Vec::new();
@@ -2737,6 +2779,13 @@ fn find_rests(
         {
             let col_max = (c.x0..=c.x1).map(|x| vrun(clean, x, cy as u32)).max().unwrap_or(0) as f64;
             if col_max > 2.0 * il {
+                continue;
+            }
+            // direkt vor einem Notenkopf auf gleicher Höhe steht oft ein Vorzeichen (z. B. ein von der Linie
+            // zerteiltes ♯): sieht das Zeichenmodell dort eher ein Vorzeichen als eine Pause, keine Pause
+            if heads.iter().any(|h| h.staff == k && h.x - cx > 0.6 * il && h.x - cx < 2.4 * il && (h.y - cy).abs() < 1.5 * il)
+                && gray.is_some_and(|g| looks_like_accidental(g, staves, k, (c.x0 as f64, c.y0 as f64, cw, ch)))
+            {
                 continue;
             }
             overlay.push(sym("rest", "QUARTER_REST", "rests", c.x0 as f64, c.y0 as f64, cw, ch, 0.6, k));

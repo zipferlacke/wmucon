@@ -2253,6 +2253,7 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                             dyns.sort_by(|a, b| a.0.total_cmp(&b.0));
                             let mut di = 0;
                             let beams = beam_marks(events, beat_group(time));
+                            let accs = accidental_marks(events, key);
                             for (ei, e) in events.iter().enumerate() {
                                 if prev.is_none_or(|v| v == 1) {
                                     while di < dyns.len() && (dyns[di].0 <= e.x + 0.5 * DYN_X_SLACK || e.voice != 1) {
@@ -2271,7 +2272,7 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                                 sum += e.dur;
                                 // Kennung: Seite, Takt auf der Seite, Notenzeile, Ereignis (Ergebnis-Ansicht ordnet so zu)
                                 let id = format!("n{pi}-{page_m}-{}-{ei}", sys.staves.get(p).copied().unwrap_or(p));
-                                write_event(&mut x, e, two, &id, &beams[ei]);
+                                write_event(&mut x, e, two, &id, &beams[ei], &accs[ei]);
                             }
                             // übrige Dynamik (hinter der letzten Note) am Taktende
                             for d in &dyns[di..] {
@@ -2414,7 +2415,43 @@ fn beam_marks(events: &[Event], group: f64) -> Vec<Vec<&'static str>> {
     out
 }
 
-fn write_event(x: &mut String, e: &Event, voices: bool, id: &str, beams: &[&str]) {
+/// Sichtbare Vorzeichen je Ereignis und Ton (MusicXML `<accidental>`; Verovio zeichnet nur diese):
+/// wo der Ton von der Tonart bzw. einem früheren Vorzeichen im selben Takt abweicht.
+/// Fortgesetzte Haltebögen bekommen keins.
+fn accidental_marks(events: &[Event], fifths: i32) -> Vec<Vec<Option<&'static str>>> {
+    let mut out: Vec<Vec<Option<&'static str>>> = events
+        .iter()
+        .map(|e| match &e.kind {
+            EventKind::Note { pitches, .. } => vec![None; pitches.len()],
+            EventKind::Rest => vec![],
+        })
+        .collect();
+    // in Leserichtung über beide Stimmen
+    let mut order: Vec<usize> = (0..events.len()).collect();
+    order.sort_by(|&a, &b| events[a].x.total_cmp(&events[b].x));
+    let mut state: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
+    for i in order {
+        let e = &events[i];
+        let EventKind::Note { pitches, .. } = &e.kind else { continue };
+        for (j, p) in pitches.iter().enumerate() {
+            let tied_in = e.arcs.iter().any(|a| a.tie && !a.start && (a.diatonic == p.diatonic || pitches.len() == 1));
+            let current = state.get(&p.diatonic).copied().unwrap_or_else(|| key_alter(fifths, p.diatonic.rem_euclid(7)));
+            if p.alter != current && !tied_in {
+                out[i][j] = Some(match p.alter {
+                    2 => "double-sharp",
+                    1 => "sharp",
+                    -1 => "flat",
+                    -2 => "flat-flat",
+                    _ => "natural",
+                });
+            }
+            state.insert(p.diatonic, p.alter);
+        }
+    }
+    out
+}
+
+fn write_event(x: &mut String, e: &Event, voices: bool, id: &str, beams: &[&str], accs: &[Option<&str>]) {
     let voice = if voices { format!("<voice>{}</voice>", e.voice) } else { String::new() };
     let d = ((e.dur * DIV as f64).round() as i64).max(1);
     let (ty, dots) = note_type(e.dur);
@@ -2454,6 +2491,9 @@ fn write_event(x: &mut String, e: &Event, voices: bool, id: &str, beams: &[&str]
                 }
                 for _ in 0..dots {
                     x.push_str("<dot/>");
+                }
+                if let Some(a) = accs.get(i).copied().flatten() {
+                    let _ = write!(x, "<accidental>{a}</accidental>");
                 }
                 if i == 0 {
                     for (l, b) in beams.iter().enumerate() {
@@ -2726,5 +2766,27 @@ mod tests_beams {
         assert_eq!(b[1], vec!["begin"]);
         assert_eq!(b[2], vec!["end"]);
         assert_eq!(b[3], vec!["begin"]);
+    }
+}
+
+#[cfg(test)]
+mod tests_accidentals {
+    use super::*;
+
+    fn n(x: f64, diatonic: i32, alter: i32) -> Event {
+        Event { x, dur: 1.0, kind: EventKind::Note { pitches: vec![Pitch { diatonic, alter }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![] }
+    }
+
+    #[test]
+    fn vorzeichen_nach_tonart_und_takt() {
+        // F-Dur (ein ♭): H♭ ohne Zeichen, H mit ♮, danach H wieder ohne, Fis mit ♯
+        let b = 4 * 7 + 6; // H4
+        let f = 4 * 7 + 3; // F4
+        let ev = vec![n(0.0, b, -1), n(1.0, b, 0), n(2.0, b, 0), n(3.0, f, 1)];
+        let a = accidental_marks(&ev, -1);
+        assert_eq!(a[0], vec![None]);
+        assert_eq!(a[1], vec![Some("natural")]);
+        assert_eq!(a[2], vec![None]);
+        assert_eq!(a[3], vec![Some("sharp")]);
     }
 }
