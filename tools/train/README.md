@@ -46,6 +46,33 @@ python3 train_notes.py noten_klavier.npz,noten_sonst.npz notes.onnx 6
 cp notes.onnx ../../crates/omr-engine/models/
 ```
 
+# Erkennungsmodell (alle Zeichen einer Notenzeile auf einmal)
+
+Statt einzelne Ausschnitte einzuordnen, sieht dieses Modell eine ganze Notenzeile und findet darin
+selbst alle Zeichen mit Rahmen: Vorzeichen, Pausen, Notenköpfe, Fähnchen, Punkte, Artikulation,
+Schlüssel, Taktzeichen, Dynamik … (Klassen wie `labels.json`). Ein von einer Linie zerteiltes ♯
+ist für das Modell trotzdem ein ♯. Eigenes kleines Netz in der Art von CenterNet, keine fremde
+Lizenz; Eingabe ein Streifen 128 px hoch (16 Linienabstände, 8 px je Linienabstand), beliebig breit.
+
+Trainingsdaten: Stücke aus dem music21-Korpus, mit MuseScore gesetzt. Das Modell lernt nur aus
+Bildern (PNG, verschlechtert wie Scan/Foto/Kopie); aus MuseScores SVG kommen nur die Lösungen
+(welches Zeichen wo liegt). Alles in einem Schritt:
+
+```sh
+sh det_all.sh det_arbeit 30
+```
+
+Das erzeugt `det_arbeit/det.onnx` und `det_arbeit/det.json`. Am Ende steht je Klasse, wie viele
+Zeichen auf Stücken außerhalb des Trainings gefunden wurden (Genauigkeit = wie viele Funde stimmen,
+Vollständigkeit = wie viele Zeichen gefunden wurden).
+
+Einzeln:
+
+```sh
+python3 det_strips.py seiten labels.json det_a 3   # Streifen + Rahmen (labels.jsonl)
+python3 train_det.py det_a,det_b det.onnx 30 [det.pt]
+```
+
 ## Auf eine eigene Notenausgabe nachtrainieren
 
 Gedruckte Ausgaben sehen verschieden aus (Kopfform, Balkendicke, Papier). Mit einer von Hand
@@ -60,7 +87,7 @@ OMR_LR=6e-4 python3 train_notes.py seite.npz,seite.npz,teil_klavier.npz,teil_son
 
 ## Mac (Apple Silicon) und Asahi Linux
 
-* **Gerät:** `train.py` und `train_notes.py` nehmen automatisch die NVIDIA-GPU (CUDA), unter macOS
+* **Gerät:** `train.py`, `train_notes.py` und `train_det.py` nehmen automatisch die NVIDIA-GPU (CUDA), unter macOS
   die Apple-GPU (MPS), sonst die CPU mit allen Kernen. Erzwingen mit `OMR_DEVICE=cpu|mps|cuda`,
   Threads mit `OMR_THREADS=8`. Unter **Asahi Linux** gibt es für PyTorch keine GPU – dort läuft
   das Training auf der CPU (M1 Pro: 8 Leistungskerne, deutlich schneller als hier im Container).
