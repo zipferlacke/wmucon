@@ -19,30 +19,120 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.9" date="2026-12-15">
+      <description>
+        <ul>
+          <li>New: accidentals in hard-to-read scans are recognized automatically more often.</li>
+          <li>New: the review dialog suggests what an unknown symbol is, applied with one click.</li>
+          <li>New: the app version is shown in the settings.</li>
+          <li>Bug fix: the Linux version (Flatpak) uses the current, supported GNOME runtime.</li>
+          <li>Bug fix: entered accidentals are shown and kept after recalculation.</li>
+          <li>Bug fix: corrected spots are no longer reported as unknown again.</li>
+          <li>Bug fix: the view no longer jumps when a review spot is clicked.</li>
+          <li>Bug fix: an accidental without a matching note is no longer reported as applied; a notice appears instead.</li>
+          <li xml:lang="de">Neu: Vorzeichen in schwer lesbaren Scans werden häufiger automatisch erkannt.</li>
+          <li xml:lang="de">Neu: „Bitte prüfen“ zeigt bei unbekannten Zeichen gleich einen Vorschlag, der sich mit einem Klick übernehmen lässt.</li>
+          <li xml:lang="de">Neu: Die Versionsnummer der App steht in den Einstellungen.</li>
+          <li xml:lang="de">Bugfix: Die Linux-Version (Flatpak) nutzt die aktuelle, weiter unterstützte GNOME-Laufzeitumgebung.</li>
+          <li xml:lang="de">Bugfix: Eingetragene Vorzeichen (♭, ♯, ♮) werden angezeigt und bleiben nach dem Neuberechnen erhalten.</li>
+          <li xml:lang="de">Bugfix: Korrigierte Stellen werden nicht mehr erneut als „unbekannt“ gemeldet.</li>
+          <li xml:lang="de">Bugfix: Beim Anklicken einer Prüfstelle springt die Ansicht nicht mehr weg.</li>
+          <li xml:lang="de">Bugfix: Ein Vorzeichen ohne passende Note wird nicht mehr als „übernommen“ gemeldet, stattdessen erscheint ein Hinweis.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.8" date="2026-12-06">
       <description>
-        <p>Result view engraved like MuseScore (Verovio) with stems per voice, beams, lyrics, title and footnotes in place, notes still clickable; review marks in both views and switchable; resizable split between original and result; progress lists every step per page with percent, a steadily moving bar and a calm time estimate; MusicXML now contains beams.</p>
-        <p xml:lang="de">Ergebnis-Ansicht wie in MuseScore gesetzt (Verovio) mit Hälsen je Stimme, Balken, Liedtext, Titel und Fußnoten an ihrer Stelle, Noten weiter anklickbar; Prüf-Markierungen in beiden Ansichten und abschaltbar; Trenner zwischen Original und Ergebnis verschiebbar; Fortschritt mit allen Schritten je Seite und Prozent, gleichmäßigem Balken und ruhiger Restzeit; MusicXML enthält jetzt Balken.</p>
+        <ul>
+          <li>New: the result view shows the notes like finished engraving – with beams, slurs, lyrics, title and composer. Notes can still be clicked there.</li>
+          <li>New: review marks are also shown in the result view and can be toggled with the eye button or the M key.</li>
+          <li>New: the split between original and result can be moved with the divider in the middle.</li>
+          <li>New: during recognition every step per page is listed with its progress and the time left.</li>
+          <li>New: the exported MusicXML file now contains beams.</li>
+          <li xml:lang="de">Neu: Die Ergebnis-Ansicht zeigt die Noten wie ein fertiger Notensatz – mit Balken, Bögen, Liedtext, Titel und Komponist. Die Noten lassen sich dort weiterhin anklicken.</li>
+          <li xml:lang="de">Neu: Prüf-Markierungen gibt es auch in der Ergebnis-Ansicht. Mit dem Augen-Knopf oder der Taste M lassen sie sich ein- und ausblenden.</li>
+          <li xml:lang="de">Neu: Die Aufteilung zwischen Original und Ergebnis lässt sich mit dem Trenner in der Mitte verschieben.</li>
+          <li xml:lang="de">Neu: Während der Erkennung sind alle Schritte je Seite mit Fortschritt und Restzeit zu sehen.</li>
+          <li xml:lang="de">Neu: Die exportierte MusicXML-Datei enthält jetzt Balken.</li>
+        </ul>
       </description>
     </release>
     <release version="0.0.7" date="2026-12-03">
       <description>
-        <p>The Flatpak now reports its correct version number; undo/redo for corrections; “not relevant” is remembered; progress with steps and estimated time left; new colours by symbol type, measures shown as barlines with an orange tint on problems; redesigned dialogs, a drawn rectangle is recognised; beams between stems and staff-line remnants are no longer reported as unexplained ink; ¢/C shown as such.</p>
-        <p xml:lang="de">Das Flatpak kennt jetzt seine richtige Versionsnummer; Rückgängig/Wiederholen für Korrekturen; „nicht relevant“ wird gemerkt; Fortschritt mit Schritten und geschätzter Restzeit; neue Farben nach Zeichenart, Takte als Taktstriche mit oranger Hinterlegung bei Problemen; neue Dialoge, selbst gezogene Rechtecke werden erkannt; Balken zwischen Hälsen und Notenlinienreste gelten nicht mehr als unerklärte Tinte; ¢/C wird als solches angezeigt.</p>
+        <ul>
+          <li>New: corrections can be undone and redone (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, or the arrow buttons).</li>
+          <li>New: “not relevant” is kept, even after a new recognition.</li>
+          <li>New: progress bar with the current step and estimated time left.</li>
+          <li>New: colours by symbol type – notes and rests dark blue, accidentals light blue, clefs and time signatures violet, barlines and brackets orange. Measures with a problem have an orange background.</li>
+          <li>New: redesigned dialogs with a close button; “please check” only shows matching suggestions.</li>
+          <li>New: a self-drawn rectangle is recognised, and one click applies the result.</li>
+          <li>New: accidentals right before notes are recognised better.</li>
+          <li>Bug fix: the Linux version (Flatpak) shows the correct version number.</li>
+          <li>Bug fix: beams, dots and staff-line remnants are no longer reported as unknown.</li>
+          <li>Bug fix: the page button at the top is no longer cut off.</li>
+          <li>Bug fix: with ¢ the time signature is shown as ¢ instead of 4/4.</li>
+          <li xml:lang="de">Neu: Korrekturen lassen sich rückgängig machen und wiederholen (Strg+Z, Strg+Umschalt+Z bzw. Strg+Y oder die Pfeil-Knöpfe).</li>
+          <li xml:lang="de">Neu: „Nicht relevant“ bleibt gespeichert, auch nach einer neuen Erkennung.</li>
+          <li xml:lang="de">Neu: Fortschrittsbalken mit dem aktuellen Schritt und geschätzter Restzeit.</li>
+          <li xml:lang="de">Neu: Farben nach Zeichenart – Noten und Pausen dunkelblau, Vorzeichen hellblau, Schlüssel und Taktart violett, Taktstriche und Klammern orange. Takte mit Problem sind orange hinterlegt.</li>
+          <li xml:lang="de">Neu: Überarbeitete Dialoge mit Schließen-Knopf. „Bitte prüfen“ zeigt nur noch passende Vorschläge.</li>
+          <li xml:lang="de">Neu: In einem selbst gezogenen Rechteck wird erkannt, welches Zeichen dort steht. Ein Klick übernimmt es.</li>
+          <li xml:lang="de">Neu: Vorzeichen direkt vor Noten werden besser erkannt.</li>
+          <li xml:lang="de">Bugfix: Die Linux-Version (Flatpak) zeigt jetzt die richtige Versionsnummer.</li>
+          <li xml:lang="de">Bugfix: Balken, Punkte und Reste von Notenlinien werden nicht mehr als unbekannt gemeldet.</li>
+          <li xml:lang="de">Bugfix: Der Seiten-Knopf oben wird nicht mehr abgeschnitten.</li>
+          <li xml:lang="de">Bugfix: Bei ¢ wird die Taktart als ¢ angezeigt statt als 4/4.</li>
+        </ul>
       </description>
     </release>
     <release version="0.0.6" date="2026-12-03">
       <description>
-        <p>Zoom to the mouse pointer, collapsible sidebar, slurs and ties shown and deletable, note menu shows dot and accidental state, no more false heavy barlines; new AI note model (note values from head, stem, beams/flags and dots), missing barlines in old prints are completed, staves of different size on one page; measures with problems are tinted violet with the suspected spot in red, every voice is checked, unexplained ink is reported (and missed noteheads recovered), result view shows beams, time signatures, braces, lyrics and dynamics.</p>
-        <p xml:lang="de">Zoom zur Mausposition, Seitenleiste ein-/ausblendbar, Bögen sichtbar und löschbar, Notenmenü zeigt Punkt und Vorzeichen, keine falschen dicken Taktstriche mehr; neues KI-Notenmodell (Notenwert aus Kopf, Hals, Balken/Fähnchen und Punkt), fehlende Taktstriche in alten Drucken werden ergänzt, Zeilen verschiedener Größe auf einer Seite; takte mit Problem violett, vermutete Fehlerstelle rot, jede Stimme wird geprüft, unerklärte Tinte wird gemeldet (übersehene Köpfe ergänzt), Ergebnis-Ansicht mit Balken, Taktart, Klammern, Liedtext und Dynamik.</p>
+        <ul>
+          <li>New: more accurate note values – head, stem, flags, beams and dots are evaluated together for each note.</li>
+          <li>New: missing stems and overlooked chord notes are added.</li>
+          <li>New: old prints without barlines are divided into measures.</li>
+          <li>New: every voice is checked on its own; on an error the suspected spot is marked.</li>
+          <li>New: marks in the image that belong to no recognised symbol are reported.</li>
+          <li>New: slurs and ties are shown and can be deleted with a click.</li>
+          <li>New: the sidebar can be shown and hidden.</li>
+          <li>New: the result view shows beams, time signature, brackets, lyrics, dynamics and texts.</li>
+          <li>New: the note menu shows whether a note has a dot or an accidental.</li>
+          <li>Bug fix: zooming always goes to the mouse position.</li>
+          <li>Bug fix: staves of different sizes on one page are evaluated correctly.</li>
+          <li>Bug fix: final notes at the end of a piece no longer count as errors.</li>
+          <li>Bug fix: barlines are no longer exported as thick lines by mistake.</li>
+          <li xml:lang="de">Neu: Genauere Notenwerte – Kopf, Hals, Fähnchen, Balken und Punkte werden je Note gemeinsam ausgewertet.</li>
+          <li xml:lang="de">Neu: Fehlende Hälse und übersehene Akkordtöne werden ergänzt.</li>
+          <li xml:lang="de">Neu: Alte Drucke ohne Taktstriche werden in Takte eingeteilt.</li>
+          <li xml:lang="de">Neu: Jede Stimme wird einzeln geprüft. Bei einem Fehler wird die vermutete Stelle markiert.</li>
+          <li xml:lang="de">Neu: Stellen im Notenbild, die zu keinem erkannten Zeichen gehören, werden gemeldet.</li>
+          <li xml:lang="de">Neu: Bindebögen und Haltebögen werden angezeigt und lassen sich per Klick löschen.</li>
+          <li xml:lang="de">Neu: Die Seitenleiste lässt sich ein- und ausblenden.</li>
+          <li xml:lang="de">Neu: Die Ergebnis-Ansicht zeigt Balken, Taktart, Klammern, Liedtext, Dynamik und Texte.</li>
+          <li xml:lang="de">Neu: Das Notenmenü zeigt, ob eine Note einen Punkt oder ein Vorzeichen hat.</li>
+          <li xml:lang="de">Bugfix: Zoomen geht immer zur Mausposition.</li>
+          <li xml:lang="de">Bugfix: Notenzeilen in unterschiedlicher Größe auf einer Seite werden richtig ausgewertet.</li>
+          <li xml:lang="de">Bugfix: Schlussnoten am Ende eines Stücks gelten nicht mehr als Fehler.</li>
+          <li xml:lang="de">Bugfix: Taktstriche werden nicht mehr fälschlich als dicke Striche exportiert.</li>
+        </ul>
       </description>
     </release>
     <release version="0.0.5" date="2026-12-02">
       <description>
-        <p>Result view next to the original (scrolls together, measures that do not add up are marked red),
-          edit notes with a click (value, dot, pitch, accidental, delete), consistent dark mode, trackpad pinch zoom.</p>
-        <p xml:lang="de">Ergebnis-Ansicht neben dem Original (scrollt mit, Takte die nicht aufgehen sind rot markiert),
-          Noten per Klick bearbeiten (Wert, Punkt, Tonhöhe, Vorzeichen, löschen), durchgängiger dunkler Modus, Zoomen per Trackpad.</p>
+        <ul>
+          <li>New: result view next to the original that follows scrolling and zooming; measures that do not add up are marked in both views.</li>
+          <li>New: clicking a note opens a menu to change value, dot, pitch and accidental or to delete the note.</li>
+          <li>New: the recognised value is shown above each note.</li>
+          <li>New: the region menu shows real music symbols.</li>
+          <li>Bug fix: dark mode is consistent everywhere, and the notification banner no longer darkens the interface.</li>
+          <li>Bug fix: two-finger zoom on the trackpad zooms the notes instead of the whole interface.</li>
+          <li xml:lang="de">Neu: Ergebnis-Ansicht neben dem Original, die beim Scrollen und Zoomen mitläuft. Takte, die nicht aufgehen, sind in beiden Ansichten markiert.</li>
+          <li xml:lang="de">Neu: Ein Klick auf eine Note öffnet ein Menü, um Notenwert, Punkt, Tonhöhe und Vorzeichen zu ändern oder die Note zu löschen.</li>
+          <li xml:lang="de">Neu: Über jeder Note steht der erkannte Notenwert.</li>
+          <li xml:lang="de">Neu: Das Bereichs-Menü zeigt echte Notenzeichen.</li>
+          <li xml:lang="de">Bugfix: Der dunkle Modus ist überall einheitlich, das Benachrichtigungs-Banner verdunkelt die Oberfläche nicht mehr.</li>
+          <li xml:lang="de">Bugfix: Zoomen mit zwei Fingern am Trackpad zoomt die Noten statt der ganzen Oberfläche.</li>
+        </ul>
       </description>
     </release>
     <release version="0.0.4" date="2026-12-01"/>

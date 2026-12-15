@@ -7,63 +7,76 @@
 
     "changelog":[
         {
+            "date":"2026-12-15",
+            "version":"0.0.9",
+            "changes":[
+                "Neu: Vorzeichen in schwer lesbaren Scans werden häufiger automatisch erkannt.",
+                "Neu: „Bitte prüfen“ zeigt bei unbekannten Zeichen gleich einen Vorschlag, der sich mit einem Klick übernehmen lässt.",
+                "Neu: Die Versionsnummer der App steht in den Einstellungen.",
+                "Bugfix: Die Linux-Version (Flatpak) nutzt die aktuelle, weiter unterstützte GNOME-Laufzeitumgebung.",
+                "Bugfix: Eingetragene Vorzeichen (♭, ♯, ♮) werden angezeigt und bleiben nach dem Neuberechnen erhalten.",
+                "Bugfix: Korrigierte Stellen werden nicht mehr erneut als „unbekannt“ gemeldet.",
+                "Bugfix: Beim Anklicken einer Prüfstelle springt die Ansicht nicht mehr weg.",
+                "Bugfix: Ein Vorzeichen ohne passende Note wird nicht mehr als „übernommen“ gemeldet, stattdessen erscheint ein Hinweis."
+            ]
+        },
+        {
             "date":"2026-12-06",
             "version":"0.0.8",
             "changes":[
-                "Ergebnis-Reiter neu: die erkannten Noten werden jetzt wie in MuseScore gesetzt (mit Verovio) – Hälse je Stimme, Balken, Bögen, Liedtext und Strophen; Titel, Komponist und Fußnoten stehen an ihrer Stelle wie im Original. Noten bleiben anklickbar.",
-                "Prüf-Markierungen (orange Takte, rote Stellen) auch im Ergebnis; mit dem Augen-Knopf oder der Taste M links und rechts ein- und ausblenden.",
-                "Breite von Original und Ergebnis mit dem Trenner in der Mitte verschiebbar (Doppelklick = Hälfte).",
-                "Fortschritt beim Erkennen: Liste aller Schritte je Seite (Notenlinien, KI, Texte, Noten) mit Prozent – fertige schwarz, kommende grau; der Balken läuft gleichmäßig weiter, die Restzeit zählt ruhig herunter und lernt die Dauer jedes Schritts auf diesem Rechner.",
-                "MusicXML enthält jetzt Balken (Achtel und kürzer je Zählzeit gruppiert)."
+                "Neu: Die Ergebnis-Ansicht zeigt die Noten wie ein fertiger Notensatz – mit Balken, Bögen, Liedtext, Titel und Komponist. Die Noten lassen sich dort weiterhin anklicken.",
+                "Neu: Prüf-Markierungen gibt es auch in der Ergebnis-Ansicht. Mit dem Augen-Knopf oder der Taste M lassen sie sich ein- und ausblenden.",
+                "Neu: Die Aufteilung zwischen Original und Ergebnis lässt sich mit dem Trenner in der Mitte verschieben.",
+                "Neu: Während der Erkennung sind alle Schritte je Seite mit Fortschritt und Restzeit zu sehen.",
+                "Neu: Die exportierte MusicXML-Datei enthält jetzt Balken."
             ]
         },
         {
             "date":"2026-12-03",
             "version":"0.0.7",
             "changes":[
-                "Flatpak: die App kennt jetzt ihre richtige Versionsnummer (vorher meldete sie sich intern immer als 0.1.0).",
-                "Rückgängig und Wiederholen für Korrekturen: Strg+Z, Strg+Umschalt+Z (oder Strg+Y) und Pfeil-Knöpfe in der Werkzeugleiste.",
-                "„Nicht relevant“ wird gemerkt: die Stelle wird auch nach einer neuen Erkennung nicht mehr gemeldet.",
-                "Balkenstücke und Punkte, die zu einer erkannten Note gehören, gelten nicht mehr als unbekannt; der Kasten umfasst die ganze Note mit Punkt und Fähnchen.",
-                "Vorzeichen direkt vor Noten werden gezielt im Maßstab der jeweiligen Notenzeile gesucht.",
-                "Fortschritt beim Erkennen: Balken bewegt sich je Schritt (Notenlinien, KI, Texte, Zeichen), dazu Text und geschätzte Restzeit (lernt die Geschwindigkeit des Rechners).",
-                "Seiten-Knopf oben wird nicht mehr abgeschnitten.",
-                "Neue Farben: Noten und Pausen dunkelblau, Vorzeichen hellblau, Schlüssel und Taktart violett, Taktstriche und Klammern orange. Takte sind nur noch als Taktstrich zu sehen; stimmt etwas nicht, ist der Takt orange hinterlegt.",
-                "Dialoge mit ✕ oben rechts. „Bitte prüfen“ zeigt nur noch passende Vorschläge, „Nicht relevant“ und „Zeichen selbst markieren“.",
-                "Selbst gezogenes Rechteck wird erkannt (z. B. „♯ (91 %)“) – ein Klick übernimmt es für die Note daneben; die Zeichenauswahl gibt es weiterhin zum Aufklappen.",
-        "Balken zwischen zwei Notenhälsen und Reste von Notenlinien gelten nicht mehr als unerklärte Tinte; die Seitenleiste zeigt ¢ bzw. C statt „4/4“."
+                "Neu: Korrekturen lassen sich rückgängig machen und wiederholen (Strg+Z, Strg+Umschalt+Z bzw. Strg+Y oder die Pfeil-Knöpfe).",
+                "Neu: „Nicht relevant“ bleibt gespeichert, auch nach einer neuen Erkennung.",
+                "Neu: Fortschrittsbalken mit dem aktuellen Schritt und geschätzter Restzeit.",
+                "Neu: Farben nach Zeichenart – Noten und Pausen dunkelblau, Vorzeichen hellblau, Schlüssel und Taktart violett, Taktstriche und Klammern orange. Takte mit Problem sind orange hinterlegt.",
+                "Neu: Überarbeitete Dialoge mit Schließen-Knopf. „Bitte prüfen“ zeigt nur noch passende Vorschläge.",
+                "Neu: In einem selbst gezogenen Rechteck wird erkannt, welches Zeichen dort steht. Ein Klick übernimmt es.",
+                "Neu: Vorzeichen direkt vor Noten werden besser erkannt.",
+                "Bugfix: Die Linux-Version (Flatpak) zeigt jetzt die richtige Versionsnummer.",
+                "Bugfix: Balken, Punkte und Reste von Notenlinien werden nicht mehr als unbekannt gemeldet.",
+                "Bugfix: Der Seiten-Knopf oben wird nicht mehr abgeschnitten.",
+                "Bugfix: Bei ¢ wird die Taktart als ¢ angezeigt statt als 4/4."
             ]
         },
         {
             "date":"2026-12-03",
             "version":"0.0.6",
             "changes":[
-                "Zoomen geht immer zur Mausposition – mit Knöpfen, Tasten (+/−), Strg+Mausrad und Trackpad, im Original wie im Ergebnis.",
-                "Seitenleiste lässt sich ein- und ausblenden (Knopf links in der Werkzeugleiste), die Noten nutzen dann die ganze Breite.",
-                "Bindebögen und Haltebögen werden angezeigt (orange, Haltebogen gestrichelt) und im Ergebnis gezeichnet; per Klick löschbar.",
-                "Notenmenü zeigt den aktuellen Zustand: Punkt und Vorzeichen sind hervorgehoben, wenn die Note sie hat.",
-                "Taktstriche werden nicht mehr fälschlich als dicke Striche exportiert (dick nur noch im Vergleich zu den übrigen Taktstrichen).",
-                "Neues KI-Notenmodell: schaut sich jeden Notenkopf mit Hals, Balken, Fähnchen und Punkt an und bestimmt den Notenwert direkt (Kopfart, Halsrichtung, Anzahl Fähnchen/Balken, Punkte).",
-                "Ganze statt Halbe, falsche Punkte und falsche Achtel bei Hälsen nach unten werden dadurch deutlich seltener; fehlende Hälse und übersehene Köpfe in Akkorden werden ergänzt, doppelt gefundene Köpfe zusammengefasst.",
-                "Alte Drucke ohne Taktstriche (nur Mensurstriche): die Takte werden aus ¢/C und den Notenwerten ergänzt; Schlussnoten (Doppelganze) gelten nicht mehr als Fehler.",
-                "Zeilen in verschiedener Größe auf einer Seite (z. B. Instrumente kleiner als der Chorsatz) werden je Zeile richtig ausgewertet.",
-                "Trainingswerkzeuge laufen auch auf dem Mac (Apple-GPU) und unter Asahi Linux; eigene Notenausgaben lassen sich mit page_crops.py nachtrainieren.",
-                "Takte mit Problem sind violett hinterlegt; rot markiert ist nur die Stelle, ab der der Fehler vermutet wird (aus dem Vergleich mit den anderen Stimmen). Lässt sie sich nicht eingrenzen, ist der ganze Takt rot.",
-                "Jede Stimme wird einzeln geprüft – fehlt in der zweiten Stimme eine Note, fällt das jetzt auf.",
-                "Neue Prüfung „unerklärte Tinte“: Reste ab etwa einem halben Notenkopf, die zu keinem erkannten Zeichen gehören, werden gemeldet; steckt sicher ein Notenkopf darin, wird die Note ergänzt (z. B. hohle Köpfe mit aufgebrochenem Ring).",
-                "Ergebnis-Ansicht zeigt jetzt auch Balken (wie MuseScore), Taktart, Klammern/Akkoladen, Liedtext, Dynamik und Texte, Sekunden im Akkord versetzt und Zeilen in eigener Größe."
+                "Neu: Genauere Notenwerte – Kopf, Hals, Fähnchen, Balken und Punkte werden je Note gemeinsam ausgewertet.",
+                "Neu: Fehlende Hälse und übersehene Akkordtöne werden ergänzt.",
+                "Neu: Alte Drucke ohne Taktstriche werden in Takte eingeteilt.",
+                "Neu: Jede Stimme wird einzeln geprüft. Bei einem Fehler wird die vermutete Stelle markiert.",
+                "Neu: Stellen im Notenbild, die zu keinem erkannten Zeichen gehören, werden gemeldet.",
+                "Neu: Bindebögen und Haltebögen werden angezeigt und lassen sich per Klick löschen.",
+                "Neu: Die Seitenleiste lässt sich ein- und ausblenden.",
+                "Neu: Die Ergebnis-Ansicht zeigt Balken, Taktart, Klammern, Liedtext, Dynamik und Texte.",
+                "Neu: Das Notenmenü zeigt, ob eine Note einen Punkt oder ein Vorzeichen hat.",
+                "Bugfix: Zoomen geht immer zur Mausposition.",
+                "Bugfix: Notenzeilen in unterschiedlicher Größe auf einer Seite werden richtig ausgewertet.",
+                "Bugfix: Schlussnoten am Ende eines Stücks gelten nicht mehr als Fehler.",
+                "Bugfix: Taktstriche werden nicht mehr fälschlich als dicke Striche exportiert."
             ]
         },
         {
             "date":"2026-12-02",
             "version":"0.0.5",
             "changes":[
-                "Neue Ergebnis-Ansicht neben dem Original: zeigt die Noten so, wie das Programm sie verstanden hat, und scrollt und zoomt mit dem Original mit. Takte, die nicht aufgehen, sind in beiden Ansichten rot markiert.",
-                "Klick auf eine Note (im Original oder im Ergebnis): Notenwert, Punkt, Tonhöhe und Vorzeichen direkt ändern oder die Note löschen. Korrekturen bleiben erhalten, auch wenn ein Bereich neu erkannt wird.",
-                "Kästen umfassen jetzt die ganze Note (Kopf, Hals und Fähnchen), darüber steht der erkannte Notenwert.",
-                "Dunkler Modus durchgängig mit den Farben aus wuefl-libs, das Benachrichtigungs-Banner verdunkelt die Oberfläche nicht mehr.",
-                "Zoomen mit zwei Fingern am Trackpad zoomt die Noten statt der ganzen Oberfläche.",
-                "Bereichs-Menü kompakt mit echten Notenzeichen (Schrift Bravura)."
+                "Neu: Ergebnis-Ansicht neben dem Original, die beim Scrollen und Zoomen mitläuft. Takte, die nicht aufgehen, sind in beiden Ansichten markiert.",
+                "Neu: Ein Klick auf eine Note öffnet ein Menü, um Notenwert, Punkt, Tonhöhe und Vorzeichen zu ändern oder die Note zu löschen.",
+                "Neu: Über jeder Note steht der erkannte Notenwert.",
+                "Neu: Das Bereichs-Menü zeigt echte Notenzeichen.",
+                "Bugfix: Der dunkle Modus ist überall einheitlich, das Benachrichtigungs-Banner verdunkelt die Oberfläche nicht mehr.",
+                "Bugfix: Zoomen mit zwei Fingern am Trackpad zoomt die Noten statt der ganzen Oberfläche."
             ]
         },
         {

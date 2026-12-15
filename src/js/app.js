@@ -32,7 +32,7 @@ const viewer = new Viewer($('#canvas'), $('#tooltip'), {
     syncView(viewer, resultView);
   },
   onRegion: showRegionMenu,
-  onCheck: (i) => openCheck(i),
+  onCheck: (i, at) => openCheck(i, at),
   onNote: (i, at, p) => showNoteMenu(i, at, p),
   onArc: (i, at) => showArcMenu(i, at),
 });
@@ -40,7 +40,7 @@ const viewer = new Viewer($('#canvas'), $('#tooltip'), {
 const resultView = new Viewer($('#canvas-result'), $('#tooltip'), {
   mode: 'result',
   onZoom: () => syncView(resultView, viewer),
-  onCheck: (i) => openCheck(i),
+  onCheck: (i, at) => openCheck(i, at),
   onNote: (i, at, p) => showNoteMenu(i, at, p),
   onArc: (i, at) => showArcMenu(i, at),
 });
@@ -533,12 +533,13 @@ function gotoCheck(dir) {
   openCheck(list[next].i);
 }
 
-function openCheck(i) {
+/** Prüfstelle öffnen: angeklickt (`click` = Mausposition) ohne die Ansicht zu bewegen, beim Weiterblättern hinfahren. */
+function openCheck(i, click = null) {
   const page = state.result.report.pages[state.pageIndex];
   const c = page.checks?.[i];
   if (!c) return;
   checkIndex = i;
-  const at = viewer.focusCheck(i);
+  const at = click ? (viewer.focusCheck(i, false), click) : viewer.focusCheck(i);
   // Bereich etwas größer als die Markierung, damit das Zeichen sicher drin ist
   const pad = (page.interline ?? 20) * 0.2;
   showRegionMenu({ x: c.x - pad, y: c.y - pad, w: c.w + 2 * pad, h: c.h + 2 * pad }, at ?? { x: innerWidth / 2, y: innerHeight / 2 }, c);
@@ -570,7 +571,9 @@ function showRegionMenu(region, at, check = null) {
   const auto = $('#region-auto');
   auto.hidden = true;
   auto.innerHTML = '';
+  // eigenes Rechteck und unbekannte Stellen: gleich ansehen lassen, was dort steht (genau der Fleck)
   if (!check) autoRecognize(region);
+  else if (['unknown', 'ink'].includes(check.kind)) autoRecognize(region, { x: check.x, y: check.y, w: check.w, h: check.h });
   m.hidden = false;
   placeMenu(m, at);
 }
@@ -592,13 +595,13 @@ const CLASS_HINT = {
 };
 
 /** Rechteck selbst gezogen: erkennen lassen, was darin ist, und die passende Korrektur anbieten. */
-async function autoRecognize(region) {
+async function autoRecognize(region, look = region) {
   const box = $('#region-auto');
   box.hidden = false;
   box.innerHTML = `<p class="small muted">${t('region.recognizing')}</p>`;
   let res = [];
   try {
-    res = (await api.classifyRegion(state.result.jobId, state.pageIndex, region)) ?? [];
+    res = (await api.classifyRegion(state.result.jobId, state.pageIndex, look)) ?? [];
   } catch {
     res = [];
   }
@@ -618,6 +621,8 @@ async function autoRecognize(region) {
   }
   if (items.length) {
     box.innerHTML = `<p class="small muted">${t('region.apply')}</p>${items.slice(0, 3).join('')}`;
+  } else if (pendingCheck) {
+    box.hidden = true; // Prüf-Dialog: Auswahl bleibt eingeklappt, Erklärung steht schon oben
   } else {
     box.innerHTML = `<p class="small muted">${t('region.nothingRecognized')}</p>`;
     $('#region-palette').open = true;
@@ -753,6 +758,9 @@ async function applyHint(region, hint) {
       );
     } else if (hint === 'nothing') {
       notify(res.removed ? t('region.removed', { n: res.removed }) : t('region.nothingThere'), 'info', 3500);
+    } else if (['flat', 'sharp', 'natural'].includes(hint) && !res.added) {
+      // Vorzeichen ohne Note: nichts geändert – sagen, statt „übernommen“ zu melden
+      notify(t('region.noNoteForAcc'), 'warning', 7000);
     } else {
       notify(t('region.corrected'), 'success', 3000);
     }
@@ -1017,6 +1025,9 @@ function initSettingsDialog() {
   const f = $('#settings-form');
 
   $('#btn-settings').addEventListener('click', async () => {
+    api.appVersion().then((v) => {
+      $('#app-version').textContent = v ? t('settings.version', { v }) : t('settings.versionWeb');
+    });
     const s = state.settings;
     f.musescorePath.value = s.musescorePath ?? '';
     f.ocr.checked = s.ocr !== false;

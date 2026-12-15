@@ -212,13 +212,20 @@ export class Viewer {
     done(null);
   }
 
-  /** Prüfstelle anfahren (zoomen, zentrieren, hervorheben) und ihre Position auf dem Bildschirm liefern. */
-  focusCheck(i) {
+  /**
+   * Prüfstelle hervorheben und ihre Position auf dem Bildschirm liefern; mit `move` (Weiterblättern)
+   * auch hinzoomen und zentrieren – beim direkten Anklicken bleibt die Ansicht, wo sie ist.
+   */
+  focusCheck(i, move = true) {
     const c = this.page?.checks?.[i];
     if (!c || !this.svg) return null;
     for (const r of this.svg.querySelectorAll('.check.is-current')) r.classList.remove('is-current');
     const rect = this.svg.querySelector(`.check[data-c="${i}"]`);
     rect?.classList.add('is-current');
+    if (!move) {
+      const b = rect?.getBoundingClientRect();
+      return b ? { x: b.right, y: b.top } : null;
+    }
     // so zoomen, dass ca. 12 Linienabstände um die Stelle sichtbar sind
     const il = this.page.interline ?? 20;
     const want = Math.min(2, Math.max(0.3, this.canvas.clientHeight / ((c.h + 10 * il) * 1.2)));

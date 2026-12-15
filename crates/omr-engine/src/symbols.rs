@@ -167,6 +167,53 @@ pub(crate) fn sym_pub(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64
     sym(kind, shape, cat, x, y, w, h, conf, staff)
 }
 
+/// Fleck mit dem Zeichenmodell im Maßstab der Notenzeile ansehen (wie „Bereich prüfen“: Mitte und
+/// vier Stellen darum). Ist er sicher ein ♭/♯/♮ und steht rechts daneben eine Note ohne Vorzeichen,
+/// bekommt sie es (und es wird gezeichnet) → `true`.
+fn accidental_from_blob(g: &image::GrayImage, staves: &[Staff], heads: &mut [Head], overlay: &mut Vec<Symbol>, (x, y, w, h): (f64, f64, f64, f64), k: usize) -> bool {
+    let sil = staff_il(staves, k, x + w / 2.0);
+    if w > 2.0 * sil || h > 4.5 * sil || h < 0.8 * sil {
+        return false;
+    }
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    // nur wenn rechts daneben überhaupt eine Note ohne Vorzeichen steht (spart das Modell)
+    let near = |hd: &Head| hd.staff == k && hd.acc.is_none() && hd.x > cx && hd.x - cx < 3.0 * sil && (hd.y - cy).abs() < 1.2 * sil;
+    if !heads.iter().any(near) {
+        return false;
+    }
+    let mut pos = vec![(cx, cy, sil)];
+    for (dx, dy) in [(-0.3, 0.0), (0.3, 0.0), (0.0, -0.3), (0.0, 0.3)] {
+        pos.push((cx + dx * w.min(2.0 * sil), cy + dy * h.min(2.0 * sil), sil));
+    }
+    let mut best: Option<(Acc, f32)> = None;
+    for r in crate::glyphs::classify_scaled(g, &pos) {
+        for (c, p) in [(r.class, r.prob), (r.second, r.second_prob)] {
+            let acc = match c {
+                "flat" => Acc::Flat,
+                "sharp" => Acc::Sharp,
+                "natural" => Acc::Natural,
+                _ => continue,
+            };
+            if best.is_none_or(|b| p > b.1) {
+                best = Some((acc, p));
+            }
+        }
+    }
+    let Some((acc, p)) = best.filter(|b| b.1 >= 0.65) else { return false };
+    if std::env::var("OMR_ACC").is_ok() {
+        eprintln!("Fleck → Vorzeichen {x:.0},{y:.0} {w:.0}x{h:.0}: {acc:?} {p:.2}");
+    }
+    let Some(hd) = heads.iter_mut().filter(|hd| near(hd)).min_by(|a, b| (a.x - cx).total_cmp(&(b.x - cx))) else { return false };
+    hd.acc = Some(acc);
+    let shape = match acc {
+        Acc::Sharp => "SHARP",
+        Acc::Flat => "FLAT",
+        _ => "NATURAL",
+    };
+    overlay.push(sym("alter", shape, "accidentals", x, y, w, h, p as f64, k));
+    true
+}
+
 fn sym(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f64, conf: f64, staff: usize) -> Symbol {
     Symbol {
         id: 0,
@@ -1337,20 +1384,39 @@ pub fn detect_with(
             }
             _ => continue,
         };
-        // Note im Bereich (Klick auf die Note) – sonst die nächste Note rechts vom Vorzeichen
+        let shape = match acc {
+            Acc::Sharp => "SHARP",
+            Acc::Flat => "FLAT",
+            _ => "NATURAL",
+        };
+        // Vorzeichen des Nutzers sichtbar machen; ein erkanntes an derselben Stelle ersetzen
+        let draw = |overlay: &mut Vec<Symbol>, x: f64, y: f64, w: f64, h: f64, k: usize| {
+            overlay.retain(|s| !(s.kind == "alter" && s.x < x + w && s.x + s.w > x && s.y < y + h && s.y + s.h > y));
+            overlay.push(sym("alter", shape, "accidentals", x, y, w, h, 1.0, k));
+        };
+        // Note im Bereich (Klick auf die Note): Vorzeichen links davor zeichnen
         if heads.iter().any(|hd| inside(r, hd.x, hd.y)) {
             for hd in heads.iter_mut().filter(|hd| inside(r, hd.x, hd.y)) {
                 hd.acc = Some(acc);
+                let (ax, ay) = (hd.x - 1.9 * il, hd.y - if acc == Acc::Flat { 1.5 } else { 1.0 } * il);
+                draw(&mut overlay, ax, ay, 0.9 * il, 2.0 * il, hd.staff);
             }
             continue;
         }
+        // sonst gehört es zur nächsten Note rechts vom Vorzeichen: erst eine auf Höhe des Rechtecks
+        // (gezogenes Rechteck kann größer sein), sonst nahe seiner Mitte
         let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let in_band = |hd: &Head| hd.x > cx && hd.x - (r.x + r.w) < 2.5 * il && hd.y >= r.y - 0.5 * il && hd.y <= r.y + r.h + 0.5 * il;
+        let near_mid = |hd: &Head| hd.x > cx && hd.x - cx < 3.0 * il && (hd.y - cy).abs() < 1.2 * il;
+        let band = heads.iter().any(in_band);
+        let pick = |hd: &Head| if band { in_band(hd) } else { near_mid(hd) };
         if let Some(hd) = heads
             .iter_mut()
-            .filter(|hd| hd.x > cx && hd.x - cx < 3.0 * il && (hd.y - cy).abs() < 1.0 * il)
-            .min_by(|a, b| (a.x - cx).total_cmp(&(b.x - cx)))
+            .filter(|hd| pick(hd))
+            .min_by(|a, b| (a.x - cx).total_cmp(&(b.x - cx)).then((a.y - cy).abs().total_cmp(&(b.y - cy).abs())))
         {
             hd.acc = Some(acc);
+            draw(&mut overlay, r.x, r.y, r.w, r.h, hd.staff);
         }
     }
 
@@ -1686,7 +1752,7 @@ pub fn detect_with(
                 _ => {}
             }
         }
-        let ignored = corr.iter().any(|(r, h)| matches!(h, Hint::Ignore) && inside(r, cx, cy));
+        let ignored = corr.iter().any(|(r, h)| h.explains() && inside(r, cx, cy));
         if !handled && inline && !ignored {
             unknown.push((x0, y0, w, h, k, g));
         }
@@ -1696,6 +1762,11 @@ pub fn detect_with(
     let mut unknown = unknown;
     if let Some(g) = gray {
         unknown.retain(|&(x, y, w, h, k, _)| recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) == 0);
+    }
+    // Unbekannte Flecken genau ansehen: sicheres ♭/♯/♮ mit einer Note rechts daneben wird zu deren
+    // Vorzeichen (oft ein ♭, dessen Strich als Hals erkannt wurde – übrig bleibt nur der Bauch)
+    if let Some(g) = gray {
+        unknown.retain(|&(x, y, w, h, k, _)| !accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k));
     }
     for &(x, y, w, h, k, g) in &unknown {
         if std::env::var("OMR_UNKNOWN").is_ok() {
@@ -1896,7 +1967,7 @@ pub fn detect_with(
                 continue;
             }
             let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-            if corr.iter().any(|(r, hn)| matches!(hn, Hint::Ignore) && inside(r, cx, cy)) {
+            if corr.iter().any(|(r, hn)| hn.explains() && inside(r, cx, cy)) {
                 continue;
             }
             // flacher Rest zwischen zwei Halsenden: Balken(stück) – gehört zu den Noten
@@ -1931,6 +2002,9 @@ pub fn detect_with(
             }
             if let Some(g) = gray {
                 if recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) > 0 {
+                    continue;
+                }
+                if accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k) {
                     continue;
                 }
             }
