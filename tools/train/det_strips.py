@@ -39,8 +39,10 @@ variants = int(sys.argv[4]) if len(sys.argv) > 4 else 2
 rnd = random.Random(int(sys.argv[5]) if len(sys.argv) > 5 else 1)
 nrng = np.random.default_rng(rnd.randrange(1 << 30))
 
-# Erkennungsklassen: alle Zeichenklassen außer Hintergrund/„anderes“
-CLASSES = [c for c in labels["classes"] if c not in ("background", "other")]
+# Erkennungsklassen: alle Zeichenklassen außer Hintergrund/„anderes“, dazu die Striche, damit das
+# Modell selbst entscheidet, ob ein senkrechter Strich ein Hals, ein Taktstrich oder Teil eines ♭/♯ ist
+EXTRA = {"Stem": "stem", "Beam": "beam", "BarLine": "barline"}
+CLASSES = [c for c in labels["classes"] if c not in ("background", "other")] + list(EXTRA.values())
 CI = {c: i for i, c in enumerate(CLASSES)}
 key2cls = labels["keys"]
 by_class = labels.get("by_class", {})
@@ -64,6 +66,8 @@ def staves_of(lines, il):
 
 
 def label_of(cls, key):
+    if cls in EXTRA:
+        return EXTRA[cls]
     lab = key2cls.get(key) or by_class.get(cls)
     return None if lab in (None, "skip", "other", "background") else lab
 
@@ -125,6 +129,12 @@ for pi, js in enumerate(todo):
                 off = (cx - img.shape[1] / 2) * np.tan(tilt)
                 v0 = (y0 - yc - off) * PX / il0 + MID - dy
                 v1 = (y1 - yc - off) * PX / il0 + MID - dy
+                if lab == "barline":
+                    # Taktstriche gehen oft über mehrere Zeilen: auf den Streifen kürzen, wenn sie
+                    # diese Zeile kreuzen
+                    v0, v1 = max(v0, 0.0), min(v1, H - 0.5)
+                    if not (v0 < MID + 2 * PX and v1 > MID - 2 * PX):
+                        continue
                 vc = (v0 + v1) / 2
                 if vc < 0 or vc >= H:
                     continue
