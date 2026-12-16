@@ -81,6 +81,12 @@ Lauf auch auf einem anderen Rechner fortsetzen. Am Ende steht je Klasse, wie vie
 Stücken außerhalb des Trainings gefunden wurden (Genauigkeit = wie viele Funde stimmen,
 Vollständigkeit = wie viele Zeichen gefunden wurden), und `det.onnx` + `det.json` werden exportiert.
 
+**In die App übernehmen:** `det.onnx` und `det.json` nach `crates/omr-engine/models/` kopieren.
+Abschalten zum Vergleich: `OMR_NO_DET=1`; Funde anzeigen: `OMR_DET=1`.
+
+Der Trainingsstand des ausgelieferten Modells liegt in `det_arbeit/det.pt` – `sh det_all.sh`
+trainiert von dort aus weiter.
+
 **Alles in einem** – `det_all.sh` erzeugt beide Datensätze (Fertiges übersprungen) und trainiert;
 liegt im Arbeitsordner schon ein `det.pt`, geht es dort weiter:
 

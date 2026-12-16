@@ -10,6 +10,7 @@
             "date":"2026-12-15",
             "version":"0.0.10",
             "changes":[
+                "Neu: Ein neues KI-Modell sieht jede Notenzeile als Ganzes und erkennt Vorzeichen, Pausen, Punkte, Verzierungen und Dynamik zuverlässiger.",
                 "Bugfix: Vorzeichen (♯, ♭, ♮) werden in der Ergebnis-Ansicht und in der exportierten Datei angezeigt.",
                 "Bugfix: Original und Ergebnis zeigen beim Scrollen und Zoomen dieselbe Stelle, auch bei verschobener Aufteilung.",
                 "Bugfix: Ein von einer Notenlinie geteiltes Kreuz wird nicht mehr als Viertelpause erkannt."

@@ -297,6 +297,14 @@ pub fn detect_with(
     let clean = remove_staff_lines(bin, staves, scale.line);
     let (blab, bcomps) = components(&clean, true);
     let mut overlay: Vec<Symbol> = Vec::new();
+    // Erkennungsmodell: alle Zeichen jeder Notenzeile auf einmal (sieht den Zusammenhang, z. B. ein
+    // von der Linie zerteiltes ♯ oder ein ♭, dessen Strich wie ein Hals aussieht)
+    let dets: Vec<crate::detect::Det> = gray.map(|g| crate::detect::detect_page(g, staves)).unwrap_or_default();
+    if std::env::var("OMR_DET").is_ok() {
+        for d in dets.iter().filter(|d| !matches!(d.class, "head_filled" | "stem" | "beam" | "barline")) {
+            eprintln!("Modell: {} {:.2} bei {:.0},{:.0} ({:.0}×{:.0}) Zeile {}", d.class, d.prob, d.x, d.y, d.w, d.h, d.staff);
+        }
+    }
 
     // Zone jeder Notenzeile (bis zur Mitte zur Nachbarzeile, max. 6 Linienabstände)
     let zones: Vec<(f64, f64)> = (0..staves.len())
@@ -1462,7 +1470,7 @@ pub fn detect_with(
     }
 
     // ------------------------------------------------------------ 6. Pausen, Hilfslinien
-    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay, gray);
+    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay, gray, &dets);
     ledgers(bin, staves, &heads, il, scale.line as f64, &mut overlay);
     for (r, h) in corr {
         let dur = match h {
@@ -1723,7 +1731,20 @@ pub fn detect_with(
         let (x0, y0, x1, y1, k, inline) = *c;
         let (cx, cy) = centers[ci];
         let (w, h) = (x1 - x0, y1 - y0);
-        let g = guesses.get(ci).copied();
+        let mut g = guesses.get(ci).copied();
+        // Sieht das Erkennungsmodell hier sicher ein Zeichen, gilt seine Antwort (es kennt den
+        // Zusammenhang der ganzen Zeile); Wahrscheinlichkeit auf die Schwellen unten umgerechnet
+        let sil = staff_il(staves, k, cx);
+        if let Some(d) = dets
+            .iter()
+            .filter(|d| d.staff == k && d.prob >= 0.5 && d.contains(cx, cy, 0.3 * sil) && !matches!(d.class, "head_filled" | "head_half" | "head_whole" | "head_breve" | "stem" | "beam" | "barline"))
+            .max_by(|a, b| a.prob.total_cmp(&b.prob))
+        {
+            let p = 0.6 + 0.4 * d.prob;
+            if g.is_none_or(|g| g.class != d.class || g.prob < p) {
+                g = Some(crate::glyphs::Glyph { class: d.class, prob: p, second: g.map(|g| g.class).unwrap_or("other"), second_prob: g.map(|g| g.prob).unwrap_or(0.0) });
+            }
+        }
         if dbg_glyphs {
             if let Some(g) = g {
                 eprintln!("Zeichen {x0:.0},{y0:.0} {w:.0}x{h:.0} Zeile {k}: {} {:.2} ({} {:.2}){}", g.class, g.prob, g.second, g.second_prob, if inline { " [Zeile]" } else { "" });
@@ -1809,6 +1830,38 @@ pub fn detect_with(
     if let Some(g) = gray {
         unknown.retain(|&(x, y, w, h, k, _)| !(joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k)));
     }
+    // Vorzeichen, die das Erkennungsmodell sicher sieht, deren Fleck aber anderswo aufgegangen ist
+    // (z. B. der Strich eines ♭ als Notenhals): der Note rechts daneben geben
+    for d in dets.iter().filter(|d| d.is_accidental() && d.prob >= 0.6) {
+        let k = d.staff;
+        if d.x < headers[k].end + 0.3 * il {
+            continue;
+        }
+        let (bx, by) = (d.x - d.w / 2.0, d.y - d.h / 2.0);
+        if overlay.iter().any(|s| s.kind == "alter" && s.x < bx + d.w && s.x + s.w > bx && s.y < by + d.h && s.y + s.h > by) {
+            continue;
+        }
+        let sil = staff_il(staves, k, d.x);
+        let (acc, shape) = match d.class {
+            "sharp" => (Acc::Sharp, "SHARP"),
+            "flat" => (Acc::Flat, "FLAT"),
+            "natural" => (Acc::Natural, "NATURAL"),
+            "double_sharp" => (Acc::DoubleSharp, "DOUBLE_SHARP"),
+            _ => (Acc::DoubleFlat, "DOUBLE_FLAT"),
+        };
+        if let Some(hd) = heads
+            .iter_mut()
+            .filter(|hd| hd.staff == k && hd.acc.is_none() && hd.x - d.x > 0.4 * sil && hd.x - d.x < 3.0 * sil && (hd.y - d.y).abs() < 1.2 * sil)
+            .min_by(|a, b| (a.x - d.x).total_cmp(&(b.x - d.x)))
+        {
+            hd.acc = Some(acc);
+            overlay.push(sym("alter", shape, "accidentals", bx, by, d.w, d.h, d.prob as f64, k));
+        }
+    }
+    // Flecken, die zu einem solchen Vorzeichen gehören, sind erklärt
+    unknown.retain(|&(x, y, w, h, k, _)| {
+        !dets.iter().any(|d| d.staff == k && d.is_accidental() && d.prob >= 0.6 && d.contains(x + w / 2.0, y + h / 2.0, 0.2 * il))
+    });
     for &(x, y, w, h, k, g) in &unknown {
         if std::env::var("OMR_UNKNOWN").is_ok() {
             eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
@@ -2706,6 +2759,7 @@ fn find_rests(
     il: f64,
     overlay: &mut Vec<Symbol>,
     gray: Option<&image::GrayImage>,
+    dets: &[crate::detect::Det],
 ) -> (Vec<Rest>, Vec<(f64, usize)>) {
     let mut out = Vec::new();
     let mut similes = Vec::new();
@@ -2786,6 +2840,11 @@ fn find_rests(
             if heads.iter().any(|h| h.staff == k && h.x - cx > 0.6 * il && h.x - cx < 2.4 * il && (h.y - cy).abs() < 1.5 * il)
                 && gray.is_some_and(|g| looks_like_accidental(g, staves, k, (c.x0 as f64, c.y0 as f64, cw, ch)))
             {
+                continue;
+            }
+            // das Erkennungsmodell sieht hier ein Vorzeichen (und keine Pause)
+            let here = |d: &&crate::detect::Det| d.staff == k && d.prob >= 0.5 && d.contains(cx, cy, 0.3 * il);
+            if dets.iter().filter(here).any(|d| d.is_accidental()) && !dets.iter().filter(here).any(|d| d.class == "rest_quarter") {
                 continue;
             }
             overlay.push(sym("rest", "QUARTER_REST", "rests", c.x0 as f64, c.y0 as f64, cw, ch, 0.6, k));

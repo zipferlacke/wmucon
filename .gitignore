@@ -9,4 +9,5 @@
 /wmucon-web
 /.vscode
 *.patch
-/patches__pycache__/
+/patches
+__pycache__/
