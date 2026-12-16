@@ -149,6 +149,9 @@ pub struct PageSymbols {
     pub curves: Vec<crate::curves::Curve>,
     /// Artikulation, Verzierungen, Fermaten, Dynamik, Atemzeichen … (vom Zeichen-Klassifikator)
     pub marks: Vec<Mark>,
+    /// Notenköpfe, die das Erkennungsmodell sieht, die aber fehlen (z. B. Akkordtöne): x, y,
+    /// Notenzeile, hohl – die Sitzung probiert sie aus und behält sie, wo kein Takt schlechter wird
+    pub det_heads: Vec<(f64, f64, usize, bool)>,
 }
 
 /// Zeichen an einer Note oder Stelle (Klassenname wie im Klassifikator, z. B. `staccato`, `dyn_mf`).
@@ -301,7 +304,7 @@ pub fn detect_with(
     // von der Linie zerteiltes ♯ oder ein ♭, dessen Strich wie ein Hals aussieht)
     let dets: Vec<crate::detect::Det> = gray.map(|g| crate::detect::detect_page(g, staves)).unwrap_or_default();
     if std::env::var("OMR_DET").is_ok() {
-        for d in dets.iter().filter(|d| !matches!(d.class, "head_filled" | "stem" | "beam" | "barline")) {
+        for d in dets.iter().filter(|d| std::env::var("OMR_DET").as_deref() == Ok("alle") || !matches!(d.class, "head_filled" | "stem" | "beam" | "barline")) {
             eprintln!("Modell: {} {:.2} bei {:.0},{:.0} ({:.0}×{:.0}) Zeile {}", d.class, d.prob, d.x, d.y, d.w, d.h, d.staff);
         }
     }
@@ -1822,6 +1825,8 @@ pub fn detect_with(
     // Unbekannte Flecken: steckt ein Notenkopf darin (z. B. hohler Kopf mit aufgebrochenem Ring, an
     // Hals und Linie geklebt)? Dann als Note übernehmen statt „unbekannt“.
     let mut unknown = unknown;
+    // was jetzt ein Kopf ist, ist nicht mehr unbekannt
+    unknown.retain(|&(x, y, w, h, k, _)| !heads.iter().any(|hd| hd.staff == k && hd.x >= x - 1.0 && hd.x <= x + w + 1.0 && hd.y >= y - 1.0 && hd.y <= y + h + 1.0));
     if let Some(g) = gray {
         unknown.retain(|&(x, y, w, h, k, _)| recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) == 0);
     }
@@ -2108,7 +2113,20 @@ pub fn detect_with(
             overlay.push(sym("ink", "INK", "other", x - 0.2 * il, y - 0.2 * il, w + 0.4 * il, h + 0.4 * il, 0.0, k));
         }
     }
-    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks }
+    // Köpfe, die das Erkennungsmodell sieht, die aber fehlen (z. B. Akkordtöne): nur vormerken –
+    // eingebaut werden sie als Korrektur, wenn dadurch kein Takt schlechter wird (Sitzung)
+    let det_heads: Vec<(f64, f64, usize, bool)> = dets
+        .iter()
+        .filter(|d| matches!(d.class, "head_filled" | "head_half" | "head_whole") && d.prob >= 0.5 && d.x > headers[d.staff].end + 0.3 * il)
+        .filter(|d| {
+            let sil = staff_il(staves, d.staff, d.x);
+            !heads.iter().any(|hd| hd.staff == d.staff && (hd.x - d.x).abs() < 0.8 * sil && (hd.y - d.y).abs() < 0.45 * sil)
+                && !dets.iter().any(|o| o.is_accidental() && o.prob > d.prob && o.contains(d.x, d.y, 0.0))
+                && !corr.iter().any(|(r, _)| inside(r, d.x, d.y))
+        })
+        .map(|d| (d.x, d.y, d.staff, d.class != "head_filled"))
+        .collect();
+    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks, det_heads }
 }
 
 /// Eckige und geschweifte Klammern links vor den Notenzeilen. Sie gruppieren Zeilen zu Systemen,
@@ -2214,7 +2232,14 @@ fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f
 /// Sucht im Bereich mit dem Notenmodell nach Notenköpfen und übernimmt sichere Treffer (mit Hals,
 /// Fähnchen und Punkt nach dem Modell). Liefert die Zahl der übernommenen Köpfe.
 #[allow(clippy::too_many_arguments)]
-fn recover_heads(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>) -> usize {
+fn recover_heads(g: &image::GrayImage, area: (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>) -> usize {
+    recover_heads_min(g, area, k, staves, heads, stems, overlay, 0.92)
+}
+
+/// Wie [`recover_heads`], mit eigener Mindestsicherheit des Notenmodells (niedriger, wenn das
+/// Erkennungsmodell den Kopf schon gesehen hat).
+#[allow(clippy::too_many_arguments)]
+fn recover_heads_min(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>, min_p: f32) -> usize {
     let il = staff_il(staves, k, x + w / 2.0);
     if w < 0.5 * il || h < 0.5 * il || w > 8.0 * il || h > 8.0 * il {
         return 0;
@@ -2247,7 +2272,7 @@ fn recover_heads(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: us
     for i in order {
         let (kc, kp) = res[i].head_class();
         let (sc, sp) = res[i].stem_class();
-        if !(1..=3).contains(&kc) || kp < 0.92 {
+        if !(1..=3).contains(&kc) || kp < min_p {
             continue;
         }
         let (hx, hy, _) = cand[i];

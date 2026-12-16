@@ -82,20 +82,61 @@ pub fn detect_page(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
     if model().is_none() {
         return vec![];
     }
-    (0..staves.len()).into_par_iter().flat_map(|k| detect_staff(img, staves, k)).collect()
+    // Jeder Streifen zeigt auch Ränder der Nachbarzeilen: einen Fund nur in der Zeile behalten, zu
+    // deren Mitte er am nächsten liegt (sonst stünde er doppelt und in der falschen Zeile)
+    (0..staves.len())
+        .into_par_iter()
+        .flat_map(|k| {
+            let mut v = detect_staff(img, staves, k);
+            v.retain(|d| nearest_staff(staves, d.x, d.y) == Some(k));
+            v
+        })
+        .collect()
+}
+
+/// Notenzeile, deren Mittellinie an der Stelle x am nächsten bei y liegt (nur Zeilen, die dort
+/// verlaufen; sonst alle).
+fn nearest_staff(staves: &[Staff], x: f64, y: f64) -> Option<usize> {
+    let span: Vec<usize> = (0..staves.len()).filter(|&i| x >= staves[i].left - 4.0 * (staves[i].bottom - staves[i].top) / 4.0 && x <= staves[i].right + 2.0 * (staves[i].bottom - staves[i].top) / 4.0).collect();
+    let pool: Vec<usize> = if span.is_empty() { (0..staves.len()).collect() } else { span };
+    pool.into_iter().min_by(|&a, &b| (line_y(&staves[a], 2, x) - y).abs().total_cmp(&(line_y(&staves[b], 2, x) - y).abs()))
 }
 
 /// Zeichen einer Notenzeile.
 pub fn detect_staff(img: &GrayImage, staves: &[Staff], k: usize) -> Vec<Det> {
+    let s = &staves[k];
+    let il = (s.bottom - s.top) / 4.0;
+    // Ausschnitt: etwas vor dem Zeilenanfang (Klammern, Schlüssel) bis knapp hinter das Ende
+    detect_range(img, staves, k, s.left - 3.0 * il, s.right + 1.0 * il)
+}
+
+/// Zeichen in einem Bereich der Seite („Bereich prüfen“): das Stück der nächsten Notenzeile
+/// um den Bereich (4 Linienabstände Umgebung, damit das Modell den Zusammenhang sieht), nur Funde
+/// mit der Mitte im Bereich.
+pub fn detect_region(img: &GrayImage, staves: &[Staff], (x, y, w, h): (f64, f64, f64, f64)) -> Vec<Det> {
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let Some(k) = nearest_staff(staves, cx, cy) else { return vec![] };
+    let il = (staves[k].bottom - staves[k].top) / 4.0;
+    let pad = 0.3 * il;
+    detect_range(img, staves, k, x - 4.0 * il, x + w + 4.0 * il)
+        .into_iter()
+        .filter(|d| d.x >= x - pad && d.x <= x + w + pad && d.y >= y - pad && d.y <= y + h + pad)
+        .collect()
+}
+
+/// Zeichen im Stück x0..x1 der Notenzeile k.
+pub fn detect_range(img: &GrayImage, staves: &[Staff], k: usize, x0: f64, x1: f64) -> Vec<Det> {
     let Some((m, names)) = model() else { return vec![] };
     let s = &staves[k];
     let il = (s.bottom - s.top) / 4.0;
     if il < 2.0 {
         return vec![];
     }
-    // Ausschnitt: etwas vor dem Zeilenanfang (Klammern, Schlüssel) bis knapp hinter das Ende
-    let x0 = (s.left - 3.0 * il).max(0.0);
-    let x1 = (s.right + 1.0 * il).min(img.width() as f64);
+    let x0 = x0.max(0.0);
+    let x1 = x1.min(img.width() as f64);
+    if x1 - x0 < il {
+        return vec![];
+    }
     let w = (((x1 - x0) * PX / il) as usize / 16 * 16).max(16);
     let k_px = il / PX; // Seitenpixel je Streifenpixel
     // Mittellinie je Spalte (folgt der erkannten Linie)
