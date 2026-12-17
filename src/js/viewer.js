@@ -58,6 +58,7 @@ export class Viewer {
         this.svg.querySelector('.r-engraved')?.remove();
         this.svg.insertAdjacentHTML('beforeend', checksSvg(page, false) + resultContent(page));
       };
+      this.pairs = null;
       if (xml) {
         parts.push('<g class="r-checks"></g><g class="r-engraved"></g>');
         engravePage(xml, pageIndex, page)
@@ -178,6 +179,20 @@ export class Viewer {
     });
     host.insertAdjacentHTML('beforeend', texts.join(''));
     const staffOf = linkNotes(host, page, pageIndex);
+    // Takt im Original ↔ gesetzter Takt (für den Gleichlauf der beiden Ansichten)
+    const boxes = new Map();
+    for (const [key, el] of staffOf) {
+      const m = Number(key.split('-')[0]);
+      const b = staffBox(this.svg, el);
+      if (!b) continue;
+      const u = boxes.get(m);
+      boxes.set(m, u ? { x0: Math.min(u.x0, b.x0), y0: Math.min(u.y0, b.y0), x1: Math.max(u.x1, b.x1), y1: Math.max(u.y1, b.y1) } : b);
+    }
+    this.pairs = [];
+    (page.measures ?? []).forEach((mm, i) => {
+      const r = boxes.get(i);
+      if (r && mm.w > 0) this.pairs.push({ o: { x0: mm.x, y0: mm.y, x1: mm.x + mm.w, y1: mm.y + mm.h }, r });
+    });
     // Prüfstellen: Takt orange (je Zeile), anklickbar wie im Original
     const out = [];
     const seen = new Set();
@@ -193,6 +208,7 @@ export class Viewer {
       out.push(`<rect class="r-check" data-c="${i}" x="${b.x0}" y="${b.y0 - pad}" width="${b.x1 - b.x0}" height="${b.y1 - b.y0 + 2 * pad}"/>`);
     });
     this.svg.querySelector('.r-checks').innerHTML = out.join('');
+    this.onEngraved?.();
   }
 
   /** Auf den nächsten Klick ins Notenbild warten (Seitenkoordinaten); `null` bei Abbruch (Esc). */

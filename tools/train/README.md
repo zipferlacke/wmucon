@@ -46,6 +46,48 @@ python3 train_notes.py noten_klavier.npz,noten_sonst.npz notes.onnx 6
 cp notes.onnx ../../crates/omr-engine/models/
 ```
 
+# Erkennungsmodell (alle Zeichen einer Notenzeile auf einmal)
+
+Statt einzelne Ausschnitte einzuordnen, sieht dieses Modell eine ganze Notenzeile und findet darin
+selbst alle Zeichen mit Rahmen: Vorzeichen, Pausen, Notenköpfe, Fähnchen, Punkte, Artikulation,
+Schlüssel, Taktzeichen, Dynamik … (Klassen wie `labels.json`). Ein von einer Linie zerteiltes ♯
+ist für das Modell trotzdem ein ♯. Eigenes kleines Netz in der Art von CenterNet, keine fremde
+Lizenz; Eingabe ein Streifen 128 px hoch (16 Linienabstände, 8 px je Linienabstand), beliebig breit.
+
+Trainingsdaten: Stücke aus dem music21-Korpus, mit MuseScore gesetzt. Das Modell lernt nur aus
+Bildern (PNG, verschlechtert wie Scan/Foto/Kopie); aus MuseScores SVG kommen nur die Lösungen
+(welches Zeichen wo liegt).
+
+**1. Daten erzeugen** – `det_data.py` (Stücke → MuseScore → Notenzeilen-Streifen). Alles schon
+Vorhandene wird übersprungen, auch nach einem Abbruch mitten im Schritt; neue Seiten kommen dazu.
+
+```sh
+python3 det_data.py daten/stuecke --stuecke 300 --varianten 3
+python3 det_data.py daten/klavier --klavier 200 --varianten 2
+python3 det_data.py daten/alt --seiten schon_gerenderte_seiten --varianten 3
+```
+
+**2. Trainieren** – `train_det.py`, neu oder weiter. Beliebige Datenordner, mit `:gewicht` öfter
+je Epoche (z. B. eigene Seiten zum Feintraining):
+
+```sh
+python3 train_det.py daten/stuecke,daten/klavier det.onnx 30            # neu
+python3 train_det.py daten/stuecke,daten/klavier det.onnx 30 det.pt     # weiter, wo es aufgehört hat
+python3 train_det.py daten/eigene:5,daten/stuecke det.onnx 34 det.pt    # gezielt nachtrainieren
+```
+
+Nach jeder Epoche wird `det.pt` geschrieben (Modell, Optimierer, Epoche) – damit lässt sich ein
+Lauf auch auf einem anderen Rechner fortsetzen. Am Ende steht je Klasse, wie viele Zeichen auf
+Stücken außerhalb des Trainings gefunden wurden (Genauigkeit = wie viele Funde stimmen,
+Vollständigkeit = wie viele Zeichen gefunden wurden), und `det.onnx` + `det.json` werden exportiert.
+
+**Alles in einem** – `det_all.sh` erzeugt beide Datensätze (Fertiges übersprungen) und trainiert;
+liegt im Arbeitsordner schon ein `det.pt`, geht es dort weiter:
+
+```sh
+sh det_all.sh det_arbeit 30
+```
+
 ## Auf eine eigene Notenausgabe nachtrainieren
 
 Gedruckte Ausgaben sehen verschieden aus (Kopfform, Balkendicke, Papier). Mit einer von Hand
@@ -60,7 +102,7 @@ OMR_LR=6e-4 python3 train_notes.py seite.npz,seite.npz,teil_klavier.npz,teil_son
 
 ## Mac (Apple Silicon) und Asahi Linux
 
-* **Gerät:** `train.py` und `train_notes.py` nehmen automatisch die NVIDIA-GPU (CUDA), unter macOS
+* **Gerät:** `train.py`, `train_notes.py` und `train_det.py` nehmen automatisch die NVIDIA-GPU (CUDA), unter macOS
   die Apple-GPU (MPS), sonst die CPU mit allen Kernen. Erzwingen mit `OMR_DEVICE=cpu|mps|cuda`,
   Threads mit `OMR_THREADS=8`. Unter **Asahi Linux** gibt es für PyTorch keine GPU – dort läuft
   das Training auf der CPU (M1 Pro: 8 Leistungskerne, deutlich schneller als hier im Container).
