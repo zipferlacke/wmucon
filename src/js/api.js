@@ -8,8 +8,17 @@ export const isTauri = Boolean(T?.core?.invoke);
 
 async function probeWasm() {
   if (isTauri) return false;
+  const url = new URL('../pkg/omr_web_bg.wasm', import.meta.url);
   try {
-    const r = await fetch(new URL('../pkg/omr_web_bg.wasm', import.meta.url), { method: 'HEAD' });
+    const r = await fetch(url, { method: 'HEAD' });
+    if (r.ok) return true;
+  } catch {
+    // manche Server lassen HEAD nicht zu → unten normal anfragen
+  }
+  try {
+    // nur nachsehen, ob die Datei kommt; den Rest nicht herunterladen
+    const r = await fetch(url);
+    r.body?.cancel().catch(() => {});
     return r.ok;
   } catch {
     return false;

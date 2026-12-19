@@ -78,6 +78,24 @@ fn softmax(v: &[f32]) -> Vec<f32> {
 /// Bewertet die Köpfe an den gegebenen Mittelpunkten. Leer, wenn kein Modell geladen ist.
 /// `heads`: Mittelpunkt und Linienabstand der jeweiligen Notenzeile (Zeilen können verschieden groß sein).
 pub fn classify(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
+    if model().is_none() {
+        return vec![];
+    }
+    if std::env::var("OMR_NOTES_DUMP").is_ok() {
+        return classify_raw(img, heads);
+    }
+    // schon bewertete Köpfe desselben Bildes aus dem Zwischenspeicher
+    let fp = crate::memo::fingerprint(img);
+    let keys: Vec<_> = heads.iter().map(|&(x, y, il)| crate::memo::key(fp, x, y, il)).collect();
+    MEMO.batch(&keys, |miss| {
+        let h: Vec<(f64, f64, f64)> = miss.iter().map(|&i| heads[i]).collect();
+        classify_raw(img, &h)
+    })
+}
+
+static MEMO: crate::memo::Memo<(u64, u64, u64, u64), NoteGuess> = crate::memo::Memo::new(200_000);
+
+fn classify_raw(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
     let Some(m) = model() else { return vec![] };
     let mut out = Vec::with_capacity(heads.len());
     let dump = std::env::var("OMR_NOTES_DUMP").ok();

@@ -7,6 +7,15 @@
 
     "changelog":[
         {
+            "date":"2026-12-20",
+            "version":"0.0.12",
+            "changes":[
+                "Neu: Korrekturen und Rückgängig sind deutlich schneller, weil bereits erkannte Stellen nicht noch einmal berechnet werden. Auch die erste Erkennung wird dadurch schneller.",
+                "Neu: Während eine Korrektur berechnet wird, zeigt eine Ladeanzeige, dass gerechnet wird.",
+                "Bugfix: Die Browser-Version erkennt die eingebaute Erkennung auch auf Servern, die die Startprüfung nicht beantworten, und zeigt sonst deutlich an, dass nur Beispieldaten zu sehen sind."
+            ]
+        },
+        {
             "date":"2026-12-19",
             "version":"0.0.11",
             "changes":[
