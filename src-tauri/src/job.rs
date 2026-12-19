@@ -30,6 +30,9 @@ pub struct Progress {
     pub page: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<&'static str>,
+    /// wirklich fertiger Anteil dieses Schritts (0..1), für die Restzeit
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frac: Option<f64>,
 }
 
 #[derive(Clone)]
@@ -122,7 +125,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
     let done = AtomicUsize::new(0);
     // Fortschritt je Seite (0..1, in Tausendsteln) – Seiten laufen parallel
     let frac: Vec<std::sync::atomic::AtomicU32> = (0..n).map(|_| std::sync::atomic::AtomicU32::new(0)).collect();
-    let report = |i: usize, f: f64, stage: &'static str| {
+    let report = |i: usize, f: f64, stage: &'static str, step_frac: f64| {
         frac[i].store((f.clamp(0.0, 1.0) * 1000.0) as u32, Ordering::SeqCst);
         let total: f64 = frac.iter().map(|a| a.load(Ordering::SeqCst) as f64 / 1000.0).sum::<f64>() / n.max(1) as f64;
         let what = match stage {
@@ -141,7 +144,8 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             step: Some(match stage {
                 "staves" | "ai" | "ocr" | "symbols" => stage,
                 _ => "done",
-            }), ..Default::default() });
+            }),
+            frac: Some(step_frac), ..Default::default() });
     };
     let pages: Vec<Result<(PageState, PathBuf), String>> = sources
         .par_iter()
@@ -150,12 +154,12 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             if ctx.cancel.load(Ordering::SeqCst) {
                 return Err(tr("Abgebrochen.", "Cancelled.").to_string());
             }
-            report(i, 0.0, "staves");
+            report(i, 0.0, "staves", 0.0);
             let a = analyze_page(src).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
             let image = pages_dir.join(format!("page-{}.png", i + 1));
             a.image.save(&image).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
             // Notenlinien ≈ 10 % der Seite, der Rest nach den Schritten der Erkennung
-            let state = session::recognize_page_progress(&a, ctx.ocr, ctx.text_lang, ctx.ai, &|stage, f| report(i, 0.1 + 0.9 * f, stage));
+            let state = session::recognize_page_progress(&a, ctx.ocr, ctx.text_lang, ctx.ai, &|stage, f, step_frac| report(i, 0.1 + 0.9 * f, stage, step_frac));
             let k = done.fetch_add(1, Ordering::SeqCst) + 1;
             let heads: usize = state.symbols.iter().filter(|s| s.kind == "head").count();
             (ctx.emit)(Progress {

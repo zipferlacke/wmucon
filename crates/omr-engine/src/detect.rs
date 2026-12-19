@@ -1,0 +1,239 @@
+//! Erkennungsmodell (eigenes Netz in der Art von CenterNet, trainiert mit
+//! `tools/train/train_det.py`): sieht eine ganze Notenzeile und findet darin selbst alle Zeichen
+//! mit Rahmen – Notenköpfe, Hälse, Balken, Fähnchen, Vorzeichen, Pausen, Punkte, Artikulation,
+//! Schlüssel, Taktzeichen, Dynamik … (Klassen in `models/det.json`).
+//!
+//! Die Notenzeile wird so ausgeschnitten wie im Training: 8 px je Linienabstand, 16
+//! Linienabstände hoch (128 px), die Mittellinie bei y = 64 – entlang der erkannten Linien,
+//! also auch bei leicht schiefen oder gebogenen Zeilen gerade.
+
+use crate::raster::line_y;
+use image::GrayImage;
+use omr_core::omr::Staff;
+use rten::Model;
+use rten_tensor::prelude::*;
+use rten_tensor::NdTensor;
+use std::sync::OnceLock;
+
+const PX: f64 = 8.0;
+const H: usize = 128;
+const MID: f64 = 64.0;
+const STRIDE: f64 = 4.0;
+/// ab dieser Wahrscheinlichkeit gilt eine Spitze als Fund
+const THRESHOLD: f32 = 0.3;
+
+static MODEL: OnceLock<Option<(Model, Vec<String>)>> = OnceLock::new();
+
+fn model() -> Option<&'static (Model, Vec<String>)> {
+    MODEL
+        .get_or_init(|| {
+            if std::env::var("OMR_NO_DET").is_ok() {
+                return None;
+            }
+            let m = Model::load(include_bytes!("../models/det.onnx").to_vec()).ok()?;
+            Some((m, classes(include_str!("../models/det.json"))))
+        })
+        .as_ref()
+}
+
+/// Klassennamen aus `det.json` (`{"classes": ["sharp", …], …}`), ohne JSON-Bibliothek.
+fn classes(json: &str) -> Vec<String> {
+    let Some(start) = json.find("\"classes\"") else { return vec![] };
+    let rest = &json[start..];
+    let (Some(a), Some(b)) = (rest.find('['), rest.find(']')) else { return vec![] };
+    rest[a + 1..b].split(',').map(|s| s.trim().trim_matches('"').to_string()).filter(|s| !s.is_empty()).collect()
+}
+
+/// Ist das Modell vorhanden (und nicht mit `OMR_NO_DET` abgeschaltet)?
+pub fn available() -> bool {
+    model().is_some()
+}
+
+/// Ein Fund in Seitenkoordinaten.
+#[derive(Debug, Clone)]
+pub struct Det {
+    pub class: &'static str,
+    pub prob: f32,
+    /// Mitte
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// Notenzeile
+    pub staff: usize,
+}
+
+impl Det {
+    pub fn contains(&self, x: f64, y: f64, pad: f64) -> bool {
+        (x - self.x).abs() <= self.w / 2.0 + pad && (y - self.y).abs() <= self.h / 2.0 + pad
+    }
+    pub fn is_accidental(&self) -> bool {
+        matches!(self.class, "sharp" | "flat" | "natural" | "double_sharp" | "double_flat")
+    }
+}
+
+fn static_name(names: &'static [String], k: usize) -> &'static str {
+    names.get(k).map(|s| s.as_str()).unwrap_or("?")
+}
+
+/// Alle Zeichen jeder Notenzeile (Notenzeilen parallel).
+pub fn detect_page(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
+    use rayon::prelude::*;
+    if model().is_none() {
+        return vec![];
+    }
+    // Jeder Streifen zeigt auch Ränder der Nachbarzeilen: einen Fund nur in der Zeile behalten, zu
+    // deren Mitte er am nächsten liegt (sonst stünde er doppelt und in der falschen Zeile)
+    (0..staves.len())
+        .into_par_iter()
+        .flat_map(|k| {
+            let mut v = detect_staff(img, staves, k);
+            v.retain(|d| nearest_staff(staves, d.x, d.y) == Some(k));
+            v
+        })
+        .collect()
+}
+
+/// Notenzeile, deren Mittellinie an der Stelle x am nächsten bei y liegt (nur Zeilen, die dort
+/// verlaufen; sonst alle).
+fn nearest_staff(staves: &[Staff], x: f64, y: f64) -> Option<usize> {
+    let span: Vec<usize> = (0..staves.len()).filter(|&i| x >= staves[i].left - 4.0 * (staves[i].bottom - staves[i].top) / 4.0 && x <= staves[i].right + 2.0 * (staves[i].bottom - staves[i].top) / 4.0).collect();
+    let pool: Vec<usize> = if span.is_empty() { (0..staves.len()).collect() } else { span };
+    pool.into_iter().min_by(|&a, &b| (line_y(&staves[a], 2, x) - y).abs().total_cmp(&(line_y(&staves[b], 2, x) - y).abs()))
+}
+
+/// Zeichen einer Notenzeile.
+pub fn detect_staff(img: &GrayImage, staves: &[Staff], k: usize) -> Vec<Det> {
+    let s = &staves[k];
+    let il = (s.bottom - s.top) / 4.0;
+    // Ausschnitt: etwas vor dem Zeilenanfang (Klammern, Schlüssel) bis knapp hinter das Ende
+    detect_range(img, staves, k, s.left - 3.0 * il, s.right + 1.0 * il)
+}
+
+/// Zeichen in einem Bereich der Seite („Bereich prüfen“): das Stück der nächsten Notenzeile
+/// um den Bereich (4 Linienabstände Umgebung, damit das Modell den Zusammenhang sieht), nur Funde
+/// mit der Mitte im Bereich.
+pub fn detect_region(img: &GrayImage, staves: &[Staff], (x, y, w, h): (f64, f64, f64, f64)) -> Vec<Det> {
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let Some(k) = nearest_staff(staves, cx, cy) else { return vec![] };
+    let il = (staves[k].bottom - staves[k].top) / 4.0;
+    let pad = 0.3 * il;
+    detect_range(img, staves, k, x - 4.0 * il, x + w + 4.0 * il)
+        .into_iter()
+        .filter(|d| d.x >= x - pad && d.x <= x + w + pad && d.y >= y - pad && d.y <= y + h + pad)
+        .collect()
+}
+
+/// Zeichen im Stück x0..x1 der Notenzeile k.
+pub fn detect_range(img: &GrayImage, staves: &[Staff], k: usize, x0: f64, x1: f64) -> Vec<Det> {
+    let Some((m, names)) = model() else { return vec![] };
+    let s = &staves[k];
+    let il = (s.bottom - s.top) / 4.0;
+    if il < 2.0 {
+        return vec![];
+    }
+    let x0 = x0.max(0.0);
+    let x1 = x1.min(img.width() as f64);
+    if x1 - x0 < il {
+        return vec![];
+    }
+    let w = (((x1 - x0) * PX / il) as usize / 16 * 16).max(16);
+    let k_px = il / PX; // Seitenpixel je Streifenpixel
+    // Mittellinie je Spalte (folgt der erkannten Linie)
+    let mids: Vec<f64> = (0..w).map(|u| line_y(s, 2, x0 + u as f64 * k_px)).collect();
+    let (iw, ih) = (img.width() as i64, img.height() as i64);
+    let sample = |x: f64, y: f64| -> f32 {
+        // flächengemittelt (wie INTER_AREA beim Verkleinern), sonst bilinear
+        let r = (k_px / 2.0).max(0.5);
+        let (xa, xb) = ((x - r).floor() as i64, (x + r).ceil() as i64);
+        let (ya, yb) = ((y - r).floor() as i64, (y + r).ceil() as i64);
+        let (mut sum, mut n) = (0f32, 0f32);
+        for yy in ya.max(0)..yb.min(ih).max(ya.max(0)) {
+            for xx in xa.max(0)..xb.min(iw).max(xa.max(0)) {
+                sum += img.get_pixel(xx as u32, yy as u32)[0] as f32;
+                n += 1.0;
+            }
+        }
+        if n == 0.0 { 255.0 } else { sum / n }
+    };
+    let mut strip = vec![0f32; H * w];
+    for v in 0..H {
+        for u in 0..w {
+            let x = x0 + (u as f64 + 0.5) * k_px;
+            let y = mids[u] + (v as f64 + 0.5 - MID) * k_px;
+            strip[v * w + u] = sample(x, y);
+        }
+    }
+    // Kontrast wie im Training: 2. bzw. 98. Perzentil → 0 / 255
+    let mut sorted = strip.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let lo0 = sorted[sorted.len() * 2 / 100];
+    let hi = sorted[(sorted.len() * 98 / 100).min(sorted.len() - 1)];
+    let lo = if hi - lo0 < 25.0 { lo0.min(hi - 25.0) } else { lo0 };
+    let mut input = NdTensor::<f32, 4>::zeros([1, 1, H, w]);
+    for v in 0..H {
+        for u in 0..w {
+            let g = ((strip[v * w + u] - lo) * 255.0 / (hi - lo).max(1.0)).clamp(0.0, 255.0);
+            input[[0, 0, v, u]] = g.round() / 255.0;
+        }
+    }
+    let ids = ["heat", "size", "off"].map(|n| m.node_id(n));
+    let (Ok(inp), [Ok(h_id), Ok(s_id), Ok(o_id)]) = (m.node_id("strip"), ids) else { return vec![] };
+    let Ok(res) = m.run(vec![(inp, input.view().into())], &[h_id, s_id, o_id], None) else { return vec![] };
+    let (Ok(heat), Ok(size), Ok(off)) = (
+        NdTensor::<f32, 4>::try_from(res[0].clone()),
+        NdTensor::<f32, 4>::try_from(res[1].clone()),
+        NdTensor::<f32, 4>::try_from(res[2].clone()),
+    ) else {
+        return vec![];
+    };
+    let [_, kc, gh, gw] = heat.shape();
+    let mut out = Vec::new();
+    for c in 0..kc {
+        for iy in 0..gh {
+            for ix in 0..gw {
+                let p = heat[[0, c, iy, ix]];
+                if p <= THRESHOLD {
+                    continue;
+                }
+                // Spitze: größter Wert im 3×3-Umfeld
+                let mut peak = true;
+                'n: for dy in -1i64..=1 {
+                    for dx in -1i64..=1 {
+                        let (y, x) = (iy as i64 + dy, ix as i64 + dx);
+                        if (dy != 0 || dx != 0) && y >= 0 && x >= 0 && (y as usize) < gh && (x as usize) < gw && heat[[0, c, y as usize, x as usize]] > p {
+                            peak = false;
+                            break 'n;
+                        }
+                    }
+                }
+                if !peak {
+                    continue;
+                }
+                let cu = (ix as f64 + off[[0, 0, iy, ix]] as f64) * STRIDE;
+                let cv = (iy as f64 + off[[0, 1, iy, ix]] as f64) * STRIDE;
+                let u = (cu as usize).min(w - 1);
+                out.push(Det {
+                    class: static_name(names, c),
+                    prob: p,
+                    x: x0 + cu * k_px,
+                    y: mids[u] + (cv - MID) * k_px,
+                    w: size[[0, 0, iy, ix]].max(0.05) as f64 * il,
+                    h: size[[0, 1, iy, ix]].max(0.05) as f64 * il,
+                    staff: k,
+                });
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn klassen_aus_json() {
+        let c = super::classes(r#"{"classes": ["sharp", "flat", "stem"], "stride": 4}"#);
+        assert_eq!(c, vec!["sharp", "flat", "stem"]);
+        assert_eq!(super::classes(include_str!("../models/det.json")).len(), 55);
+    }
+}

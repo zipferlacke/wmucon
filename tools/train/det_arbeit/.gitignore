@@ -1,0 +1,8 @@
+# Arbeitsordner des Erkennungsmodells: Daten und Zwischenstände nicht ins Repo,
+# nur der Trainingsstand zum Weitertrainieren (det.pt) und das zuletzt exportierte Modell
+*
+!.gitignore
+!det.pt
+!det.onnx
+!det.json
+!README.md

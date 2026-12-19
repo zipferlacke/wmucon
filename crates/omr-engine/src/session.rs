@@ -6,7 +6,7 @@ pub use crate::music::VerseLayout;
 use crate::ocr::{Ocr, TextBox, TextLang};
 use crate::page::{rebuild, recheck_region, Hint, PageAnalysis, Region};
 use crate::ai::{SegMap, SegModel};
-use crate::recognize::{recognize_corrected, segment};
+use crate::recognize::{recognize_corrected, segment_progress};
 use crate::scale::Scale;
 use image::GrayImage;
 use omr_core::i18n::t2;
@@ -43,30 +43,50 @@ pub fn recognize_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang) -> Pa
 
 /// Wie [`recognize_page`], mit KI-Modell für die Notenköpfe (langsamer, genauer bei Scans).
 pub fn recognize_page_ai(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>) -> PageState {
-    recognize_page_progress(a, ocr, lang, ai, &|_, _| {})
+    recognize_page_progress(a, ocr, lang, ai, &|_, _, _| {})
 }
 
-/// Wie [`recognize_page_ai`], meldet den Fortschritt der Seite: (Schritt, Anteil 0..1).
+/// Meldet den Fortschritt einer Seite: (Schritt, Anteil der Seite 0..1, Anteil des Schritts 0..1).
 /// Schritte: `ai` (KI-Karte der Notenköpfe), `ocr` (Texte), `symbols` (Zeichen, Noten, Takte), `done`.
-pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>, progress: &dyn Fn(&'static str, f64)) -> PageState {
-    // Anteile grob nach gemessener Laufzeit (KI-Karte ist der größte Brocken)
-    let (w_ai, w_ocr) = match (ai.is_some(), ocr.is_some()) {
+pub type StepProgress<'a> = &'a dyn Fn(&'static str, f64, f64);
+
+/// Anteile von KI und Texterkennung grob nach gemessener Laufzeit (KI-Karte ist der größte Brocken)
+fn shares(ai: bool, ocr: bool) -> (f64, f64) {
+    match (ai, ocr) {
         (true, true) => (0.5, 0.2),
         (true, false) => (0.6, 0.0),
         (false, true) => (0.0, 0.35),
         (false, false) => (0.0, 0.0),
-    };
-    if ai.is_some() {
-        progress("ai", 0.0);
     }
-    let map = ai.and_then(|m| segment(a, m)).map(std::sync::Arc::new);
-    if ocr.is_some() {
-        progress("ocr", w_ai);
-    }
-    let texts = ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default();
-    progress("symbols", w_ai + w_ocr);
-    let st = recognize_page_corr(a, ocr, lang, map, Vec::new(), Some(texts));
-    progress("done", 1.0);
+}
+
+/// Wie [`recognize_page_ai`], meldet den Fortschritt der Seite.
+pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>, progress: StepProgress) -> PageState {
+    let (w_ai, _) = shares(ai.is_some(), ocr.is_some());
+    let map = ai.and_then(|m| {
+        progress("ai", 0.0, 0.0);
+        segment_progress(a, m, &|f| progress("ai", w_ai * f, f))
+    });
+    finish_page(a, ocr, lang, map, w_ai, progress)
+}
+
+/// Zweite Hälfte der Erkennung mit fertiger KI-Karte (im Browser von mehreren Workern gerechnet).
+pub fn recognize_page_with_map(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<SegMap>, progress: StepProgress) -> PageState {
+    let (w_ai, _) = shares(map.is_some(), ocr.is_some());
+    finish_page(a, ocr, lang, map, w_ai, progress)
+}
+
+fn finish_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<SegMap>, w_ai: f64, progress: StepProgress) -> PageState {
+    let (_, w_ocr) = shares(w_ai > 0.0, ocr.is_some());
+    let texts = ocr
+        .map(|o| {
+            progress("ocr", w_ai, 0.0);
+            o.read_lang_progress(&a.image, &a.staves, lang, &|f| progress("ocr", w_ai + w_ocr * f, f))
+        })
+        .unwrap_or_default();
+    progress("symbols", w_ai + w_ocr, 0.0);
+    let st = recognize_page_corr(a, ocr, lang, map.map(std::sync::Arc::new), Vec::new(), Some(texts));
+    progress("done", 1.0, 1.0);
     st
 }
 
@@ -131,6 +151,8 @@ fn second_pass(
     map: Option<&SegMap>,
     mut corrections: Vec<(Region, Hint)>,
 ) -> (Option<crate::recognize::Recognition>, Vec<(Region, Hint)>, Vec<Region>) {
+    // Köpfe des Erkennungsmodells nur bei der ersten Erkennung ausprobieren
+    let auto_heads = corrections.is_empty();
     let mut rec = recognize_corrected(a, texts, map, &corrections);
     let mut auto = Vec::new();
     let Some(il) = a.scale.map(|s| s.interline as f64) else { return (rec, corrections, auto) };
@@ -187,6 +209,54 @@ fn second_pass(
         }
     }
 
+    // Köpfe, die das Erkennungsmodell sieht, die aber fehlen: alle zusammen als Korrektur
+    // ausprobieren, in Takten, die dadurch schlechter werden, wieder weglassen (nur bei der ersten
+    // Erkennung – bei Nutzerkorrekturen stecken die übernommenen schon in den Korrekturen)
+    if auto_heads && std::env::var("OMR_NO_DET_HEADS").is_err() {
+        if let Some(r0) = rec.as_ref() {
+            let props: Vec<(Region, Hint)> = r0
+                .symbols
+                .det_heads
+                .iter()
+                .map(|&(x, y, _k, hollow)| (Region { x: x - 0.6 * il, y: y - 0.5 * il, w: 1.2 * il, h: il }, if hollow { Hint::Hollow } else { Hint::Head }))
+                .filter(|(r, _)| !corrections.iter().any(|(q, _)| q.x < r.x + r.w && q.x + q.w > r.x && q.y < r.y + r.h && q.y + q.h > r.y))
+                .collect();
+            if !props.is_empty() {
+                let (_, before) = bad(r0);
+                let key = |c: &omr_core::report::Check| (c.staff, c.measure, c.kind);
+                let old: std::collections::HashSet<_> = before.iter().map(key).collect();
+                let mut c2 = corrections.clone();
+                c2.extend(props.iter().copied());
+                if let Some(r2) = recognize_corrected(a, texts, map, &c2) {
+                    let (n2, after) = bad(&r2);
+                    // neu schlechte Takte (Fläche des ganzen Takts)
+                    let worse: Vec<[f64; 4]> = after.iter().filter(|c| !old.contains(&key(c))).map(|c| c.area.unwrap_or([c.x, c.y, c.w, c.h])).collect();
+                    let in_worse = |r: &Region| {
+                        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                        worse.iter().any(|b| cx >= b[0] - 0.5 * il && cx <= b[0] + b[2] + 0.5 * il && cy >= b[1] - il && cy <= b[1] + b[3] + il)
+                    };
+                    let kept: Vec<(Region, Hint)> = props.iter().copied().filter(|(r, _)| !in_worse(r)).collect();
+                    if std::env::var("OMR_DET").is_ok() {
+                        eprintln!("Modell-Köpfe: {} vorgeschlagen, {} behalten (Takte vorher {nbad}, mit allen {n2})", props.len(), kept.len());
+                    }
+                    let r3 = if kept.len() == props.len() && n2 <= nbad {
+                        Some(r2)
+                    } else if !kept.is_empty() {
+                        let mut c3 = corrections.clone();
+                        c3.extend(kept.iter().copied());
+                        recognize_corrected(a, texts, map, &c3).filter(|r| bad(r).0 <= nbad)
+                    } else {
+                        None
+                    };
+                    if let Some(r3) = r3 {
+                        corrections.extend(kept.iter().copied());
+                        auto.extend(kept.iter().map(|(r, _)| *r));
+                        rec = Some(r3);
+                    }
+                }
+            }
+        }
+    }
     (rec, corrections, auto)
 }
 
@@ -545,6 +615,12 @@ pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec
         let e = best.entry(c.to_string()).or_insert(0.0);
         *e = e.max(p);
     };
+    // Erkennungsmodell auf dem Stück der Notenzeile um das Rechteck (sieht den Zusammenhang)
+    for d in crate::detect::detect_region(img, &st.staves, (r.x, r.y, r.w, r.h)) {
+        if !matches!(d.class, "stem" | "beam" | "barline") {
+            add(d.class, d.prob);
+        }
+    }
     // Notenkopf? Dann mit Notenwert aus dem Notenmodell
     let bottom = crate::raster::line_y(s, 4, cx);
     let half = il / 2.0;

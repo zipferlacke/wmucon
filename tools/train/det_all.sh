@@ -18,4 +18,5 @@ else
   python3 train_det.py "$W/stuecke,$W/klavier" "$W/det.onnx" "$EP"
 fi
 echo
-echo "Fertig: $W/det.onnx und $W/det.json – beide bitte zurückschicken."
+echo "Fertig: $W/det.onnx und $W/det.json."
+echo "Für die App: cp $W/det.onnx $W/det.json ../../crates/omr-engine/models/"

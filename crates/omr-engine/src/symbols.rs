@@ -149,6 +149,9 @@ pub struct PageSymbols {
     pub curves: Vec<crate::curves::Curve>,
     /// Artikulation, Verzierungen, Fermaten, Dynamik, Atemzeichen … (vom Zeichen-Klassifikator)
     pub marks: Vec<Mark>,
+    /// Notenköpfe, die das Erkennungsmodell sieht, die aber fehlen (z. B. Akkordtöne): x, y,
+    /// Notenzeile, hohl – die Sitzung probiert sie aus und behält sie, wo kein Takt schlechter wird
+    pub det_heads: Vec<(f64, f64, usize, bool)>,
 }
 
 /// Zeichen an einer Note oder Stelle (Klassenname wie im Klassifikator, z. B. `staccato`, `dyn_mf`).
@@ -297,6 +300,14 @@ pub fn detect_with(
     let clean = remove_staff_lines(bin, staves, scale.line);
     let (blab, bcomps) = components(&clean, true);
     let mut overlay: Vec<Symbol> = Vec::new();
+    // Erkennungsmodell: alle Zeichen jeder Notenzeile auf einmal (sieht den Zusammenhang, z. B. ein
+    // von der Linie zerteiltes ♯ oder ein ♭, dessen Strich wie ein Hals aussieht)
+    let dets: Vec<crate::detect::Det> = gray.map(|g| crate::detect::detect_page(g, staves)).unwrap_or_default();
+    if std::env::var("OMR_DET").is_ok() {
+        for d in dets.iter().filter(|d| std::env::var("OMR_DET").as_deref() == Ok("alle") || !matches!(d.class, "head_filled" | "stem" | "beam" | "barline")) {
+            eprintln!("Modell: {} {:.2} bei {:.0},{:.0} ({:.0}×{:.0}) Zeile {}", d.class, d.prob, d.x, d.y, d.w, d.h, d.staff);
+        }
+    }
 
     // Zone jeder Notenzeile (bis zur Mitte zur Nachbarzeile, max. 6 Linienabstände)
     let zones: Vec<(f64, f64)> = (0..staves.len())
@@ -1462,7 +1473,7 @@ pub fn detect_with(
     }
 
     // ------------------------------------------------------------ 6. Pausen, Hilfslinien
-    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay, gray);
+    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay, gray, &dets);
     ledgers(bin, staves, &heads, il, scale.line as f64, &mut overlay);
     for (r, h) in corr {
         let dur = match h {
@@ -1723,7 +1734,20 @@ pub fn detect_with(
         let (x0, y0, x1, y1, k, inline) = *c;
         let (cx, cy) = centers[ci];
         let (w, h) = (x1 - x0, y1 - y0);
-        let g = guesses.get(ci).copied();
+        let mut g = guesses.get(ci).copied();
+        // Sieht das Erkennungsmodell hier sicher ein Zeichen, gilt seine Antwort (es kennt den
+        // Zusammenhang der ganzen Zeile); Wahrscheinlichkeit auf die Schwellen unten umgerechnet
+        let sil = staff_il(staves, k, cx);
+        if let Some(d) = dets
+            .iter()
+            .filter(|d| d.staff == k && d.prob >= 0.5 && d.contains(cx, cy, 0.3 * sil) && !matches!(d.class, "head_filled" | "head_half" | "head_whole" | "head_breve" | "stem" | "beam" | "barline"))
+            .max_by(|a, b| a.prob.total_cmp(&b.prob))
+        {
+            let p = 0.6 + 0.4 * d.prob;
+            if g.is_none_or(|g| g.class != d.class || g.prob < p) {
+                g = Some(crate::glyphs::Glyph { class: d.class, prob: p, second: g.map(|g| g.class).unwrap_or("other"), second_prob: g.map(|g| g.prob).unwrap_or(0.0) });
+            }
+        }
         if dbg_glyphs {
             if let Some(g) = g {
                 eprintln!("Zeichen {x0:.0},{y0:.0} {w:.0}x{h:.0} Zeile {k}: {} {:.2} ({} {:.2}){}", g.class, g.prob, g.second, g.second_prob, if inline { " [Zeile]" } else { "" });
@@ -1801,6 +1825,8 @@ pub fn detect_with(
     // Unbekannte Flecken: steckt ein Notenkopf darin (z. B. hohler Kopf mit aufgebrochenem Ring, an
     // Hals und Linie geklebt)? Dann als Note übernehmen statt „unbekannt“.
     let mut unknown = unknown;
+    // was jetzt ein Kopf ist, ist nicht mehr unbekannt
+    unknown.retain(|&(x, y, w, h, k, _)| !heads.iter().any(|hd| hd.staff == k && hd.x >= x - 1.0 && hd.x <= x + w + 1.0 && hd.y >= y - 1.0 && hd.y <= y + h + 1.0));
     if let Some(g) = gray {
         unknown.retain(|&(x, y, w, h, k, _)| recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) == 0);
     }
@@ -1809,6 +1835,38 @@ pub fn detect_with(
     if let Some(g) = gray {
         unknown.retain(|&(x, y, w, h, k, _)| !(joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k)));
     }
+    // Vorzeichen, die das Erkennungsmodell sicher sieht, deren Fleck aber anderswo aufgegangen ist
+    // (z. B. der Strich eines ♭ als Notenhals): der Note rechts daneben geben
+    for d in dets.iter().filter(|d| d.is_accidental() && d.prob >= 0.6) {
+        let k = d.staff;
+        if d.x < headers[k].end + 0.3 * il {
+            continue;
+        }
+        let (bx, by) = (d.x - d.w / 2.0, d.y - d.h / 2.0);
+        if overlay.iter().any(|s| s.kind == "alter" && s.x < bx + d.w && s.x + s.w > bx && s.y < by + d.h && s.y + s.h > by) {
+            continue;
+        }
+        let sil = staff_il(staves, k, d.x);
+        let (acc, shape) = match d.class {
+            "sharp" => (Acc::Sharp, "SHARP"),
+            "flat" => (Acc::Flat, "FLAT"),
+            "natural" => (Acc::Natural, "NATURAL"),
+            "double_sharp" => (Acc::DoubleSharp, "DOUBLE_SHARP"),
+            _ => (Acc::DoubleFlat, "DOUBLE_FLAT"),
+        };
+        if let Some(hd) = heads
+            .iter_mut()
+            .filter(|hd| hd.staff == k && hd.acc.is_none() && hd.x - d.x > 0.4 * sil && hd.x - d.x < 3.0 * sil && (hd.y - d.y).abs() < 1.2 * sil)
+            .min_by(|a, b| (a.x - d.x).total_cmp(&(b.x - d.x)))
+        {
+            hd.acc = Some(acc);
+            overlay.push(sym("alter", shape, "accidentals", bx, by, d.w, d.h, d.prob as f64, k));
+        }
+    }
+    // Flecken, die zu einem solchen Vorzeichen gehören, sind erklärt
+    unknown.retain(|&(x, y, w, h, k, _)| {
+        !dets.iter().any(|d| d.staff == k && d.is_accidental() && d.prob >= 0.6 && d.contains(x + w / 2.0, y + h / 2.0, 0.2 * il))
+    });
     for &(x, y, w, h, k, g) in &unknown {
         if std::env::var("OMR_UNKNOWN").is_ok() {
             eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
@@ -2055,7 +2113,20 @@ pub fn detect_with(
             overlay.push(sym("ink", "INK", "other", x - 0.2 * il, y - 0.2 * il, w + 0.4 * il, h + 0.4 * il, 0.0, k));
         }
     }
-    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks }
+    // Köpfe, die das Erkennungsmodell sieht, die aber fehlen (z. B. Akkordtöne): nur vormerken –
+    // eingebaut werden sie als Korrektur, wenn dadurch kein Takt schlechter wird (Sitzung)
+    let det_heads: Vec<(f64, f64, usize, bool)> = dets
+        .iter()
+        .filter(|d| matches!(d.class, "head_filled" | "head_half" | "head_whole") && d.prob >= 0.5 && d.x > headers[d.staff].end + 0.3 * il)
+        .filter(|d| {
+            let sil = staff_il(staves, d.staff, d.x);
+            !heads.iter().any(|hd| hd.staff == d.staff && (hd.x - d.x).abs() < 0.8 * sil && (hd.y - d.y).abs() < 0.45 * sil)
+                && !dets.iter().any(|o| o.is_accidental() && o.prob > d.prob && o.contains(d.x, d.y, 0.0))
+                && !corr.iter().any(|(r, _)| inside(r, d.x, d.y))
+        })
+        .map(|d| (d.x, d.y, d.staff, d.class != "head_filled"))
+        .collect();
+    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks, det_heads }
 }
 
 /// Eckige und geschweifte Klammern links vor den Notenzeilen. Sie gruppieren Zeilen zu Systemen,
@@ -2161,7 +2232,14 @@ fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f
 /// Sucht im Bereich mit dem Notenmodell nach Notenköpfen und übernimmt sichere Treffer (mit Hals,
 /// Fähnchen und Punkt nach dem Modell). Liefert die Zahl der übernommenen Köpfe.
 #[allow(clippy::too_many_arguments)]
-fn recover_heads(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>) -> usize {
+fn recover_heads(g: &image::GrayImage, area: (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>) -> usize {
+    recover_heads_min(g, area, k, staves, heads, stems, overlay, 0.92)
+}
+
+/// Wie [`recover_heads`], mit eigener Mindestsicherheit des Notenmodells (niedriger, wenn das
+/// Erkennungsmodell den Kopf schon gesehen hat).
+#[allow(clippy::too_many_arguments)]
+fn recover_heads_min(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>, min_p: f32) -> usize {
     let il = staff_il(staves, k, x + w / 2.0);
     if w < 0.5 * il || h < 0.5 * il || w > 8.0 * il || h > 8.0 * il {
         return 0;
@@ -2194,7 +2272,7 @@ fn recover_heads(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: us
     for i in order {
         let (kc, kp) = res[i].head_class();
         let (sc, sp) = res[i].stem_class();
-        if !(1..=3).contains(&kc) || kp < 0.92 {
+        if !(1..=3).contains(&kc) || kp < min_p {
             continue;
         }
         let (hx, hy, _) = cand[i];
@@ -2706,6 +2784,7 @@ fn find_rests(
     il: f64,
     overlay: &mut Vec<Symbol>,
     gray: Option<&image::GrayImage>,
+    dets: &[crate::detect::Det],
 ) -> (Vec<Rest>, Vec<(f64, usize)>) {
     let mut out = Vec::new();
     let mut similes = Vec::new();
@@ -2786,6 +2865,11 @@ fn find_rests(
             if heads.iter().any(|h| h.staff == k && h.x - cx > 0.6 * il && h.x - cx < 2.4 * il && (h.y - cy).abs() < 1.5 * il)
                 && gray.is_some_and(|g| looks_like_accidental(g, staves, k, (c.x0 as f64, c.y0 as f64, cw, ch)))
             {
+                continue;
+            }
+            // das Erkennungsmodell sieht hier ein Vorzeichen (und keine Pause)
+            let here = |d: &&crate::detect::Det| d.staff == k && d.prob >= 0.5 && d.contains(cx, cy, 0.3 * il);
+            if dets.iter().filter(here).any(|d| d.is_accidental()) && !dets.iter().filter(here).any(|d| d.class == "rest_quarter") {
                 continue;
             }
             overlay.push(sym("rest", "QUARTER_REST", "rests", c.x0 as f64, c.y0 as f64, cw, ch, 0.6, k));

@@ -16,9 +16,11 @@ pub const STEM_REST: u8 = 1;
 pub const NOTEHEAD: u8 = 2;
 pub const CLEF_KEY: u8 = 3;
 
+/// Kantenlänge eines Fensters, das das Modell auf einmal sieht
+pub const WIN: usize = 288;
+
 pub struct SegModel {
     model: Model,
-    win: usize,
 }
 
 /// Klassenkarte im Maßstab des Seitenbilds × `scale` (Karte ist kleiner als das Bild).
@@ -44,93 +46,127 @@ impl SegMap {
 impl SegModel {
     pub fn load(path: &Path) -> Result<SegModel> {
         let model = Model::load_file(path).map_err(|e| Error::Format(format!("KI-Modell {}: {e}", path.display())))?;
-        Ok(SegModel { model, win: 288 })
+        Ok(SegModel { model })
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Result<SegModel> {
         let model = Model::load(bytes).map_err(|e| Error::Format(format!("KI-Modell: {e}")))?;
-        Ok(SegModel { model, win: 288 })
+        Ok(SegModel { model })
     }
 
     /// Karte für ein Seitenbild. `interline` = Linienabstand im Bild; das Modell erwartet etwa
     /// 12 px. Nur Streifen um die Notenzeilen werden gerechnet (`rows`: y-Bereiche im Bild).
     pub fn segment(&self, img: &GrayImage, interline: f64, rows: &[(f64, f64)]) -> Result<SegMap> {
+        self.segment_progress(img, interline, rows, &|_| {})
+    }
+
+    /// Wie [`SegModel::segment`], meldet nach jeder Fensterreihe den fertigen Anteil (0..1).
+    pub fn segment_progress(&self, img: &GrayImage, interline: f64, rows: &[(f64, f64)], progress: &dyn Fn(f64)) -> Result<SegMap> {
+        let mut plan = SegPlan::new(img, interline, rows)?;
+        let (n, per_row) = (plan.len(), plan.per_row);
+        for start in (0..n).step_by(per_row) {
+            // eine Reihe Fenster als Stapel
+            let end = (start + per_row).min(n);
+            let input: Vec<u8> = (start..end).flat_map(|i| plan.input(i)).collect();
+            let prob = self.infer(&input)?;
+            for (k, p) in prob.chunks_exact(WIN * WIN * 4).enumerate() {
+                plan.add(start + k, p)?;
+            }
+            progress(end as f64 / n as f64);
+        }
+        Ok(plan.finish())
+    }
+
+    /// Ein oder mehrere Fenster (je `WIN`×`WIN` Graustufen) rechnen: 4 Wahrscheinlichkeiten je Pixel.
+    pub fn infer(&self, gray: &[u8]) -> Result<Vec<f32>> {
+        if gray.is_empty() || gray.len() % (WIN * WIN) != 0 {
+            return Err(Error::Format("KI: falsche Fenstergröße".into()));
+        }
+        let rgb: Vec<u8> = gray.iter().flat_map(|&v| [v, v, v]).collect();
+        let input = NdTensor::from_data([gray.len() / (WIN * WIN), WIN, WIN, 3], rgb);
+        let out = self.model.run_one(input.view().into(), None).map_err(|e| Error::Format(format!("KI: {e}")))?;
+        let prob: Tensor<f32> = out.try_into().map_err(|_| Error::Format("KI: unerwartete Ausgabe".into()))?;
+        Ok(prob.to_vec())
+    }
+}
+
+/// Zerlegung einer Seite in Fenster. Jedes Fenster lässt sich unabhängig rechnen – im Browser
+/// verteilt auf mehrere Worker (js/worker.js), in der App reihenweise als Stapel.
+pub struct SegPlan {
+    small: GrayImage,
+    scale: f64,
+    /// linke obere Ecken, reihenweise
+    windows: Vec<(usize, usize)>,
+    per_row: usize,
+    acc: Vec<f32>,
+    cnt: Vec<u16>,
+}
+
+impl SegPlan {
+    pub fn new(img: &GrayImage, interline: f64, rows: &[(f64, f64)]) -> Result<SegPlan> {
         let scale = (12.5 / interline).min(1.0);
         let (w, h) = (((img.width() as f64) * scale).round() as u32, ((img.height() as f64) * scale).round() as u32);
-        let small = image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle);
-        let win = self.win;
         let (wu, hu) = (w as usize, h as usize);
-        let mut acc = vec![0f32; wu * hu * 4];
-        let mut cnt = vec![0u16; wu * hu];
-        if wu < win || hu < win {
+        if wu < WIN || hu < WIN {
             return Err(Error::Format("Seite zu klein für die KI-Erkennung".into()));
         }
-        // Fenster: 288 px, Schritt 256 (32 px Überlappung), nur wo Notenzeilen liegen
-        let step = win - 32;
-        let mut ys: Vec<usize> = Vec::new();
-        let mut y = 0;
-        loop {
-            let yy = y.min(hu - win);
-            let (a, b) = (yy as f64 / scale, (yy + win) as f64 / scale);
-            if rows.is_empty() || rows.iter().any(|&(r0, r1)| r1 > a && r0 < b) {
-                ys.push(yy);
-            }
-            if yy == hu - win {
-                break;
-            }
-            y += step;
+        let small = image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle);
+        // Schritt 256 (32 px Überlappung), am Ende bündig mit dem Rand
+        let starts = |len: usize| -> Vec<usize> {
+            let last = len - WIN;
+            (0..last).step_by(WIN - 32).chain(std::iter::once(last)).collect()
+        };
+        let xs = starts(wu);
+        // nur wo Notenzeilen liegen
+        let used = |y: usize| {
+            let (a, b) = (y as f64 / scale, (y + WIN) as f64 / scale);
+            rows.is_empty() || rows.iter().any(|&(r0, r1)| r1 > a && r0 < b)
+        };
+        let windows = starts(hu).into_iter().filter(|&y| used(y)).flat_map(|y| xs.iter().map(move |&x| (x, y))).collect();
+        Ok(SegPlan { small, scale, windows, per_row: xs.len(), acc: vec![0.0; wu * hu * 4], cnt: vec![0; wu * hu] })
+    }
+
+    /// Anzahl der Fenster
+    pub fn len(&self) -> usize {
+        self.windows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.windows.is_empty()
+    }
+
+    /// Graustufen eines Fensters (`WIN`×`WIN`)
+    pub fn input(&self, i: usize) -> Vec<u8> {
+        let (x0, y0) = self.windows[i];
+        let (w, raw) = (self.small.width() as usize, self.small.as_raw());
+        (0..WIN).flat_map(|y| raw[(y0 + y) * w + x0..][..WIN].iter().copied()).collect()
+    }
+
+    /// Ergebnis eines Fensters eintragen (Überlappungen werden gemittelt)
+    pub fn add(&mut self, i: usize, prob: &[f32]) -> Result<()> {
+        if prob.len() != WIN * WIN * 4 {
+            return Err(Error::Format("KI: unerwartete Ausgabe".into()));
         }
-        let mut xs: Vec<usize> = Vec::new();
-        let mut x = 0;
-        loop {
-            let xx = x.min(wu - win);
-            xs.push(xx);
-            if xx == wu - win {
-                break;
+        let &(x0, y0) = self.windows.get(i).ok_or_else(|| Error::Format("KI: Fenster gibt es nicht".into()))?;
+        let w = self.small.width() as usize;
+        for (k, p) in prob.chunks_exact(4).enumerate() {
+            let dst = (y0 + k / WIN) * w + x0 + k % WIN;
+            for c in 0..4 {
+                self.acc[dst * 4 + c] += p[c];
             }
-            x += step;
+            self.cnt[dst] += 1;
         }
-        let raw = small.as_raw();
-        for &y0 in &ys {
-            // eine Reihe Fenster als Stapel
-            let n = xs.len();
-            let mut input = NdTensor::<u8, 4>::zeros([n, win, win, 3]);
-            for (i, &x0) in xs.iter().enumerate() {
-                for yy in 0..win {
-                    let row = &raw[(y0 + yy) * wu + x0..(y0 + yy) * wu + x0 + win];
-                    for (xx, &v) in row.iter().enumerate() {
-                        for c in 0..3 {
-                            input[[i, yy, xx, c]] = v;
-                        }
-                    }
-                }
-            }
-            let out = self.model.run_one(input.view().into(), None).map_err(|e| Error::Format(format!("KI: {e}")))?;
-            let prob: Tensor<f32> = out.try_into().map_err(|_| Error::Format("KI: unerwartete Ausgabe".into()))?;
-            let prob = prob.to_vec();
-            for (i, &x0) in xs.iter().enumerate() {
-                for yy in 0..win {
-                    for xx in 0..win {
-                        let src = ((i * win + yy) * win + xx) * 4;
-                        let dst = (y0 + yy) * wu + x0 + xx;
-                        for c in 0..4 {
-                            acc[dst * 4 + c] += prob[src + c];
-                        }
-                        cnt[dst] += 1;
-                    }
-                }
-            }
-        }
-        let cls = (0..wu * hu)
-            .map(|i| {
-                if cnt[i] == 0 {
-                    return BG;
-                }
-                let p = &acc[i * 4..i * 4 + 4];
-                (0..4).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap() as u8
-            })
+        Ok(())
+    }
+
+    pub fn finish(self) -> SegMap {
+        let cls = self
+            .acc
+            .chunks_exact(4)
+            .zip(&self.cnt)
+            .map(|(p, &n)| if n == 0 { BG } else { (0..4).max_by(|&a, &b| p[a].total_cmp(&p[b])).unwrap() as u8 })
             .collect();
-        Ok(SegMap { width: w, height: h, scale, cls })
+        SegMap { width: self.small.width(), height: self.small.height(), scale: self.scale, cls }
     }
 }
 

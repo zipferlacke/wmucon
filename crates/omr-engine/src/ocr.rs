@@ -97,6 +97,9 @@ const BOX_THRESH: f32 = 0.5;
 const UNCLIP: f64 = 1.6;
 const REC_HEIGHT: u32 = 48;
 
+/// Anteil der Textsuche an der Laufzeit der Texterkennung (Rest: Zeilen lesen)
+const DETECT_SHARE: f64 = 0.4;
+
 impl Ocr {
     /// `latin_rec` ist Pflicht, `cyrillic_rec` optional (Modell + ggf. Wörterbuch).
     pub fn load(det: &Path, latin_rec: &Path, cyrillic: Option<(&Path, Option<&Path>)>) -> Result<Ocr> {
@@ -132,9 +135,17 @@ impl Ocr {
     /// Alle Textzeilen der Seite lesen. `staves` dienen der Rollenzuordnung und dazu, Noten nicht
     /// als Text zu lesen. Mit fester Sprache werden nur deren Zeichen zugelassen.
     pub fn read_lang(&self, img: &GrayImage, staves: &[Staff], lang: TextLang) -> Vec<TextBox> {
+        self.read_lang_progress(img, staves, lang, &|_| {})
+    }
+
+    /// Wie [`Ocr::read_lang`], meldet den fertigen Anteil (0..1).
+    pub fn read_lang_progress(&self, img: &GrayImage, staves: &[Staff], lang: TextLang, progress: &dyn Fn(f64)) -> Vec<TextBox> {
         let Ok(boxes) = self.detect(img) else { return vec![] };
+        let n = boxes.len().max(1) as f64;
         let mut out = Vec::new();
-        for (x0, y0, x1, y1) in boxes {
+        for (i, (x0, y0, x1, y1)) in boxes.into_iter().enumerate() {
+            // Suchen der Zeilen und Lesen dauern grob DETECT_SHARE zu 1 − DETECT_SHARE
+            progress(DETECT_SHARE + (1.0 - DETECT_SHARE) * i as f64 / n);
             let (w, h) = (x1 - x0, y1 - y0);
             if w < 8 || h < 6 {
                 continue;

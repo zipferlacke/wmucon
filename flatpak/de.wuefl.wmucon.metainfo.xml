@@ -19,6 +19,26 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.11" date="2026-12-19">
+      <description>
+        <ul>
+          <li>New: a new AI model looks at each staff as a whole and recognises accidentals, rests, dots, ornaments and dynamics more reliably.</li>
+          <li>New: missing chord notes seen by the new AI model are added and marked for review.</li>
+          <li>New: “check area” also uses the new AI model and suggests the right symbol more often.</li>
+          <li>New: the browser version recognises music much faster, because the AI uses several processor cores.</li>
+          <li>New: consistent look for buttons, selection fields and switches, tidier start page.</li>
+          <li>Bug fix: the remaining time follows the real progress and no longer keeps jumping up.</li>
+          <li>Bug fix: in dark mode the recognition steps and the stems and staff lines in the result are readable again.</li>
+          <li xml:lang="de">Neu: Ein neues KI-Modell sieht jede Notenzeile als Ganzes und erkennt Vorzeichen, Pausen, Punkte, Verzierungen und Dynamik zuverlässiger.</li>
+          <li xml:lang="de">Neu: Fehlende Akkordtöne, die das neue KI-Modell sieht, werden ergänzt und zum Nachsehen markiert.</li>
+          <li xml:lang="de">Neu: „Bereich prüfen“ nutzt auch das neue KI-Modell und schlägt dadurch öfter das richtige Zeichen vor.</li>
+          <li xml:lang="de">Neu: Die Browser-Version erkennt Noten deutlich schneller, weil die KI mehrere Prozessorkerne nutzt.</li>
+          <li xml:lang="de">Neu: Einheitliches Aussehen von Knöpfen, Auswahlfeldern und Schaltern, aufgeräumte Startseite.</li>
+          <li xml:lang="de">Bugfix: Die Restzeit richtet sich nach dem echten Fortschritt und springt nicht mehr ständig hoch.</li>
+          <li xml:lang="de">Bugfix: Im Dunkelmodus sind die Schritte der Erkennung sowie Hälse und Notenlinien im Ergebnis wieder lesbar.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.10" date="2026-12-15">
       <description>
         <ul>

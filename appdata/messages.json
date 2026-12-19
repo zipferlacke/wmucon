@@ -7,6 +7,19 @@
 
     "changelog":[
         {
+            "date":"2026-12-19",
+            "version":"0.0.11",
+            "changes":[
+                "Neu: Ein neues KI-Modell sieht jede Notenzeile als Ganzes und erkennt Vorzeichen, Pausen, Punkte, Verzierungen und Dynamik zuverlässiger.",
+                "Neu: Fehlende Akkordtöne, die das neue KI-Modell sieht, werden ergänzt und zum Nachsehen markiert.",
+                "Neu: „Bereich prüfen“ nutzt auch das neue KI-Modell und schlägt dadurch öfter das richtige Zeichen vor.",
+                "Neu: Die Browser-Version erkennt Noten deutlich schneller, weil die KI mehrere Prozessorkerne nutzt.",
+                "Neu: Einheitliches Aussehen von Knöpfen, Auswahlfeldern und Schaltern, aufgeräumte Startseite.",
+                "Bugfix: Die Restzeit richtet sich nach dem echten Fortschritt und springt nicht mehr ständig hoch.",
+                "Bugfix: Im Dunkelmodus sind die Schritte der Erkennung sowie Hälse und Notenlinien im Ergebnis wieder lesbar."
+            ]
+        },
+        {
             "date":"2026-12-15",
             "version":"0.0.10",
             "changes":[
