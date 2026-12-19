@@ -6,7 +6,7 @@ pub use crate::music::VerseLayout;
 use crate::ocr::{Ocr, TextBox, TextLang};
 use crate::page::{rebuild, recheck_region, Hint, PageAnalysis, Region};
 use crate::ai::{SegMap, SegModel};
-use crate::recognize::{recognize_corrected, segment};
+use crate::recognize::{recognize_corrected, segment_progress};
 use crate::scale::Scale;
 use image::GrayImage;
 use omr_core::i18n::t2;
@@ -43,30 +43,50 @@ pub fn recognize_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang) -> Pa
 
 /// Wie [`recognize_page`], mit KI-Modell für die Notenköpfe (langsamer, genauer bei Scans).
 pub fn recognize_page_ai(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>) -> PageState {
-    recognize_page_progress(a, ocr, lang, ai, &|_, _| {})
+    recognize_page_progress(a, ocr, lang, ai, &|_, _, _| {})
 }
 
-/// Wie [`recognize_page_ai`], meldet den Fortschritt der Seite: (Schritt, Anteil 0..1).
+/// Meldet den Fortschritt einer Seite: (Schritt, Anteil der Seite 0..1, Anteil des Schritts 0..1).
 /// Schritte: `ai` (KI-Karte der Notenköpfe), `ocr` (Texte), `symbols` (Zeichen, Noten, Takte), `done`.
-pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>, progress: &dyn Fn(&'static str, f64)) -> PageState {
-    // Anteile grob nach gemessener Laufzeit (KI-Karte ist der größte Brocken)
-    let (w_ai, w_ocr) = match (ai.is_some(), ocr.is_some()) {
+pub type StepProgress<'a> = &'a dyn Fn(&'static str, f64, f64);
+
+/// Anteile von KI und Texterkennung grob nach gemessener Laufzeit (KI-Karte ist der größte Brocken)
+fn shares(ai: bool, ocr: bool) -> (f64, f64) {
+    match (ai, ocr) {
         (true, true) => (0.5, 0.2),
         (true, false) => (0.6, 0.0),
         (false, true) => (0.0, 0.35),
         (false, false) => (0.0, 0.0),
-    };
-    if ai.is_some() {
-        progress("ai", 0.0);
     }
-    let map = ai.and_then(|m| segment(a, m)).map(std::sync::Arc::new);
-    if ocr.is_some() {
-        progress("ocr", w_ai);
-    }
-    let texts = ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default();
-    progress("symbols", w_ai + w_ocr);
-    let st = recognize_page_corr(a, ocr, lang, map, Vec::new(), Some(texts));
-    progress("done", 1.0);
+}
+
+/// Wie [`recognize_page_ai`], meldet den Fortschritt der Seite.
+pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>, progress: StepProgress) -> PageState {
+    let (w_ai, _) = shares(ai.is_some(), ocr.is_some());
+    let map = ai.and_then(|m| {
+        progress("ai", 0.0, 0.0);
+        segment_progress(a, m, &|f| progress("ai", w_ai * f, f))
+    });
+    finish_page(a, ocr, lang, map, w_ai, progress)
+}
+
+/// Zweite Hälfte der Erkennung mit fertiger KI-Karte (im Browser von mehreren Workern gerechnet).
+pub fn recognize_page_with_map(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<SegMap>, progress: StepProgress) -> PageState {
+    let (w_ai, _) = shares(map.is_some(), ocr.is_some());
+    finish_page(a, ocr, lang, map, w_ai, progress)
+}
+
+fn finish_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<SegMap>, w_ai: f64, progress: StepProgress) -> PageState {
+    let (_, w_ocr) = shares(w_ai > 0.0, ocr.is_some());
+    let texts = ocr
+        .map(|o| {
+            progress("ocr", w_ai, 0.0);
+            o.read_lang_progress(&a.image, &a.staves, lang, &|f| progress("ocr", w_ai + w_ocr * f, f))
+        })
+        .unwrap_or_default();
+    progress("symbols", w_ai + w_ocr, 0.0);
+    let st = recognize_page_corr(a, ocr, lang, map.map(std::sync::Arc::new), Vec::new(), Some(texts));
+    progress("done", 1.0, 1.0);
     st
 }
 

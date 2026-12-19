@@ -1,12 +1,40 @@
 /*
  * Einstieg für wuefl-libs (wie in der wuefl-libs-Readme beschrieben):
- * Die Bibliothek liegt unter src/libs/wuefl-libs (z. B. als Git-Submodule).
+ * Die Bibliothek liegt unter src/libs/wuefl-libs (holt tools/fetch-wuefl-libs.sh).
  * Eigene Anpassungen stehen im Layer `custom`.
  */
 @import "../libs/wuefl-libs/css/import.css";
 
+/* Die Hover-Farbe der Bibliothek ist !important und gilt auch für Regler, Auswahlpunkte und
+   gesperrte Knöpfe. Bei !important gewinnt der frühere Layer, daher steht die Ausnahme in `layout`. */
+@layer layout {
+  input:is([type="range"], [type="radio"]):hover {
+    background-color: transparent !important;
+  }
+  .button:disabled:hover {
+    background-color: var(--clr-neutral-200) !important;
+  }
+}
+
 @layer custom {
   :root {
+    /* Design-Variablen von wuefl-libs */
+    --font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+    --text-size: var(--fs-300);
+    --text-color: var(--clr-neutral-900);
+    --text-hover: var(--clr-neutral-700);
+    --bg-default: var(--clr-neutral-50);
+    --br-default: 1rem;
+
+    --fs-input: var(--text-size);
+    --bg-input: var(--clr-primary-300);
+    --bg-input-hover: var(--clr-primary-400);
+    --bg-input-selected: var(--clr-primary-600);
+    --clr-input: var(--clr-neutral-800);
+    --clr-input-selected: var(--clr-neutral-400);
+    --br-input: var(--br-default);
+    --input-height: 2.25rem;
+
     /* App-spezifische Farben der Takt-Ampel */
     --clr-agree: #16a34a;
     --clr-partial: #eab308;

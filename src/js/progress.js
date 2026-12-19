@@ -1,15 +1,15 @@
-// Fortschritt der Erkennung: alle Schritte als Liste (fertig schwarz, laufend fett, kommend grau)
+// Fortschritt der Erkennung: alle Schritte als Liste (fertig in Textfarbe, laufend fett, kommend grau)
 // mit Prozent, ein stetig laufender Balken und eine ruhige Restzeit.
-// Die Dauer je Schritt wird aus früheren Läufen auf diesem Rechner gelernt; während des Laufs
-// wird sie mit dem gemessenen Tempo nachgeführt.
+// Die Dauer je Schritt wird aus früheren Läufen auf diesem Rechner gelernt. Während des Laufs zählt
+// die Messung: der gemeldete fertige Anteil (`frac` bei KI und Texten) und die Zeiten fertiger Seiten.
 
+import { isWeb } from './api.js';
 import { t } from './i18n.js';
 
 const KEY = 'wmucon.stepSecs';
 // Erstschätzung je Seite in Sekunden (wird nach dem ersten Lauf durch Messwerte ersetzt)
-const DEFAULT_SECS = { staves: 2, ai: 12, ocr: 6, symbols: 6 };
+const DEFAULT_SECS = isWeb ? { staves: 3, ai: 25, ocr: 12, symbols: 8, finish: 1 } : { staves: 2, ai: 12, ocr: 6, symbols: 6, finish: 1 };
 const LOAD_SECS = 1;
-const FINISH_SECS = 1;
 
 const now = () => performance.now() / 1000;
 
@@ -21,12 +21,19 @@ function learned() {
   }
 }
 
-/** Anteil eines laufenden Schritts: bis 90 % nach der Schätzung, danach immer langsamer (nie 100 %). */
-function fraction(item, k, tNow) {
+/** Gemessene Gesamtdauer eines laufenden Schritts aus dem gemeldeten Anteil, mit Gewicht 0..1. */
+function measured(item) {
+  if (item.end != null || !(item.frac > 0)) return null;
+  return { secs: (item.fracAt - item.start) / item.frac, weight: Math.min(1, item.frac * 5) };
+}
+
+/** Angezeigter Anteil: bis 90 % nach der Schätzung, danach immer langsamer (nie 100 %, nie zurück). */
+function fraction(item, secs, tNow) {
   if (item.end != null) return 1;
   if (item.start == null) return 0;
-  const x = (tNow - item.start) / Math.max(0.2, item.secs * k);
-  return x < 0.9 ? x : 0.9 + 0.09 * (1 - Math.exp(-(x - 0.9) * 3));
+  const x = (tNow - item.start) / Math.max(0.2, secs);
+  const f = x < 0.9 ? x : 0.9 + 0.09 * (1 - Math.exp(-(x - 0.9) * 3));
+  return Math.max(item.f ?? 0, f);
 }
 
 export const fmtSecs = (s) => {
@@ -45,11 +52,12 @@ export class ProgressTracker {
   start() {
     this.t0 = now();
     this.items = [{ key: 'load', label: t('step.load'), secs: LOAD_SECS, start: this.t0, end: null }];
-    this.finish = { key: 'finish', label: t('step.finish'), secs: FINISH_SECS, start: null, end: null };
+    this.finish = { key: 'finish', label: t('step.finish'), secs: learned().finish, start: null, end: null };
     this.pages = 0;
     this.maxParallel = 1;
     this.shown = null;
     this.lastTick = null;
+    this.barValue = 0;
     this.render();
     clearInterval(this.timer);
     this.timer = setInterval(() => this.tick(), 250);
@@ -92,6 +100,10 @@ export class ProgressTracker {
           it.end ??= tNow;
         } else if (j === at) {
           it.start ??= tNow;
+          if (p.frac > 0) {
+            it.frac = Math.min(1, p.frac);
+            it.fracAt = tNow;
+          }
         }
       });
       // alle Seiten fertig → Ergebnis zusammenstellen
@@ -111,7 +123,7 @@ export class ProgressTracker {
     }
     const sums = {};
     for (const it of this.items ?? []) {
-      if (it.page == null) continue;
+      if (it.page == null && it.key !== 'finish') continue;
       (sums[it.key] ??= []).push(it.end - it.start);
     }
     try {
@@ -138,6 +150,14 @@ export class ProgressTracker {
     return act / exp;
   }
 
+  /** Erwartete Dauer eines Schritts: gleiche Schritte fertiger Seiten, sonst Schätzung × Tempo. */
+  #expected(item, k) {
+    const same = this.items.filter((it) => it.key === item.key && it.end != null);
+    const prior = same.length ? same.reduce((a, it) => a + it.end - it.start, 0) / same.length : item.secs * k;
+    const m = measured(item);
+    return m ? prior * (1 - m.weight) + m.secs * m.weight : prior;
+  }
+
   tick() {
     if (!this.items) return;
     const tNow = now();
@@ -146,17 +166,20 @@ export class ProgressTracker {
     let doneW = 0;
     let rest = 0;
     this.items.forEach((it, i) => {
-      const f = fraction(it, k, tNow);
+      const secs = it.end != null ? it.end - it.start : this.#expected(it, k);
+      const f = fraction(it, secs, tNow);
       it.f = f;
-      total += it.secs;
-      doneW += f * it.secs;
-      if (it.key !== 'load') rest += (1 - f) * it.secs * k;
+      total += secs;
+      doneW += f * secs;
+      if (it.end == null && it.key !== 'load') rest += it.start == null ? secs : Math.max(secs - (tNow - it.start), 0.05 * secs);
       const li = this.list.children[i];
       if (!li) return;
       li.className = it.end != null ? 'is-done' : it.start != null ? 'is-running' : 'is-pending';
       li.querySelector('.pct').textContent = `${Math.floor(f * 100)} %`;
     });
-    this.bar.value = this.pages ? doneW / total : 0;
+    // der Balken läuft nie zurück, auch wenn die Schätzung länger wird
+    this.barValue = this.pages ? Math.max(this.barValue, doneW / total) : 0;
+    this.bar.value = this.barValue;
     const elapsed = tNow - this.t0;
     if (!this.pages) {
       this.eta.textContent = t('progress.elapsed', { e: fmtSecs(elapsed) });
@@ -169,11 +192,10 @@ export class ProgressTracker {
     let s;
     if (this.shown == null) s = est;
     else {
-      // ruhig: zählt sekundenweise herunter, holt eine kleinere Schätzung zügig ein,
-      // springt nur hoch, wenn die Schätzung deutlich darüber liegt
-      s = this.shown - dt;
-      if (est < s) s = Math.max(est, this.shown - 3 * dt);
-      if (est > s * 1.3 + 2) s = est;
+      // ruhig: zählt höchstens dreimal so schnell herunter, aber nie unter die Schätzung (sonst
+      // müsste die Anzeige wieder hochspringen); steigt nur, wenn die Schätzung deutlich höher liegt
+      s = est <= this.shown ? Math.max(est, this.shown - 3 * dt) : this.shown;
+      if (est > this.shown * 1.3 + 2) s = est;
     }
     this.shown = Math.max(0, s);
     const r = this.shown < 1.5 ? t('progress.almost') : fmtSecs(this.shown);

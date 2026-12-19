@@ -3,17 +3,19 @@
 // zwischendurch { progress } für die Fortschrittsanzeige.
 
 import init, { Session } from '../pkg/omr_web.js';
+import { AiPool, compileForAi } from './ai-pool.js';
 
 const ready = init();
 let session = null;
 let models = null; // { det, latin, cyrillic, dict } – einmal geladen, für jede Datei wiederverwendet
 let aiModel = null; // KI-Notenerkennung (Bytes)
+let aiPool = null; // Hilfs-Worker für die KI, nur während einer Erkennung offen
 
 const MODELS = new URL('../models/', import.meta.url);
 
 const say = (stage, message, percent, log) => self.postMessage({ progress: { stage, message, percent, log } });
-// von der Erkennung (WebAssembly) aufgerufen: nächster Schritt einer Seite
-self.wmuconStep = (page, step) => self.postMessage({ progress: { stage: 'analyze', page, step } });
+// von der Erkennung (WebAssembly) aufgerufen: Schritt einer Seite und dessen fertiger Anteil
+self.wmuconStep = (page, step, frac) => self.postMessage({ progress: { stage: 'analyze', page, step, frac } });
 
 async function fetchBytes(name) {
   const r = await fetch(new URL(name, MODELS));
@@ -50,6 +52,41 @@ async function loadModels(cyrillic, t) {
   return models;
 }
 
+/** KI-Worker beenden, damit ihr Speicher frei wird. */
+function closeAiPool() {
+  aiPool?.close();
+  aiPool = null;
+}
+
+/** KI-Worker bereitstellen; `null`, wenn der Browser das nicht kann (dann rechnet dieser Worker allein). */
+async function getAiPool() {
+  if (aiPool) return aiPool;
+  try {
+    aiPool = await AiPool.create(await compileForAi(), aiModel);
+  } catch (e) {
+    console.warn('KI läuft auf einem Kern:', e);
+    aiPool = null;
+  }
+  return aiPool;
+}
+
+/** Eine Seite erkennen, die KI auf alle Kerne verteilt. */
+async function analyzePage(i, pool) {
+  if (!pool) return session.analyzeWithSteps(i);
+  const n = session.prepare(i);
+  self.wmuconStep(i, 'ai', 0);
+  let done = 0;
+  await pool.run(
+    n,
+    (w) => session.aiInput(w),
+    (w, prob) => {
+      session.aiOutput(w, prob);
+      self.wmuconStep(i, 'ai', ++done / n);
+    },
+  );
+  return session.finish();
+}
+
 const handlers = {
   async analyze({ bytes, name, ocr, ai, cyrillic, textLang, uiLang, browserLang, t }) {
     say('load', t.load, 0);
@@ -65,13 +102,16 @@ const handlers = {
         say('models', `${t.noModels} (${e.message ?? e})`, null, `${t.noModels}: ${e.message ?? e}`);
       }
     }
+    let pool = null;
     if (ai) {
       try {
         if (!aiModel) {
           say('models', t.ai, null);
           aiModel = await fetchBytes('oemer_seg_net.onnx');
         }
-        session.loadAi(aiModel.slice());
+        pool = await getAiPool();
+        if (pool) session.useAiPool(true);
+        else session.loadAi(aiModel.slice());
       } catch (e) {
         say('models', `${e.message ?? e}`, null, `KI: ${e.message ?? e}`);
       }
@@ -79,10 +119,14 @@ const handlers = {
     const n = session.pageCount();
     // Plan für die Fortschrittsanzeige, dann je Seite die Schritte melden
     self.postMessage({ progress: { stage: 'plan', steps: session.steps(), pages: n } });
-    for (let i = 0; i < n; i++) {
-      say('analyze', t.page.replace('{}', i + 1).replace('{}', n), 0.05 + (0.9 * i) / n);
-      const log = session.analyzeWithSteps(i);
-      say('analyze', t.page.replace('{}', i + 1).replace('{}', n), 0.05 + (0.9 * (i + 1)) / n, log);
+    try {
+      for (let i = 0; i < n; i++) {
+        say('analyze', t.page.replace('{}', i + 1).replace('{}', n), 0.05 + (0.9 * i) / n);
+        const log = await analyzePage(i, pool);
+        say('analyze', t.page.replace('{}', i + 1).replace('{}', n), 0.05 + (0.9 * (i + 1)) / n, log);
+      }
+    } finally {
+      closeAiPool();
     }
     const result = JSON.parse(session.result());
     result.pageImages = [];

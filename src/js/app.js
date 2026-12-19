@@ -483,7 +483,7 @@ function renderPageTabs() {
     .map((p, i) => {
       const issues =
         p.measures.filter((m) => m.status === 'differ').length;
-      return `<button type="button" role="tab" data-page="${i}">${t('page', { n: p.number })}${issues ? `<span class="badge" title="${t('page.issues', { n: issues })}">${issues}</span>` : ''}</button>`;
+      return `<button type="button" class="button btn-ghost" role="tab" data-page="${i}">${t('page', { n: p.number })}${issues ? `<span class="badge" title="${t('page.issues', { n: issues })}">${issues}</span>` : ''}</button>`;
     })
     .join('');
   $('#pages').onclick = (e) => {
@@ -1008,7 +1008,7 @@ function showDetails(sym) {
     <header>
       <span class="swatch" style="display:inline-block;width:.9rem;height:.9rem;border-radius:.2rem;background:${cat?.color ?? '#666'}"></span>
       <h3>${escapeXml(sym.text ? (roleLabel(sym.role) ?? kindLabel(sym.kind)) : shapeLabel(sym.shape, sym.kind))}</h3>
-      <button type="button" class="btn-ghost icon-only" data-fallback="✕" id="details-close" title="${t('details.close')}"><span class="msr">close</span></button>
+      <button type="button" class="button btn-ghost icon-only" data-shape="square" data-fallback="✕" id="details-close" title="${t('details.close')}"><span class="msr">close</span></button>
     </header>
     <dl>
       <dt>${t('details.category')}</dt><dd>${escapeXml(categoryLabel(cat) ?? sym.category)}</dd>

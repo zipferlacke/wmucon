@@ -92,7 +92,7 @@ Abschaltbar in den Einstellungen.
 ## Entwickeln & bauen
 
 ```bash
-git submodule add <repo-url>/wuefl-libs src/libs/wuefl-libs   # CSS + banner.js (sonst Fallback-Styles)
+tools/fetch-wuefl-libs.sh   # neuestes Release von wuefl-libs nach src/libs/wuefl-libs (sonst Fallback-Styles)
 npm install
 npm run dev            # tauri dev
 npm run build          # Installer für das aktuelle OS

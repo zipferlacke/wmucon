@@ -9,7 +9,7 @@
 #
 # Benötigt: Rust mit Ziel wasm32-unknown-unknown, wasm-pack, curl, sha256sum, zip.
 # SKIP_MODELS=1 lässt die Texterkennungs-Modelle weg (Noten werden trotzdem erkannt).
-# wuefl-libs: liegt sie unter src/libs/wuefl-libs, wird sie mitkopiert.
+# wuefl-libs: immer das neueste GitHub-Release (tools/fetch-wuefl-libs.sh).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:-$root/dist-web}")
@@ -18,11 +18,22 @@ mkdir -p "$out"
 
 # 1. Oberfläche (genau die der App)
 cp -rL "$root/src/." "$out/"
+rm -rf "$out/libs/wuefl-libs"
+"$root/tools/fetch-wuefl-libs.sh" "$out/libs/wuefl-libs"
 
 # 2. Erkennung als WebAssembly (SIMD für die Texterkennung)
 RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
   wasm-pack build "$root/crates/omr-web" --release --target web --out-dir "$out/pkg" 2>&1 | grep -v "^\[INFO\]" || true
 test -f "$out/pkg/omr_web_bg.wasm" || { echo "WebAssembly-Bau fehlgeschlagen" >&2; exit 1; }
+# zweite Fassung mit Relaxed-SIMD für die KI-Worker (js/ai-pool.js); die JS-Hülle muss dieselbe sein
+RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128,+relaxed-simd" CARGO_TARGET_DIR="$root/target/relaxed" \
+  wasm-pack build "$root/crates/omr-web" --release --target web --out-dir "$out/pkg-relaxed" 2>&1 | grep -v "^\[INFO\]" || true
+if cmp -s "$out/pkg/omr_web.js" "$out/pkg-relaxed/omr_web.js"; then
+  mv "$out/pkg-relaxed/omr_web_bg.wasm" "$out/pkg/omr_web_relaxed_bg.wasm"
+else
+  echo "Warnung: Relaxed-SIMD-Fassung fehlt oder passt nicht, KI läuft mit normalem SIMD" >&2
+fi
+rm -rf "$out/pkg-relaxed"
 rm -f "$out/pkg/.gitignore" "$out/pkg/package.json" "$out/pkg/README.md"
 
 # 3. Modelle für Texterkennung und KI-Notenerkennung (mit Prüfsumme)

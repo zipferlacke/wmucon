@@ -15,11 +15,12 @@ use omr_engine::ocr::{Ocr, TextLang};
 
 #[wasm_bindgen]
 extern "C" {
-    /// Im Worker definiert: meldet den nächsten Schritt einer Seite an die Oberfläche.
+    /// Im Worker definiert: meldet Schritt und fertigen Anteil (0..1) einer Seite an die Oberfläche.
     #[wasm_bindgen(js_name = wmuconStep)]
-    fn wmucon_step(page: usize, step: &str);
+    fn wmucon_step(page: usize, step: &str, frac: f64);
 }
-use omr_engine::page::analyze_page;
+use omr_engine::ai::{SegModel, SegPlan};
+use omr_engine::page::{analyze_page, PageAnalysis};
 use omr_engine::session::{self, PageState};
 use omr_engine::{Hint, Region};
 use serde::Serialize;
@@ -50,6 +51,22 @@ struct RecheckJson {
     can_redo: bool,
 }
 
+/// KI-Modell allein, für die Hilfs-Worker (js/ai-worker.js): rechnet einzelne Fenster einer Seite.
+#[wasm_bindgen]
+pub struct AiModel(SegModel);
+
+#[wasm_bindgen]
+impl AiModel {
+    #[wasm_bindgen(constructor)]
+    pub fn new(model: Vec<u8>) -> Result<AiModel, JsError> {
+        SegModel::from_bytes(model).map(AiModel).map_err(js_err)
+    }
+
+    pub fn infer(&self, window: &[u8]) -> Result<Vec<f32>, JsError> {
+        self.0.infer(window).map_err(js_err)
+    }
+}
+
 #[wasm_bindgen]
 pub struct Session {
     name: String,
@@ -57,7 +74,11 @@ pub struct Session {
     images: Vec<Option<GrayImage>>,
     pages: Vec<Option<PageState>>,
     ocr: Option<Ocr>,
-    ai: Option<omr_engine::ai::SegModel>,
+    ai: Option<SegModel>,
+    /// KI läuft in eigenen Workern (siehe `prepare`)
+    ai_pool: bool,
+    /// vorbereitete Seite zwischen `prepare` und `finish`
+    current: Option<(usize, PageAnalysis, Option<SegPlan>)>,
     lang: TextLang,
     /// Rückgängig/Wiederholen: (Seite, früherer Stand)
     undo: Vec<(usize, PageState)>,
@@ -71,7 +92,7 @@ impl Session {
     pub fn new(bytes: Vec<u8>, name: String) -> Result<Session, JsError> {
         let sources = load_bytes(bytes).map_err(js_err)?;
         let n = sources.len();
-        Ok(Session { name, sources, images: vec![None; n], pages: vec![None; n], ocr: None, ai: None, lang: TextLang::Auto, undo: vec![], redo: vec![] })
+        Ok(Session { name, sources, images: vec![None; n], pages: vec![None; n], ocr: None, ai: None, ai_pool: false, current: None, lang: TextLang::Auto, undo: vec![], redo: vec![] })
     }
 
     #[wasm_bindgen(js_name = pageCount)]
@@ -95,7 +116,7 @@ impl Session {
     /// KI-Notenerkennung aktivieren (ONNX-Modell, per `fetch` geladen).
     #[wasm_bindgen(js_name = loadAi)]
     pub fn load_ai(&mut self, model: Vec<u8>) -> Result<(), JsError> {
-        self.ai = Some(omr_engine::ai::SegModel::from_bytes(model).map_err(js_err)?);
+        self.ai = Some(SegModel::from_bytes(model).map_err(js_err)?);
         Ok(())
     }
 
@@ -107,20 +128,60 @@ impl Session {
 
     /// Eine Seite erkennen. Liefert eine Zeile fürs Protokoll.
     pub fn analyze(&mut self, index: usize) -> Result<String, JsError> {
-        self.analyze_with(index, &|_| {})
+        self.analyze_with(index, &|_, _| {})
     }
 
     /// Wie `analyze`, meldet jeden Schritt (`staves`, `ai`, `ocr`, `symbols`, `done`) an die
-    /// globale Funktion `wmuconStep(seite, schritt)` des Workers.
+    /// globale Funktion `wmuconStep(seite, schritt, anteil)` des Workers.
     #[wasm_bindgen(js_name = analyzeWithSteps)]
     pub fn analyze_with_steps(&mut self, index: usize) -> Result<String, JsError> {
-        self.analyze_with(index, &|step| wmucon_step(index, step))
+        self.analyze_with(index, &|step, f| wmucon_step(index, step, f))
+    }
+
+    /// KI in eigenen Workern rechnen lassen: statt `analyzeWithSteps` dann je Seite `prepare`,
+    /// für jedes Fenster `aiInput` → `AiModel.infer` → `aiOutput`, zum Schluss `finish`.
+    #[wasm_bindgen(js_name = useAiPool)]
+    pub fn use_ai_pool(&mut self, on: bool) {
+        self.ai_pool = on;
+    }
+
+    /// Seite aufbereiten, Notenlinien suchen. Liefert die Zahl der KI-Fenster.
+    pub fn prepare(&mut self, index: usize) -> Result<usize, JsError> {
+        let src = self.sources.get(index).ok_or_else(|| js_err("Seite gibt es nicht"))?;
+        wmucon_step(index, "staves", 0.0);
+        let a = analyze_page(src).map_err(js_err)?;
+        let plan = if self.ai_pool { omr_engine::recognize::segment_plan(&a) } else { None };
+        let n = plan.as_ref().map_or(0, |p| p.len());
+        self.current = Some((index, a, plan));
+        Ok(n)
+    }
+
+    /// Bildausschnitt eines KI-Fensters
+    #[wasm_bindgen(js_name = aiInput)]
+    pub fn ai_input(&self, window: usize) -> Result<Vec<u8>, JsError> {
+        let plan = self.current.as_ref().and_then(|c| c.2.as_ref()).filter(|p| window < p.len());
+        Ok(plan.ok_or_else(|| js_err("KI-Fenster gibt es nicht"))?.input(window))
+    }
+
+    /// Ergebnis eines KI-Fensters eintragen
+    #[wasm_bindgen(js_name = aiOutput)]
+    pub fn ai_output(&mut self, window: usize, prob: &[f32]) -> Result<(), JsError> {
+        let plan = self.current.as_mut().and_then(|c| c.2.as_mut());
+        plan.ok_or_else(|| js_err("KI-Fenster gibt es nicht"))?.add(window, prob).map_err(js_err)
+    }
+
+    /// Vorbereitete Seite fertig erkennen (Texte, Zeichen, Noten). Liefert eine Zeile fürs Protokoll.
+    pub fn finish(&mut self) -> Result<String, JsError> {
+        let (index, a, plan) = self.current.take().ok_or_else(|| js_err("keine Seite vorbereitet"))?;
+        let map = plan.map(|p| p.finish());
+        let st = session::recognize_page_with_map(&a, self.ocr.as_ref(), self.lang, map, &|stage, _, f| wmucon_step(index, stage, f));
+        Ok(self.store(index, a, st))
     }
 
     /// Schritte, die `analyze` je Seite durchläuft (für die Fortschrittsanzeige).
     pub fn steps(&self) -> Vec<String> {
         let mut out = vec!["staves".to_string()];
-        if self.ai.is_some() {
+        if self.ai.is_some() || self.ai_pool {
             out.push("ai".into());
         }
         if self.ocr.is_some() {
@@ -130,11 +191,16 @@ impl Session {
         out
     }
 
-    fn analyze_with(&mut self, index: usize, step: &dyn Fn(&str)) -> Result<String, JsError> {
+    fn analyze_with(&mut self, index: usize, step: &dyn Fn(&str, f64)) -> Result<String, JsError> {
         let src = self.sources.get(index).ok_or_else(|| js_err("Seite gibt es nicht"))?;
-        step("staves");
+        step("staves", 0.0);
         let a = analyze_page(src).map_err(js_err)?;
-        let st = session::recognize_page_progress(&a, self.ocr.as_ref(), self.lang, self.ai.as_ref(), &|stage, _| step(stage));
+        let st = session::recognize_page_progress(&a, self.ocr.as_ref(), self.lang, self.ai.as_ref(), &|stage, _, f| step(stage, f));
+        Ok(self.store(index, a, st))
+    }
+
+    /// Erkannte Seite ablegen, Protokollzeile bauen
+    fn store(&mut self, index: usize, a: PageAnalysis, st: PageState) -> String {
         let heads = st.symbols.iter().filter(|s| s.kind == "head").count();
         let log = omr_core::i18n::t2(
             "Seite {}: {} Notenzeile(n), {} Noten, {} Textzeile(n){}",
@@ -149,7 +215,7 @@ impl Session {
         );
         self.images[index] = Some(a.image);
         self.pages[index] = Some(st);
-        Ok(log)
+        log
     }
 
     fn done(&self) -> Vec<PageState> {

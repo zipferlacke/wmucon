@@ -20,10 +20,10 @@
       <span class="chip" data-engine="musescore">MuseScore</span>
     </nav>
     <div class="header-actions">
-      <button type="button" class="btn-ghost only-viewer" id="btn-new">
+      <button type="button" class="button btn-ghost only-viewer" id="btn-new">
         <span class="msr" aria-hidden="true">add</span><span data-i18n="app.newFile">Neue Datei</span>
       </button>
-      <button type="button" class="btn-ghost icon-only" data-fallback="⚙" id="btn-settings" data-i18n-title="app.settings" title="Einstellungen">
+      <button type="button" class="button btn-ghost icon-only" data-shape="square" data-fallback="⚙" id="btn-settings" data-i18n-title="app.settings" title="Einstellungen">
         <span class="msr" aria-hidden="true">settings</span>
       </button>
     </div>
@@ -31,23 +31,25 @@
 
   <!-- ===================================================== Startseite -->
   <main class="view view-start">
-    <section class="drop card" id="drop">
+    <section class="drop" id="drop">
       <span class="msr drop-icon" aria-hidden="true">upload_file</span>
       <h1 data-i18n="start.dropTitle">Notenblatt hier ablegen</h1>
       <p data-i18n="start.dropHint">PDF, Scan oder Handyfoto (PNG, JPG, TIFF)</p>
-      <button type="button" class="btn-primary" id="btn-open">
+      <button type="button" class="button btn-primary" id="btn-open">
         <span class="msr" aria-hidden="true">folder_open</span><span data-i18n="start.choose">Datei wählen</span>
       </button>
       <label class="text-lang">
         <span data-i18n="start.textLang">Sprache der Liedtexte</span>
-        <select id="text-lang">
-          <option value="auto" data-i18n="lang.auto">Automatisch</option>
-          <option value="de">Deutsch</option>
-          <option value="en">English</option>
-          <option value="fr">Français</option>
-          <option value="pl">Polski</option>
-          <option value="uk">Українська</option>
-        </select>
+        <span class="select">
+          <select id="text-lang">
+            <option value="auto" data-i18n="lang.auto">Automatisch</option>
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+            <option value="fr">Français</option>
+            <option value="pl">Polski</option>
+            <option value="uk">Українська</option>
+          </select>
+        </span>
       </label>
       <p class="muted small" data-i18n="start.auto"></p>
     </section>
@@ -56,17 +58,17 @@
   <!-- ===================================================== Fortschritt -->
   <main class="view view-progress">
     <section class="card progress-card">
-      <h2 id="progress-title" data-i18n="progress.title">Erkennung läuft …</h2>
+      <h2 class="heading-2" id="progress-title" data-i18n="progress.title">Erkennung läuft …</h2>
       <p class="muted" id="progress-file"></p>
       <progress id="progress-bar" max="1" value="0"></progress>
       <p class="small muted" id="progress-eta"></p>
       <ol class="progress-steps" id="progress-steps"></ol>
       <p class="small muted" id="progress-stage"></p>
-      <details>
+      <details class="wDetails">
         <summary data-i18n="progress.log">Protokoll</summary>
         <pre id="progress-log"></pre>
       </details>
-      <button type="button" class="btn-ghost" id="btn-cancel">
+      <button type="button" class="button btn-ghost" id="btn-cancel">
         <span class="msr" aria-hidden="true">close</span><span data-i18n="progress.cancel">Abbrechen</span>
       </button>
     </section>
@@ -114,37 +116,37 @@
 
     <section class="stage">
       <div class="toolbar">
-        <button type="button" class="btn-ghost icon-only" id="btn-sidebar" aria-pressed="true" data-fallback="☰" data-i18n-title="toolbar.sidebar"><span class="msr" aria-hidden="true">left_panel_close</span></button>
+        <button type="button" class="button btn-ghost icon-only" data-shape="square" id="btn-sidebar" aria-pressed="true" data-fallback="☰" data-i18n-title="toolbar.sidebar"><span class="msr" aria-hidden="true">left_panel_close</span></button>
         <div class="pages" id="pages" role="tablist"></div>
         <div class="history">
-          <button type="button" class="btn-ghost icon-only" id="btn-undo" disabled data-fallback="↶" data-i18n-title="history.undo"><span class="msr" aria-hidden="true">undo</span></button>
-          <button type="button" class="btn-ghost icon-only" id="btn-redo" disabled data-fallback="↷" data-i18n-title="history.redo"><span class="msr" aria-hidden="true">redo</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" id="btn-undo" disabled data-fallback="↶" data-i18n-title="history.undo"><span class="msr" aria-hidden="true">undo</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" id="btn-redo" disabled data-fallback="↷" data-i18n-title="history.redo"><span class="msr" aria-hidden="true">redo</span></button>
         </div>
         <div class="spacer"></div>
         <div class="checks-nav" id="checks-nav" hidden>
-          <button type="button" class="btn-ghost icon-only" id="btn-check-prev" data-fallback="‹" data-i18n-title="check.prev"><span class="msr" aria-hidden="true">chevron_left</span></button>
-          <button type="button" class="btn-ghost" id="btn-check-next" data-i18n-title="check.nextTitle">
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" id="btn-check-prev" data-fallback="‹" data-i18n-title="check.prev"><span class="msr" aria-hidden="true">chevron_left</span></button>
+          <button type="button" class="button btn-ghost" id="btn-check-next" data-i18n-title="check.nextTitle">
             <span class="msr" aria-hidden="true">flag</span><span id="checks-count"></span>
           </button>
-          <button type="button" class="btn-ghost icon-only" id="btn-check-next2" data-fallback="›" data-i18n-title="check.next"><span class="msr" aria-hidden="true">chevron_right</span></button>
-          <button type="button" class="btn-ghost icon-only" id="btn-marks" aria-pressed="true" data-fallback="◐" data-i18n-title="marks.toggle"><span class="msr" aria-hidden="true">visibility</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" id="btn-check-next2" data-fallback="›" data-i18n-title="check.next"><span class="msr" aria-hidden="true">chevron_right</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" id="btn-marks" aria-pressed="true" data-fallback="◐" data-i18n-title="marks.toggle"><span class="msr" aria-hidden="true">visibility</span></button>
         </div>
-        <button type="button" class="btn-ghost" id="btn-region" aria-pressed="false" data-i18n-title="toolbar.regionTitle">
+        <button type="button" class="button btn-ghost" id="btn-region" aria-pressed="false" data-i18n-title="toolbar.regionTitle">
           <span class="msr" aria-hidden="true">select</span><span data-i18n="toolbar.region">Bereich prüfen</span>
         </button>
-        <button type="button" class="btn-ghost" id="btn-result" aria-pressed="false" data-i18n-title="toolbar.resultTitle">
+        <button type="button" class="button btn-ghost" id="btn-result" aria-pressed="false" data-i18n-title="toolbar.resultTitle">
           <span class="msr" aria-hidden="true">vertical_split</span><span data-i18n="toolbar.result">Ergebnis</span>
         </button>
         <div class="zoom">
-          <button type="button" class="btn-ghost icon-only" data-fallback="−" data-zoom="out" data-i18n-title="toolbar.zoomOut"><span class="msr">zoom_out</span></button>
-          <button type="button" class="btn-ghost" data-zoom="fit" data-i18n-title="toolbar.zoomFit" id="zoom-label">100 %</button>
-          <button type="button" class="btn-ghost icon-only" data-fallback="+" data-zoom="in" data-i18n-title="toolbar.zoomIn"><span class="msr">zoom_in</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" data-fallback="−" data-zoom="out" data-i18n-title="toolbar.zoomOut"><span class="msr">zoom_out</span></button>
+          <button type="button" class="button btn-ghost" data-zoom="fit" data-i18n-title="toolbar.zoomFit" id="zoom-label">100 %</button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" data-fallback="+" data-zoom="in" data-i18n-title="toolbar.zoomIn"><span class="msr">zoom_in</span></button>
         </div>
-        <button type="button" class="btn-primary" id="btn-musescore">
+        <button type="button" class="button btn-primary" id="btn-musescore">
           <span class="msr" aria-hidden="true">open_in_new</span><span data-i18n="toolbar.musescore">In MuseScore öffnen</span>
         </button>
         <details class="menu" id="export-menu">
-          <summary class="btn-ghost"><span class="msr" aria-hidden="true">download</span><span data-i18n="toolbar.export">Export</span></summary>
+          <summary class="button btn-ghost"><span class="msr" aria-hidden="true">download</span><span data-i18n="toolbar.export">Export</span></summary>
           <div class="menu-list">
             <button type="button" data-export="musicxml" data-i18n="export.musicxml">MusicXML speichern …</button>
             <button type="button" data-export="folder" data-desktop-only data-i18n="export.folder">Arbeitsordner öffnen</button>
@@ -166,7 +168,7 @@
       <div class="region-menu card" id="region-menu" hidden>
         <header class="menu-head">
           <b id="region-title"></b>
-          <button type="button" class="btn-ghost icon-only" data-hint="cancel" data-fallback="×" data-i18n-title="region.cancel"><span class="msr" aria-hidden="true">close</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" data-hint="cancel" data-fallback="×" data-i18n-title="region.cancel"><span class="msr" aria-hidden="true">close</span></button>
         </header>
         <!-- Prüfstelle: was ist los, was passt vermutlich -->
         <p class="small region-issue" id="region-issue" hidden></p>
@@ -222,7 +224,7 @@
             <b id="note-title"></b>
             <div class="small muted" id="note-sub"></div>
           </div>
-          <button type="button" class="btn-ghost icon-only" data-note="close" data-fallback="×" data-i18n-title="region.cancel"><span class="msr" aria-hidden="true">close</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" data-note="close" data-fallback="×" data-i18n-title="region.cancel"><span class="msr" aria-hidden="true">close</span></button>
         </header>
         <p class="small clr-danger" id="note-bad" hidden></p>
         <div class="glyph-row" id="note-pitch-row">
@@ -255,27 +257,29 @@
   </main>
 
   <!-- ===================================================== Einstellungen -->
-  <dialog id="settings-dialog">
+  <dialog class="dialog" id="settings-dialog">
     <form method="dialog" id="settings-form" class="settings">
-      <h2 data-i18n="settings.title">Einstellungen</h2>
+      <h2 class="heading-2" data-i18n="settings.title">Einstellungen</h2>
       <label>
         <span data-i18n="settings.language">Sprache</span>
-        <select name="language">
-          <option value="auto" data-i18n="settings.langAuto">Automatisch</option>
-          <option value="de">Deutsch</option>
-          <option value="en">English</option>
-        </select>
+        <span class="select">
+          <select name="language">
+            <option value="auto" data-i18n="settings.langAuto">Automatisch</option>
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+          </select>
+        </span>
       </label>
       <label class="switch">
-        <input type="checkbox" name="ai">
+        <input type="checkbox" data-shape="toggle" name="ai">
         <span data-i18n="settings.ai"></span>
       </label>
       <label class="switch">
-        <input type="checkbox" name="ocr">
+        <input type="checkbox" data-shape="toggle" name="ocr">
         <span data-i18n="settings.ocr"></span>
       </label>
       <label class="switch">
-        <input type="checkbox" name="cyrillic">
+        <input type="checkbox" data-shape="toggle" name="cyrillic">
         <span data-i18n="settings.cyrillic"></span>
       </label>
       <small id="model-status" class="muted"></small>
@@ -284,14 +288,14 @@
         <span>MuseScore</span>
         <span class="path-row">
           <input type="text" name="musescorePath" data-i18n-placeholder="settings.musescorePlaceholder">
-          <button type="button" class="btn-ghost icon-only" data-fallback="…" data-browse="musescorePath" data-i18n-title="settings.browse"><span class="msr">folder_open</span></button>
+          <button type="button" class="button btn-ghost icon-only" data-shape="square" data-fallback="…" data-browse="musescorePath" data-i18n-title="settings.browse"><span class="msr">folder_open</span></button>
         </span>
         <small data-found="musescore"></small>
       </label>
       <div class="dialog-actions">
         <small class="muted app-version" id="app-version"></small>
-        <button type="button" class="btn-ghost" value="cancel" id="settings-cancel" data-i18n="settings.cancel">Abbrechen</button>
-        <button type="submit" class="btn-primary" value="save" data-i18n="settings.save">Speichern</button>
+        <button type="button" class="button btn-ghost" value="cancel" id="settings-cancel" data-i18n="settings.cancel">Abbrechen</button>
+        <button type="submit" class="button btn-primary" value="save" data-i18n="settings.save">Speichern</button>
       </div>
     </form>
   </dialog>

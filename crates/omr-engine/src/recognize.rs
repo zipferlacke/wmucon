@@ -3,7 +3,7 @@
 use crate::music::{assemble, attach_lyrics, attach_navigation, attach_text_dynamics, clean_lyrics, PageMusic};
 use crate::ocr::{mask_text, TextBox};
 use crate::page::PageAnalysis;
-use crate::ai::{SegMap, SegModel};
+use crate::ai::{SegMap, SegModel, SegPlan};
 use crate::symbols::{detect_with, PageSymbols};
 
 pub struct Recognition {
@@ -19,9 +19,24 @@ pub fn recognize_with_text(a: &PageAnalysis, texts: &[TextBox]) -> Option<Recogn
 
 /// KI-Karte für eine analysierte Seite (nur Streifen um die Notenzeilen).
 pub fn segment(a: &PageAnalysis, model: &SegModel) -> Option<SegMap> {
+    segment_progress(a, model, &|_| {})
+}
+
+/// Wie [`segment`], meldet den fertigen Anteil (0..1).
+pub fn segment_progress(a: &PageAnalysis, model: &SegModel, progress: &dyn Fn(f64)) -> Option<SegMap> {
+    let (il, rows) = segment_rows(a)?;
+    model.segment_progress(&a.image, il, &rows, progress).ok()
+}
+
+/// Dieselbe Aufgabe in einzelne Fenster zerlegt (Browser: auf mehrere Worker verteilt).
+pub fn segment_plan(a: &PageAnalysis) -> Option<SegPlan> {
+    let (il, rows) = segment_rows(a)?;
+    SegPlan::new(&a.image, il, &rows).ok()
+}
+
+fn segment_rows(a: &PageAnalysis) -> Option<(f64, Vec<(f64, f64)>)> {
     let il = a.scale?.interline as f64;
-    let rows: Vec<(f64, f64)> = a.staves.iter().map(|s| (s.top - 5.0 * il, s.bottom + 5.0 * il)).collect();
-    model.segment(&a.image, il, &rows).ok()
+    Some((il, a.staves.iter().map(|s| (s.top - 5.0 * il, s.bottom + 5.0 * il)).collect()))
 }
 
 /// Wie [`recognize_with_text`], dazu optional die KI-Karte (Notenköpfe).
