@@ -94,7 +94,8 @@ pub fn evaluate_paths(img: &Path, json: &Path) -> Score {
     let a = analyze_page(&pages[0]).unwrap();
     let texts = ocr().map(|o| o.read(&a.image, &a.staves)).unwrap_or_default();
     // WMUCON_AI=modell.onnx: mit KI-Notenköpfen (Karte wird neben der Datei zwischengespeichert)
-    let map = std::env::var("WMUCON_AI").ok().and_then(|m| {
+    // wie in der App: saubere Digitalseiten ohne KI-Karte
+    let map = std::env::var("WMUCON_AI").ok().filter(|_| omr_engine::recognize::needs_ai(&a)).and_then(|m| {
         let cache = std::path::PathBuf::from(format!("{}.karte", img.display()));
         omr_engine::ai::cached(&cache, || {
             let model = omr_engine::ai::SegModel::load(std::path::Path::new(&m)).ok()?;

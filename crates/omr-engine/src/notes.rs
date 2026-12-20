@@ -96,6 +96,7 @@ pub fn classify(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
 static MEMO: crate::memo::Memo<(u64, u64, u64, u64), NoteGuess> = crate::memo::Memo::new(200_000);
 
 fn classify_raw(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
+    crate::memo::timed("notenmodell", || {
     let Some(m) = model() else { return vec![] };
     let mut out = Vec::with_capacity(heads.len());
     let dump = std::env::var("OMR_NOTES_DUMP").ok();
@@ -137,6 +138,7 @@ fn classify_raw(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
         }
     }
     out
+    })
 }
 
 /// Ist das Modell verfügbar?

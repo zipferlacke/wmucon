@@ -294,6 +294,7 @@ pub fn detect_with(
     ai: Option<&crate::ai::SegMap>,
     corr: &[(crate::page::Region, crate::page::Hint)],
 ) -> PageSymbols {
+    crate::memo::timed("zeichen-gesamt", || {
     use crate::page::Hint;
     let inside = |r: &crate::page::Region, x: f64, y: f64| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     let il = scale.interline as f64;
@@ -2127,6 +2128,7 @@ pub fn detect_with(
         .map(|d| (d.x, d.y, d.staff, d.class != "head_filled"))
         .collect();
     PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks, det_heads }
+    })
 }
 
 /// Eckige und geschweifte Klammern links vor den Notenzeilen. Sie gruppieren Zeilen zu Systemen,
@@ -2875,8 +2877,28 @@ fn find_rests(
             if dets.iter().filter(here).any(|d| d.is_accidental()) && !dets.iter().filter(here).any(|d| d.class == "rest_quarter") {
                 continue;
             }
-            overlay.push(sym("rest", "QUARTER_REST", "rests", c.x0 as f64, c.y0 as f64, cw, ch, 0.6, k));
-            out.push(Rest { x: cx, staff: k, dur: 1.0, bbox: (c.x0 as f64, c.y0 as f64, cw, ch), conf: 0.6 });
+            let (dur, shape) = det_rest(dets, k, cx, cy, il).unwrap_or((1.0, "QUARTER_REST"));
+            overlay.push(sym("rest", shape, "rests", c.x0 as f64, c.y0 as f64, cw, ch, 0.6, k));
+            out.push(Rest { x: cx, staff: k, dur, bbox: (c.x0 as f64, c.y0 as f64, cw, ch), conf: 0.6 });
+        }
+    }
+    // Pausen, die nur das Erkennungsmodell sieht (die Formregeln fanden dort nichts): sehr sicher,
+    // hinter dem Kopfbereich und nicht auf einem Notenkopf. OMR_DET_RESTS=0 schaltet das ab.
+    if std::env::var("OMR_DET_RESTS").as_deref() != Ok("0") {
+        for d in dets.iter().filter(|d| d.class.starts_with("rest_") && d.prob >= 0.8) {
+            let k = d.staff;
+            if k >= staves.len() || d.x < headers[k].end + 0.5 * il {
+                continue;
+            }
+            if out.iter().any(|r: &Rest| r.staff == k && (r.x - d.x).abs() < 0.8 * il)
+                || heads.iter().any(|h| h.staff == k && (h.x - d.x).abs() < 0.8 * il && (h.y - d.y).abs() < 1.2 * il)
+            {
+                continue;
+            }
+            let Some((dur, shape)) = det_rest(dets, k, d.x, d.y, il) else { continue };
+            let (x0, y0) = (d.x - d.w / 2.0, d.y - d.h / 2.0);
+            overlay.push(sym("rest", shape, "rests", x0, y0, d.w, d.h, d.prob as f64, k));
+            out.push(Rest { x: d.x, staff: k, dur, bbox: (x0, y0, d.w, d.h), conf: d.prob as f64 });
         }
     }
     (out, similes)

@@ -62,6 +62,7 @@ impl SegModel {
 
     /// Wie [`SegModel::segment`], meldet nach jeder Fensterreihe den fertigen Anteil (0..1).
     pub fn segment_progress(&self, img: &GrayImage, interline: f64, rows: &[(f64, f64)], progress: &dyn Fn(f64)) -> Result<SegMap> {
+    crate::memo::timed("ki-karte", || {
         let mut plan = SegPlan::new(img, interline, rows)?;
         let (n, per_row) = (plan.len(), plan.per_row);
         for start in (0..n).step_by(per_row) {
@@ -75,7 +76,8 @@ impl SegModel {
             progress(end as f64 / n as f64);
         }
         Ok(plan.finish())
-    }
+        })
+}
 
     /// Ein oder mehrere Fenster (je `WIN`×`WIN` Graustufen) rechnen: 4 Wahrscheinlichkeiten je Pixel.
     pub fn infer(&self, gray: &[u8]) -> Result<Vec<f32>> {

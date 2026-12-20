@@ -148,6 +148,7 @@ pub fn classify_scaled(img: &GrayImage, centers: &[(f64, f64, f64)]) -> Vec<Glyp
 }
 
 fn classify_raw(img: &GrayImage, centers: &[(f64, f64, f64)]) -> Vec<Glyph> {
+    crate::memo::timed("zeichenmodell", || {
     let Some(m) = model() else { return vec![] };
     let mut out = Vec::with_capacity(centers.len());
     for chunk in centers.chunks(128) {
@@ -180,6 +181,7 @@ fn classify_raw(img: &GrayImage, centers: &[(f64, f64, f64)]) -> Vec<Glyph> {
         }
     }
     out
+    })
 }
 
 /// Ist das Modell verfügbar? (für Hinweise in der Oberfläche/Tests)

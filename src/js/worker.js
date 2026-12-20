@@ -74,7 +74,9 @@ async function getAiPool() {
 async function analyzePage(i, pool) {
   if (!pool) return session.analyzeWithSteps(i);
   const n = session.prepare(i);
-  self.wmuconStep(i, 'ai', 0);
+  // saubere Digitalseiten brauchen keine KI-Karte (n = 0): den Schritt dann gar nicht melden,
+  // sonst lernt die Restzeit eine viel zu kurze Dauer dafür
+  if (n) self.wmuconStep(i, 'ai', 0);
   let done = 0;
   await pool.run(
     n,

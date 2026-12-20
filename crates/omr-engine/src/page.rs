@@ -34,6 +34,7 @@ pub struct PageAnalysis {
 
 /// Analysiert eine Seite. Ist die Auflösung ungünstig, wird automatisch neu gerendert/skaliert.
 pub fn analyze_page(src: &PageSource) -> Result<PageAnalysis> {
+    crate::memo::timed("notenlinien", || {
     let first = analyze_image(src.render(BASE_DPI, 1.0)?);
     let il = first.scale.map(|s| s.interline);
 
@@ -75,6 +76,7 @@ pub fn analyze_page(src: &PageSource) -> Result<PageAnalysis> {
     } else {
         Ok(first)
     }
+    })
 }
 
 /// Ein Durchlauf auf einem fertigen Graustufenbild.

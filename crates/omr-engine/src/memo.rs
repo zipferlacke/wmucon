@@ -82,3 +82,16 @@ pub(crate) fn hash_debug<T: std::fmt::Debug>(v: &T) -> u64 {
     format!("{v:?}").hash(&mut h);
     h.finish()
 }
+
+/// Laufzeit eines Bausteins messen: mit `OMR_TIME=1` je Aufruf eine Zeile „Zeit <name> <ms>“
+/// auf stderr (zum Aufsummieren). Ohne die Variable kostet es nichts – und im Browser, wo es keine
+/// Uhr für `Instant` gibt, wird nie gemessen.
+pub fn timed<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    if std::env::var_os("OMR_TIME").is_none() {
+        return f();
+    }
+    let t = std::time::Instant::now();
+    let r = f();
+    eprintln!("Zeit {name} {:.1}", t.elapsed().as_secs_f64() * 1000.0);
+    r
+}

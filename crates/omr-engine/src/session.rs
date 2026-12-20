@@ -62,6 +62,8 @@ fn shares(ai: bool, ocr: bool) -> (f64, f64) {
 
 /// Wie [`recognize_page_ai`], meldet den Fortschritt der Seite.
 pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>, progress: StepProgress) -> PageState {
+    // saubere Digitalseiten brauchen die (langsame) KI-Karte nicht
+    let ai = ai.filter(|_| crate::recognize::needs_ai(a));
     let (w_ai, _) = shares(ai.is_some(), ocr.is_some());
     let map = ai.and_then(|m| {
         progress("ai", 0.0, 0.0);

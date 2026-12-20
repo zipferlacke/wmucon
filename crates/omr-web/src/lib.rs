@@ -150,7 +150,7 @@ impl Session {
         let src = self.sources.get(index).ok_or_else(|| js_err("Seite gibt es nicht"))?;
         wmucon_step(index, "staves", 0.0);
         let a = analyze_page(src).map_err(js_err)?;
-        let plan = if self.ai_pool { omr_engine::recognize::segment_plan(&a) } else { None };
+        let plan = if self.ai_pool && omr_engine::recognize::needs_ai(&a) { omr_engine::recognize::segment_plan(&a) } else { None };
         let n = plan.as_ref().map_or(0, |p| p.len());
         self.current = Some((index, a, plan));
         Ok(n)

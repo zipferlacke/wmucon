@@ -94,6 +94,7 @@ pub fn detect_page(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
 static PAGE_MEMO: crate::memo::Memo<(u64, u64), Vec<Det>> = crate::memo::Memo::new(16);
 
 fn detect_page_raw(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
+    crate::memo::timed("erkennungsmodell", || {
     use rayon::prelude::*;
     // Jeder Streifen zeigt auch Ränder der Nachbarzeilen: einen Fund nur in der Zeile behalten, zu
     // deren Mitte er am nächsten liegt (sonst stünde er doppelt und in der falschen Zeile)
@@ -105,6 +106,7 @@ fn detect_page_raw(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
             v
         })
         .collect()
+    })
 }
 
 /// Notenzeile, deren Mittellinie an der Stelle x am nächsten bei y liegt (nur Zeilen, die dort

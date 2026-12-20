@@ -17,6 +17,26 @@ pub fn recognize_with_text(a: &PageAnalysis, texts: &[TextBox]) -> Option<Recogn
     recognize_full(a, texts, None)
 }
 
+/// Lohnt die KI-Karte für diese Seite? Bei sauberen, digital erzeugten Seiten (PDF aus einem
+/// Notensatzprogramm) bringt sie nichts – dort reichen Formregeln und Erkennungsmodell, und die
+/// Karte kostet den Großteil der Rechenzeit. Bei Scans und Fotos verbessert sie die Notenköpfe.
+/// Merkmal: Anteil grauer Pixel (Rauschen, Papier, unscharfe Ränder) im Verhältnis zur Tinte;
+/// gerenderte Vektorseiten haben nur Kantenglättung. `OMR_AI_ALWAYS=1` rechnet sie immer.
+pub fn needs_ai(a: &PageAnalysis) -> bool {
+    if std::env::var_os("OMR_AI_ALWAYS").is_some() {
+        return true;
+    }
+    let raw = a.image.as_raw();
+    let step = (raw.len() / 400_000).max(1);
+    let (mut mid, mut ink) = (0usize, 0usize);
+    for &v in raw.iter().step_by(step) {
+        mid += (v > 40 && v < 215) as usize;
+        ink += (v < 128) as usize;
+    }
+    // gemessen: saubere PDFs ≈ 0,3, Scans und Fotos ≥ 1,2
+    ink == 0 || mid as f64 / ink as f64 > 0.6
+}
+
 /// KI-Karte für eine analysierte Seite (nur Streifen um die Notenzeilen).
 pub fn segment(a: &PageAnalysis, model: &SegModel) -> Option<SegMap> {
     segment_progress(a, model, &|_| {})

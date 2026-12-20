@@ -8,6 +8,14 @@
     "changelog":[
         {
             "date":"2026-12-20",
+            "version":"0.0.15",
+            "changes":[
+                "Neu: Notenblätter aus einem Notensatzprogramm (saubere PDFs) werden ein Vielfaches schneller erkannt. Scans und Fotos werden weiter mit der gründlicheren Erkennung gelesen.",
+                "Bugfix: Pausen werden zuverlässiger erkannt, auch solche, die nur schwer von ihrer Umgebung zu trennen sind."
+            ]
+        },
+        {
+            "date":"2026-12-20",
             "version":"0.0.14",
             "changes":[
                 "Neu: Die Original-Ansicht zeigt das Notenblatt sauber, nur mit Kästen. Standardmäßig sind nur Fehler markiert, mit „Alle Boxen“ jedes erkannte Zeichen.",
