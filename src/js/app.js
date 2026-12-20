@@ -5,6 +5,7 @@ import { api, fileUrl, isTauri, isWeb, onFileDrop, onProgress, pickFile, pickSav
 import { Legend } from './legend.js';
 import { categoryLabel, kindLabel, roleLabel, shapeLabel } from './labels.js';
 import { notify } from './notify.js';
+import { initUpdates, newFile, viewChanged } from './update.js';
 import { locale, setLang, t } from './i18n.js';
 import { checkText, confidence, escapeXml, Viewer } from './viewer.js';
 import { valueGlyph, valueName } from './score.js';
@@ -21,7 +22,10 @@ const state = {
   pageIndex: 0,
 };
 
-const setView = (v) => (document.body.dataset.view = v);
+const setView = (v) => {
+  document.body.dataset.view = v;
+  viewChanged(v);
+};
 const pct = (v) => (v == null ? '–' : `${Math.round(v * 100)} %`);
 
 // ====================================================================== Viewer-Teile
@@ -238,6 +242,7 @@ async function init() {
   setLang(state.settings.language ?? 'auto', sysLang);
   applyConfidence();
   if (!isTauri && !isWeb) notify(t('demo'), 'warning', 20000);
+  if (isWeb) initUpdates(() => notify(t('web.updateReady'), 'info', 8000));
   refreshEngines();
 
   await onProgress(handleProgress);
@@ -255,7 +260,10 @@ async function init() {
     const path = await pickFile({ title: t('start.pickTitle'), filters: inputFilters() });
     if (path) startAnalysis(path);
   });
-  $('#btn-new').addEventListener('click', () => setView('start'));
+  $('#btn-new').addEventListener('click', () => {
+    setView('start');
+    newFile();
+  });
   $('#btn-cancel').addEventListener('click', () => {
     api.cancel();
     $('#progress-stage').textContent = t('progress.cancelling');
