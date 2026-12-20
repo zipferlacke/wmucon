@@ -1,4 +1,5 @@
-// Zeichnet eine Seite als SVG: Bild + Takt-Ampel + Notenlinien + homr-Zeilen + Symbole.
+// Zeichnet eine Seite als SVG: das Scanbild, darüber nur Kästen (Takte, Notenzeilen, Noten, Bögen,
+// Symbole, Prüfstellen). „Nur Fehler“ zeigt allein, was rot oder orange ist.
 // Zoom: Strg/⌘ + Mausrad, Buttons oder Tasten + − 0. Verschieben: ziehen.
 
 import { kindLabel, shapeLabel, statusLabel } from './labels.js';
@@ -91,27 +92,20 @@ export class Viewer {
       parts.push(`<image class="page-image" href="${imageUrl}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none"/>`);
     }
 
-    // Takt-Ampel
-    parts.push('<g class="g-measures">');
-    for (const m of page.measures) {
-      const cls = ['measure', m.status, m.abnormal ? 'abnormal' : ''].join(' ');
-      parts.push(`<rect class="${cls}" data-m="${m.index}" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`);
-      parts.push(`<line class="measure-bar" x1="${m.x + m.w}" y1="${m.y}" x2="${m.x + m.w}" y2="${m.y + m.h}"/>`);
-      if (m.number) parts.push(`<text class="measure-label" x="${m.x + 4}" y="${m.y + 20}">${escapeXml(m.number)}</text>`);
-    }
-    parts.push('</g>');
-
-    // Notenlinien (Box zum Anfahren mit der Maus + die einzelnen Linien)
+    // Notenzeilen: nur ein Kasten je Zeile
     parts.push('<g class="g-staves">');
     page.staves.forEach((st, k) => {
       const pad = (page.interline ?? 20) * 0.5;
       parts.push(`<rect class="staff-box${fresh.includes(k) ? ' is-new' : ''}" data-s="${k}" x="${st.left}" y="${st.top - pad}" width="${st.right - st.left}" height="${st.bottom - st.top + 2 * pad}"/>`);
     });
-    for (const st of page.staves) {
-      for (const line of st.lines) {
-        if (line.length < 2) continue;
-        parts.push(`<polyline class="staff-line" points="${line.map((p) => p.join(',')).join(' ')}"/>`);
-      }
+    parts.push('</g>');
+
+    // Takte: grauer Rahmen, unsichere orange, fehlerhafte rot (über den Notenzeilen, damit sichtbar)
+    parts.push('<g class="g-measures">');
+    for (const m of page.measures) {
+      const problem = m.status === 'differ' || m.abnormal ? ' is-bad' : m.status === 'partial' ? ' is-unsure' : '';
+      parts.push(`<rect class="measure${problem}" data-m="${m.index}" x="${m.x}" y="${m.y}" width="${m.w}" height="${m.h}"/>`);
+      if (m.number) parts.push(`<text class="measure-label${problem}" x="${m.x + 4}" y="${m.y - 6}">${escapeXml(m.number)}</text>`);
     }
     parts.push('</g>');
 
@@ -129,6 +123,8 @@ export class Viewer {
       .map((s, i) => i)
       .filter((i) => page.symbols[i].w > 0 && page.symbols[i].h > 0)
       .filter((i) => !(wholeNotes && ['head', 'stem', 'flag', 'beam', 'augmentation-dot'].includes(page.symbols[i].kind)))
+      // Bögen haben einen eigenen Kasten (g-arcs), Takte ihren Rahmen
+      .filter((i) => !((page.arcs ?? []).length && page.symbols[i].kind === 'slur'))
       .sort((a, b) => page.symbols[b].w * page.symbols[b].h - page.symbols[a].w * page.symbols[a].h);
     parts.push('<g class="g-symbols">');
     for (const i of order) {
@@ -273,15 +269,15 @@ export class Viewer {
   }
 
   /** Ebenen ein-/ausblenden. */
-  setLayers({ symbols, staves, measures, homr, imageOpacity, notes = true }) {
+  setLayers({ symbols, staves, measures, homr, notes = true, arcs = true, onlyErrors = false }) {
     if (!this.svg) return;
+    this.svg.classList.toggle('only-errors', onlyErrors);
     this.svg.classList.toggle('hide-notes', !notes);
+    this.svg.classList.toggle('hide-arcs', !arcs);
     this.svg.classList.toggle('hide-symbols', !symbols);
     this.svg.classList.toggle('hide-staves', !staves);
     this.svg.classList.toggle('hide-measures', !measures);
     this.svg.classList.toggle('hide-homr', !homr);
-    const img = this.svg.querySelector('.page-image');
-    if (img) img.style.opacity = imageOpacity;
   }
 
   setHidden(hidden) {

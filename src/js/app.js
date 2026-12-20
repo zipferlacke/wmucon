@@ -236,6 +236,12 @@ async function init() {
     notify(t('settings.loadFailed', { e }), 'error');
     state.settings = {};
   }
+  // KI, Texterkennung und kyrillische Schrift sind immer an (nicht mehr abschaltbar); welche
+  // Schrift gelesen wird, kommt über die Liedtext-Sprache auf der Startseite
+  if (state.settings.ai === false || state.settings.ocr === false || state.settings.cyrillic === false) {
+    state.settings = { ...state.settings, ai: true, ocr: true, cyrillic: true };
+    api.saveSettings(state.settings).catch(() => {});
+  }
   const sysLang = isTauri ? await api.systemLanguage().catch(() => navigator.language) : navigator.language;
   state.sysLang = sysLang;
   if (isWeb) document.querySelector('#btn-musescore [data-i18n]').dataset.i18n = 'toolbar.musescoreWeb';
@@ -275,6 +281,7 @@ async function init() {
   });
 
   $('#layers').addEventListener('input', applyLayers);
+  $('#show-mode').addEventListener('change', applyLayers);
   $('#conf').addEventListener('input', applyConfidence);
   document.querySelectorAll('[data-zoom]').forEach((b) =>
     b.addEventListener('click', () => {
@@ -310,6 +317,10 @@ async function init() {
   document.addEventListener('keydown', (e) => {
     if (document.body.dataset.view !== 'viewer' || e.target.closest('input, textarea, dialog')) return;
     if (e.key === 'r' || e.key === 'R') setRegionMode(!viewer.regionMode);
+    if (e.key === 'PageUp' || e.key === 'PageDown') {
+      e.preventDefault();
+      showPage(state.pageIndex + (e.key === 'PageDown' ? 1 : -1));
+    }
     if (e.key === 'n' || e.key === 'N') gotoCheck(e.shiftKey ? -1 : 1);
     if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey) setMarks(!marksOn());
     if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
@@ -358,9 +369,21 @@ async function init() {
     if (!$('#note-menu').hidden && !e.target.closest('#note-menu, .canvas')) hideNoteMenu();
   });
   $('#region-suggest').addEventListener('click', onSuggestion);
-  $('#btn-check-next').addEventListener('click', () => gotoCheck(1));
-  $('#btn-check-next2').addEventListener('click', () => gotoCheck(1));
-  $('#btn-check-prev').addEventListener('click', () => gotoCheck(-1));
+  // Liste der offenen Stellen: beim Aufklappen frisch, Klick springt hin
+  $('#checks-menu').addEventListener('toggle', (e) => {
+    if (e.target.open) renderChecksList();
+  });
+  $('#checks-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-check]');
+    if (!b) return;
+    $('#checks-menu').open = false;
+    const [pi, i] = b.dataset.check.split(':').map(Number);
+    if (pi !== state.pageIndex) showPage(pi, {});
+    openCheck(i);
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#checks-menu')) $('#checks-menu').open = false;
+  });
   initSettingsDialog();
 
   // `wmucon datei.pdf` → direkt loslegen
@@ -431,6 +454,7 @@ function showResult(result) {
   logLines = [];
   setView('viewer');
   document.title = `WMucon – ${result.inputName}`;
+  $('#show-mode').show.value = 'errors';
   renderSummary();
   renderPageTabs();
   showPage(0);
@@ -487,15 +511,26 @@ function renderSummary() {
 }
 
 function renderPageTabs() {
-  const pages = state.result.report.pages;
-  $('#pages').innerHTML = pages
+  $('#btn-page-prev').onclick = () => showPage(state.pageIndex - 1);
+  $('#btn-page-next').onclick = () => showPage(state.pageIndex + 1);
+  renderThumbs();
+}
+
+/** Seiten als Miniaturen in der Seitenleiste (wie in einem PDF-Betrachter). */
+function renderThumbs() {
+  const { report, pageImages } = state.result;
+  $('#thumbs').innerHTML = report.pages
     .map((p, i) => {
-      const issues =
-        p.measures.filter((m) => m.status === 'differ').length;
-      return `<button type="button" class="button btn-ghost" role="tab" data-page="${i}">${t('page', { n: p.number })}${issues ? `<span class="badge" title="${t('page.issues', { n: issues })}">${issues}</span>` : ''}</button>`;
+      const issues = p.measures.filter((m) => m.status === 'differ').length;
+      const src = fileUrl(pageImages[i]);
+      return `<li><button type="button" data-page="${i}" title="${t('page', { n: p.number })}">
+        ${src ? `<img src="${escapeXml(src)}" alt="" loading="lazy" width="${p.width}" height="${p.height}">` : ''}
+        <span>${t('page', { n: p.number })}</span>
+        ${issues ? `<span class="badge" title="${t('page.issues', { n: issues })}">${issues}</span>` : ''}
+      </button></li>`;
     })
     .join('');
-  $('#pages').onclick = (e) => {
+  $('#thumbs').onclick = (e) => {
     const b = e.target.closest('[data-page]');
     if (b) showPage(Number(b.dataset.page));
   };
@@ -506,8 +541,13 @@ function showPage(i, opts = {}) {
   const page = report.pages[i];
   if (!page) return;
   state.pageIndex = i;
-  for (const b of document.querySelectorAll('#pages [data-page]')) {
-    b.setAttribute('aria-selected', String(Number(b.dataset.page) === i));
+  const n = report.pages.length;
+  $('#pager').hidden = n < 2;
+  $('#pager-label').textContent = t('pager.label', { n: page.number, t: n });
+  $('#btn-page-prev').disabled = i === 0;
+  $('#btn-page-next').disabled = i === n - 1;
+  for (const b of document.querySelectorAll('#thumbs [data-page]')) {
+    b.setAttribute('aria-current', String(Number(b.dataset.page) === i));
   }
   viewer.setPage(page, fileUrl(pageImages[i]), report.categories, opts);
   showResultPage(opts);
@@ -520,7 +560,6 @@ function showPage(i, opts = {}) {
   applyLayers();
   applyConfidence();
   showDetails(null);
-  renderTexts(page);
   applyDismissed();
   renderChecksNav();
 
@@ -563,7 +602,33 @@ function renderChecksNav() {
   $('#checks-count').textContent = here === total ? t('check.count', { n: total }) : t('check.countPage', { n: here, t: total });
 }
 
-/** Nächste/vorige offene Prüfstelle (auch auf anderen Seiten). */
+/** Aufgeklappte Liste aller offenen Stellen, nach Art gruppiert, darin nach Seite und Takt. */
+function renderChecksList() {
+  const pages = state.result?.report.pages ?? [];
+  const groups = new Map();
+  pages.forEach((p, pi) => {
+    for (const { c, i } of openChecks(pi)) {
+      if (!groups.has(c.kind)) groups.set(c.kind, []);
+      groups.get(c.kind).push({ c, i, pi, p });
+    }
+  });
+  const order = ['gap', 'overfull', 'unknown', 'ink', 'auto'];
+  const kinds = [...groups.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  $('#checks-list').innerHTML = kinds
+    .map((k) => {
+      const items = groups.get(k).map(({ c, i, pi, p }) => {
+        const where = [pages.length > 1 ? t('page', { n: p.number }) : '', c.measure != null ? t('check.measure', { n: c.measure + 1 }) : '']
+          .filter(Boolean)
+          .join(' · ');
+        const here = pi === state.pageIndex && i === checkIndex ? ' aria-current="true"' : '';
+        return `<button type="button" data-check="${pi}:${i}"${here}>${escapeXml(where || t('check.spot'))}</button>`;
+      });
+      return `<div class="checks-group ${k}"><b>${t(`checkKind.${k}`)} <span class="muted">${items.length}</span></b>${items.join('')}</div>`;
+    })
+    .join('');
+}
+
+/** Nächste/vorige offene Prüfstelle (auch auf anderen Seiten), Taste N bzw. Umschalt+N. */
 function gotoCheck(dir) {
   const pages = state.result?.report.pages ?? [];
   if (!pages.length) return;
@@ -974,40 +1039,20 @@ async function onNoteChoice(e) {
 }
 
 /** Liste der erkannten Texte: Sätze (mit Rolle) bzw. einzelne Wörter ohne Satz. */
-function renderTexts(page) {
-  const sentences = page.symbols
-    .map((s, i) => ({ s, i }))
-    .filter(({ s }) => (s.kind === 'sentence' || s.kind === 'lyric-line' || s.kind === 'chord-name') && s.text);
-  // Wörter, die in keinem Satz stecken
-  const inSentence = (w) =>
-    sentences.some(({ s }) => w.x + w.w / 2 >= s.x && w.x + w.w / 2 <= s.x + s.w && w.y + w.h / 2 >= s.y && w.y + w.h / 2 <= s.y + s.h);
-  const loose = page.symbols
-    .map((s, i) => ({ s, i }))
-    .filter(({ s }) => (s.kind === 'word' || s.kind === 'lyric-item') && s.text && !inSentence(s));
-
-  const items = [...sentences, ...loose].sort((a, b) => a.s.y - b.s.y || a.s.x - b.s.x);
-  $('#texts-panel').hidden = items.length === 0;
-  $('#texts').innerHTML = items
-    .map(({ s, i }) => {
-      const role = s.kind === 'chord-name' ? roleLabel('ChordName') : roleLabel(s.role);
-      return `<li><button type="button" data-sym="${i}">${role ? `<span class="role">${escapeXml(role)}</span>` : ''}${escapeXml(s.text)}</button></li>`;
-    })
-    .join('');
-  $('#texts').onclick = (e) => {
-    const b = e.target.closest('[data-sym]');
-    if (b) viewer.reveal(Number(b.dataset.sym));
-  };
-}
-
 function applyLayers() {
   const f = $('#layers');
+  const onlyErrors = $('#show-mode').show.value !== 'all';
+  // Konfidenz und Legende wirken nur auf die Boxen aller Zeichen
+  $('#conf-panel').classList.toggle('is-off', onlyErrors);
+  $('#conf').disabled = onlyErrors;
   viewer.setLayers({
     notes: f.notes.checked,
+    arcs: f.arcs.checked,
     symbols: f.symbols.checked,
     staves: f.staves.checked,
     measures: f.measures.checked,
     homr: f.homr.checked,
-    imageOpacity: Number(f.imageOpacity.value),
+    onlyErrors,
   });
 }
 
@@ -1090,23 +1135,18 @@ function initSettingsDialog() {
   const f = $('#settings-form');
 
   $('#btn-settings').addEventListener('click', async () => {
-    api.appVersion().then((v) => {
-      $('#app-version').textContent = v ? t('settings.version', { v }) : t('settings.versionWeb');
-    });
     const s = state.settings;
     f.musescorePath.value = s.musescorePath ?? '';
-    f.ocr.checked = s.ocr !== false;
-    f.ai.checked = s.ai !== false;
-    f.cyrillic.checked = s.cyrillic !== false;
     f.language.value = s.language ?? 'auto';
     api.modelStatus().then((m) => {
       $('#model-status').textContent = !m.latinReady
         ? t('settings.modelsLater')
-        : f.cyrillic.checked && !m.cyrillicReady
+        : !m.cyrillicReady
           ? t('settings.cyrillicMissing')
           : t('settings.modelsReady');
     }).catch(() => {});
     showFound();
+    showAbout();
     dlg.showModal();
   });
   $('#settings-cancel').addEventListener('click', () => dlg.close());
@@ -1124,9 +1164,9 @@ function initSettingsDialog() {
     state.settings = {
       ...state.settings,
       musescorePath: val('musescorePath'),
-      ocr: f.ocr.checked,
-      ai: f.ai.checked,
-      cyrillic: f.cyrillic.checked,
+      ocr: true,
+      ai: true,
+      cyrillic: true,
       language: f.language.value,
     };
     try {
@@ -1156,6 +1196,29 @@ function initSettingsDialog() {
       el.textContent = tool ? t('engine.found', { p: tool.display }) : t('engine.notFound');
     }
   }
+}
+
+// ====================================================================== Einstellungen: Version und Neuerungen
+function showAbout() {
+  api.appVersion().then((v) => {
+    $('#app-version').textContent = v ? t('settings.version', { v }) : t('settings.versionWeb');
+  });
+  const box = $('#changelog');
+  api
+    .changelog()
+    .then((entries) => {
+      box.innerHTML = entries
+        .map(
+          (e) => `<section>
+            <h4>${escapeXml(e.version)} <span class="muted small">${e.date ? escapeXml(new Date(e.date).toLocaleDateString(locale())) : ''}</span></h4>
+            <ul>${(e.changes ?? []).map((c) => `<li>${escapeXml(c)}</li>`).join('')}</ul>
+          </section>`,
+        )
+        .join('');
+    })
+    .catch(() => {
+      box.innerHTML = `<p class="muted">${t('info.noChanges')}</p>`;
+    });
 }
 
 init();

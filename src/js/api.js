@@ -58,6 +58,16 @@ export const api = {
     if (!isWeb) return null;
     return fetch(new URL('../sw-files.json', import.meta.url)).then((r) => r.json()).then((l) => l.version ?? null).catch(() => null);
   },
+  /** Versionshinweise (appdata/messages.json): [{ version, date, changes }] */
+  changelog: async () => {
+    const raw = isTauri
+      ? await call('changelog')
+      : await fetch(new URL('../appdata/messages.json', import.meta.url)).then((r) => {
+          if (!r.ok) throw new Error(String(r.status));
+          return r.text();
+        });
+    return JSON.parse(raw).changelog ?? [];
+  },
   /** Aktuelles MusicXML als Text (Ergebnis-Ansicht) */
   musicxmlText: (jobId) => call('musicxml_text', { jobId }),
   modelStatus: () => call('model_status'),

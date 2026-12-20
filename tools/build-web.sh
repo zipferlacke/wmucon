@@ -18,6 +18,8 @@ mkdir -p "$out"
 
 # 1. Oberfläche (genau die der App)
 cp -rL "$root/src/." "$out/"
+# Versionshinweise für das Info-Fenster
+mkdir -p "$out/appdata" && cp "$root/appdata/messages.json" "$out/appdata/"
 rm -rf "$out/libs/wuefl-libs"
 "$root/tools/fetch-wuefl-libs.sh" "$out/libs/wuefl-libs"
 

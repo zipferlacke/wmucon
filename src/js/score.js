@@ -61,7 +61,7 @@ function arcsSvg(page, fill) {
   return out.join('');
 }
 
-/** Kästen um ganze Noten mit Notenwert darüber (für die Original-Ansicht). */
+/** Kästen um ganze Noten und um Bögen (für die Original-Ansicht – nur Kästen, das Scanbild bleibt frei). */
 export function notesOverlay(page) {
   const il = page.interline ?? 20;
   const out = ['<g class="g-notes">'];
@@ -69,12 +69,13 @@ export function notesOverlay(page) {
     const [x, y, w, h] = n.bbox;
     const cls = ['note', n.rest ? 'is-rest' : '', n.bad ? 'is-bad' : '', n.fixed ? 'is-fixed' : ''].join(' ');
     out.push(`<rect class="${cls}" data-n="${i}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${il * 0.2}"/>`);
-    const above = n.rest || n.up || n.voice !== 2;
-    const ly = above ? y - il * 0.35 : y + h + il * 1.9;
-    out.push(`<text class="note-label${n.bad ? ' is-bad' : ''}" x="${x + w / 2}" y="${ly}" font-size="${il * 2.2}">${valueGlyph(n.base, n.dots, n.rest)}</text>`);
+  });
+  out.push('</g><g class="g-arcs">');
+  (page.arcs ?? []).forEach((a, i) => {
+    const [x, y, w, h] = a.bbox;
+    out.push(`<rect class="arc-box arc-hit${a.tie ? ' is-tie' : ''}" data-a="${i}" x="${x}" y="${y}" width="${Math.max(w, 1)}" height="${Math.max(h, 1)}" rx="${il * 0.2}"/>`);
   });
   out.push('</g>');
-  out.push(arcsSvg(page, false));
   return out.join('');
 }
 

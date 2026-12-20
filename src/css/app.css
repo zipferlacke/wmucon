@@ -152,7 +152,8 @@
 
   /* ---------------------------------------------------------------- Header */
   .app-header {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
     align-items: center;
     gap: 1rem;
     padding-inline: 1rem;
@@ -169,13 +170,37 @@
         border-radius: 6px;
       }
     }
+    & .header-left {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      min-width: 0;
+    }
     & .engines {
       display: flex;
       gap: 0.4rem;
-      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+    }
+    /* Seitenwechsel: ‹ Seite n / m › */
+    & .pager {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+
+      &[hidden] {
+        display: none;
+      }
+      & .pager-label {
+        min-width: 7rem;
+        text-align: center;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
     }
     & .header-actions {
       display: flex;
+      justify-content: flex-end;
       gap: 0.5rem;
     }
   }
@@ -367,6 +392,113 @@
       margin: 0 0 0.5rem;
       font-size: 0.95rem;
     }
+    /* aufklappbare Abschnitte (wDetails aus wuefl-libs): Bearbeitung, Seiten */
+    & .side-section {
+      flex: none;
+      background: transparent;
+
+      & > summary {
+        padding: 0.5rem 0.75rem;
+      }
+      &[open] > .side-body {
+        height: auto;
+      }
+    }
+    & .side-body {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      padding: 0.75rem;
+    }
+    /* Anzeige: Nur Fehler / Alle Boxen */
+    & .seg {
+      display: flex;
+      border-radius: var(--_radius);
+      background: var(--_control);
+      padding: 0.2rem;
+      gap: 0.2rem;
+
+      & label {
+        flex: 1;
+        cursor: pointer;
+        text-align: center;
+        padding: 0.35rem 0.5rem;
+        border-radius: calc(var(--_radius) - 0.2rem);
+        font-size: 0.9rem;
+
+        &:has(input:checked) {
+          background: var(--_fill);
+          color: var(--_on-fill);
+          font-weight: 600;
+        }
+        &:has(input:focus-visible) {
+          outline: 2px solid var(--_primary);
+        }
+      }
+      & input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+      }
+    }
+    /* Konfidenz zählt nur, wenn alle Boxen zu sehen sind */
+    & #conf-panel.is-off {
+      opacity: 0.5;
+    }
+  }
+
+  /* Seiten als Miniaturen (wie in einem PDF-Betrachter) */
+  .thumbs {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.75rem;
+
+    & button {
+      position: relative;
+      display: grid;
+      justify-items: center;
+      gap: 0.3rem;
+      width: 100%;
+      padding: 0.4rem;
+      border: 2px solid transparent;
+      border-radius: var(--_radius);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 0.85rem;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--_primary-soft);
+      }
+      &[aria-current="true"] {
+        border-color: var(--_primary);
+        font-weight: 600;
+      }
+      & img {
+        display: block;
+        width: 100%;
+        max-width: 11rem;
+        height: auto;
+        background: var(--_paper);
+        box-shadow: 0 1px 6px rgb(0 0 0 / 0.25);
+      }
+      & .badge {
+        position: absolute;
+        top: 0.1rem;
+        right: 0.1rem;
+        min-width: 1.3rem;
+        height: 1.3rem;
+        padding-inline: 0.3rem;
+        border-radius: 999px;
+        font-size: 0.75rem;
+        line-height: 1.3rem;
+        background: var(--clr-differ);
+        color: white;
+      }
+    }
   }
 
   .summary {
@@ -448,42 +580,7 @@
     }
   }
 
-  /* Erkannte Texte */
-  .texts {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 0.15rem;
-    max-height: 14rem;
-    overflow: auto;
 
-    & button {
-      width: 100%;
-      text-align: left;
-      padding: 0.3rem 0.4rem;
-      border: 0;
-      border-radius: 0.4rem;
-      background: transparent;
-      color: inherit;
-      font: inherit;
-      font-size: 0.88rem;
-      cursor: pointer;
-
-      &:hover {
-        background: var(--_primary-soft);
-      }
-    }
-    & .role {
-      display: inline-block;
-      margin-right: 0.4rem;
-      padding: 0 0.35rem;
-      border-radius: 0.3rem;
-      font-size: 0.72rem;
-      background: var(--_border);
-      color: var(--_muted);
-    }
-  }
 
   /* Legende als aufklappbarer Baum: Kategorie → Typ */
   .legend {
@@ -512,14 +609,19 @@
         background: var(--_primary-soft);
       }
     }
+    /* steht in einem wDetails der Seitenleiste: dessen Kopfzeilen-Stil hier nicht übernehmen */
     & summary {
       list-style: none;
+      font-weight: inherit;
+      border-bottom: 0;
 
       &::-webkit-details-marker {
         display: none;
       }
       &::after {
         content: "";
+        background: none;
+        mask: none;
         width: 0.45rem;
         height: 0.45rem;
         margin-inline: 0.2rem;
@@ -557,7 +659,6 @@
       white-space: nowrap;
     }
   }
-
   /* ---------------------------------------------------------------- Bühne */
   .stage {
     display: grid;
@@ -570,48 +671,21 @@
   .toolbar {
     display: flex;
     flex-wrap: wrap;
+    justify-content: space-between;
     align-items: center;
     gap: 0.5rem;
     padding: 0.5rem 0.75rem;
     border-bottom: 1px solid var(--_border);
     background: var(--_surface);
 
-    & .spacer {
-      flex: 1;
-    }
-    & .pages {
+    & .tb-left,
+    & .tb-right {
       display: flex;
-      gap: 0.25rem;
-      overflow-x: auto;
-      overflow-y: hidden;
-      max-width: 50%;
-      /* Platz für die Zahl oben rechts am Knopf (sonst abgeschnitten und der Bereich scrollt) */
-      padding: 0.5rem 0.5rem 0.15rem 0;
-      margin: -0.5rem 0 -0.15rem;
-      scrollbar-width: thin;
-
-      & button {
-        position: relative;
-        flex: none;
-
-        &[aria-selected="true"] {
-          background: var(--_fill);
-          color: var(--_on-fill);
-        }
-        & .badge {
-          position: absolute;
-          top: -0.35rem;
-          right: -0.35rem;
-          min-width: 1.1rem;
-          height: 1.1rem;
-          padding-inline: 0.25rem;
-          border-radius: 999px;
-          font-size: 0.7rem;
-          line-height: 1.1rem;
-          background: var(--clr-differ);
-          color: white;
-        }
-      }
+      align-items: center;
+      gap: 0.5rem;
+    }
+    & .tb-right {
+      justify-content: flex-end;
     }
     & .zoom {
       display: flex;
@@ -689,9 +763,8 @@
     &.no-marks {
       & .g-checks,
       & .r-checks { display: none; }
-      & .g-measures .measure { fill: transparent; }
-      & .g-notes .note.is-bad { stroke: #1e40af; fill: transparent; }
-      & .g-notes .note-label.is-bad { fill: #1e40af; }
+      & .g-measures :is(.measure, .measure-label):is(.is-bad, .is-unsure) { display: none; }
+      & .g-notes .note.is-bad { stroke: var(--_box); stroke-width: 1.5; }
       & .r-engraved .is-bad { fill: inherit; color: inherit; }
       & .r-note.is-bad .smufl,
       & .r-beam.is-bad { fill: var(--_ink); }
@@ -740,75 +813,79 @@
     }
   }
 
-  /* SVG-Overlay */
+  /* SVG-Overlay der Original-Ansicht: nur Kästen, das Scanbild bleibt frei.
+     Rot und Orange heißt immer: hier stimmt etwas nicht. */
   .ov {
+    --_box: #2563eb;
+    --_frame: #94a3b8;
+
     & .sym {
-      fill-opacity: 0.18;
-      stroke-width: var(--sw, 2);
+      fill: transparent;
+      stroke-width: var(--sw, 1.5);
       vector-effect: non-scaling-stroke;
       cursor: pointer;
 
       &:hover,
       &.is-hl {
-        fill-opacity: 0.45;
+        fill-opacity: 0.18;
         stroke-width: 3;
       }
       &.is-low {
         stroke-dasharray: 4 3;
       }
       &.is-selected {
-        fill-opacity: 0.5;
-        stroke: black;
+        fill-opacity: 0.25;
+        stroke: var(--_ink);
         stroke-width: 3;
       }
     }
-    & .staff-line {
-      pointer-events: none;
-      fill: none;
-      stroke: #06b6d4;
-      stroke-width: 2;
-      stroke-opacity: 0.85;
-      vector-effect: non-scaling-stroke;
-    }
+    /* Notenzeile: dezenter Rahmen zum Anfahren mit der Maus */
     & .staff-box {
-      fill: #06b6d4;
-      fill-opacity: 0.06;
-      stroke: #06b6d4;
-      stroke-opacity: 0.5;
+      fill: transparent;
+      stroke: var(--_frame);
+      stroke-opacity: 0.7;
       stroke-width: 1;
       vector-effect: non-scaling-stroke;
 
       &:hover {
-        fill-opacity: 0.16;
+        stroke-opacity: 1;
+        stroke-width: 2;
       }
       &.is-new {
-        fill: var(--clr-agree);
         stroke: var(--clr-agree);
-        fill-opacity: 0.18;
+        stroke-width: 2;
+        stroke-opacity: 1;
       }
     }
-    /* Takte: nur der Taktstrich (orange); stimmt etwas nicht, orange hinterlegt */
-    & .measure {
-      fill: transparent;
-      stroke: none;
+    /* Takte: grauer Rahmen, unsichere orange, fehlerhafte rot */
+    & .g-measures {
+      pointer-events: none;
 
-      &.partial,
-      &.differ,
-      &.abnormal { fill: #f97316; fill-opacity: 0.12; }
-    }
-    & .measure-bar {
-      stroke: #ea580c;
-      stroke-width: 2;
-      vector-effect: non-scaling-stroke;
-      pointer-events: none;
-    }
-    & .measure-label {
-      pointer-events: none;
-      font: 600 22px system-ui, sans-serif;
-      fill: #334155;
-      paint-order: stroke;
-      stroke: white;
-      stroke-width: 4px;
+      & .measure {
+        fill: none;
+        stroke: var(--_frame);
+        stroke-width: 1;
+        vector-effect: non-scaling-stroke;
+
+        &.is-unsure {
+          stroke: var(--clr-partial, #f59e0b);
+          stroke-width: 2.5;
+        }
+        &.is-bad {
+          stroke: var(--clr-differ, #dc2626);
+          stroke-width: 2.5;
+        }
+      }
+      & .measure-label {
+        font: 600 18px system-ui, sans-serif;
+        fill: #64748b;
+        paint-order: stroke;
+        stroke: var(--_paper);
+        stroke-width: 4px;
+
+        &.is-unsure { fill: var(--clr-partial, #f59e0b); }
+        &.is-bad { fill: var(--clr-differ, #dc2626); }
+      }
     }
     & .homr-box {
       fill: none;
@@ -820,16 +897,23 @@
       &.missing {
         stroke: var(--clr-homr-missing);
         stroke-width: 3;
-        fill: var(--clr-homr-missing);
-        fill-opacity: 0.08;
       }
     }
-    &.hide-staves .staff-box,
     &.hide-symbols .g-symbols,
     &.hide-staves .g-staves,
     &.hide-measures .g-measures,
     &.hide-homr .g-homr {
       display: none;
+    }
+    /* „Nur Fehler“: alles ausblenden, was nicht rot oder orange ist */
+    &.only-errors {
+      & .g-symbols,
+      & .g-staves .staff-box:not(.is-new),
+      & .g-measures :is(.measure, .measure-label):not(.is-bad, .is-unsure),
+      & .g-notes .note:not(.is-bad),
+      & .g-arcs {
+        display: none;
+      }
     }
   }
 
@@ -852,50 +936,44 @@
     color: var(--_on-fill);
   }
 
-  /* ganze Noten: Kasten um Kopf, Hals und Fähnchen, darüber der erkannte Wert */
+  /* ganze Noten und Bögen: blauer Kasten (fehlerhafte rot) */
   .ov {
     & .g-notes {
       & .note {
         fill: transparent;
-        stroke: #1e40af;
+        stroke: var(--_box);
         stroke-width: 1.5;
         vector-effect: non-scaling-stroke;
         cursor: pointer;
 
-        &.is-rest { stroke: #1e40af; }
-        &.is-fixed { stroke: #16a34a; }
-        &.is-bad { stroke: var(--_danger); fill: rgb(220 38 38 / 0.08); }
+        &.is-fixed { stroke: var(--clr-agree); }
+        &.is-bad { stroke: var(--_danger); stroke-width: 2.5; }
         &:hover { fill: rgb(37 99 235 / 0.12); }
-      }
-      & .note-label {
-        font-family: "Bravura WMucon";
-        fill: #1e40af;
-        text-anchor: middle;
-        pointer-events: none;
-        paint-order: stroke;
-        stroke: var(--_paper);
-        stroke-width: 3;
-        vector-effect: non-scaling-stroke;
-
-        &.is-bad { fill: var(--_danger); }
       }
     }
     & .g-arcs {
-      & .arc {
-        fill: none;
-        stroke: #ea580c;
-        stroke-width: 2.5;
+      & .arc-box {
+        fill: transparent;
+        stroke: var(--_box);
+        stroke-width: 1.5;
         vector-effect: non-scaling-stroke;
-        pointer-events: none;
+        cursor: pointer;
 
         &.is-tie { stroke-dasharray: 6 3; }
+        &:hover { fill: rgb(37 99 235 / 0.12); }
       }
-      & .arc-hit {
+      /* Ergebnisansicht: gestochene Bögen */
+      & .arc {
+        fill: none;
+        stroke: var(--_ink);
+        pointer-events: none;
+      }
+      & .arc-hit:not(.arc-box) {
         fill: none;
         stroke: transparent;
         cursor: pointer;
 
-        &:hover { stroke: rgb(234 88 12 / 0.18); }
+        &:hover { stroke: rgb(37 99 235 / 0.18); }
       }
     }
     &.is-result .g-arcs .arc {
@@ -905,8 +983,7 @@
       stroke-dasharray: none;
     }
     &.hide-notes .g-notes,
-    &.hide-notes .g-arcs { display: none; }
-    &.is-small .note-label { display: none; }
+    &.hide-arcs .g-arcs { display: none; }
 
     /* Ergebnisansicht: der Notensatz zeichnet mit currentColor, also Notentinte statt Textfarbe */
     &.is-result {
@@ -1356,11 +1433,35 @@
 .checks-nav {
   display: flex;
   align-items: center;
-  gap: 0.1rem;
+  gap: 0.25rem;
 
-  & #btn-check-next {
+  /* Chip mit der Zahl offener Stellen */
+  & .checks-menu > summary {
     color: var(--clr-differ, #dc2626);
     font-weight: 600;
+  }
+  & .checks-menu .menu-list {
+    left: 0;
+    right: auto;
+    min-width: 16rem;
+    max-height: min(28rem, 70vh);
+    overflow: auto;
+  }
+  & .checks-group {
+    display: grid;
+
+    & + .checks-group {
+      margin-top: 0.4rem;
+    }
+    & > b {
+      padding: 0.2rem 0.6rem;
+      font-size: 0.85rem;
+    }
+    &:is(.gap, .overfull, .unknown, .ink) > b { color: var(--clr-differ, #dc2626); }
+    &.auto > b { color: var(--clr-partial, #f59e0b); }
+    & button[aria-current="true"] {
+      font-weight: 600;
+    }
   }
 }
 
@@ -1399,3 +1500,39 @@
 
 .canvas.is-picking,
 .canvas.is-picking * { cursor: crosshair !important; }
+
+/* Einstellungen: Version und Neuerungen */
+#settings-dialog .about {
+  border-top: 1px solid var(--_border);
+  padding-top: 0.75rem;
+
+  & .changelog {
+    max-height: min(14rem, 35vh);
+    overflow: auto;
+    display: grid;
+    gap: 0.75rem;
+
+    & h4 {
+      margin: 0 0 0.25rem;
+      font-size: 0.95rem;
+    }
+    & ul {
+      margin: 0;
+      padding-left: 1.1rem;
+      font-size: 0.9rem;
+
+      & li + li {
+        margin-top: 0.2rem;
+      }
+    }
+  }
+  & h3 {
+    margin: 0.5rem 0 0;
+    font-size: 1rem;
+  }
+}
+
+/* schmale Fenster: Gruppen der Werkzeugleiste umbrechen */
+.toolbar :is(.tb-left, .tb-right) {
+  flex-wrap: wrap;
+}

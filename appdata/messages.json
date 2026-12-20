@@ -8,6 +8,18 @@
     "changelog":[
         {
             "date":"2026-12-20",
+            "version":"0.0.14",
+            "changes":[
+                "Neu: Die Original-Ansicht zeigt das Notenblatt sauber, nur mit Kästen. Standardmäßig sind nur Fehler markiert, mit „Alle Boxen“ jedes erkannte Zeichen.",
+                "Neu: Rot und Orange bedeuten nur noch Fehler oder unsichere Stellen. Noten und Bögen sind blau umrahmt, Takte grau.",
+                "Neu: Die Stellen zum Prüfen sind ein Knopf mit der Anzahl, der eine Liste aller Stellen nach Art geordnet öffnet.",
+                "Neu: Seitenwechsel oben in der Mitte mit Pfeilen und links als Miniansicht der Seiten wie in einem PDF-Betrachter.",
+                "Neu: Die Seitenleiste lässt sich in „Bearbeitung“ und „Seiten“ getrennt zuklappen.",
+                "Neu: In den Einstellungen stehen die Versionsnummer und die Neuerungen. Erkennung, Texterkennung und kyrillische Schrift sind immer eingeschaltet."
+            ]
+        },
+        {
+            "date":"2026-12-20",
             "version":"0.0.13",
             "changes":[
                 "Neu: Die Browser-Version aktualisiert sich von selbst, ohne dass der Browser-Cache geleert werden muss, und läuft nach dem ersten Öffnen auch ohne Internet.",

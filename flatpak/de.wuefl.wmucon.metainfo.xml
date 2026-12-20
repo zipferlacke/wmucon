@@ -19,6 +19,24 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.14" date="2026-12-20">
+      <description>
+        <ul>
+          <li>New: the original view shows the sheet cleanly, with boxes only. By default only errors are marked, “All boxes” shows every recognised symbol.</li>
+          <li>New: red and orange now only mean errors or uncertain spots. Notes and slurs are outlined in blue, measures in grey.</li>
+          <li>New: the spots to check are a button with their number that opens a list of all spots, grouped by kind.</li>
+          <li>New: page navigation with arrows at the top centre and page thumbnails on the left, as in a PDF viewer.</li>
+          <li>New: the sidebar sections “Editing” and “Pages” can be collapsed separately.</li>
+          <li>New: the settings show the version number and what’s new. Recognition, text recognition and Cyrillic script are always on.</li>
+          <li xml:lang="de">Neu: Die Original-Ansicht zeigt das Notenblatt sauber, nur mit Kästen. Standardmäßig sind nur Fehler markiert, mit „Alle Boxen“ jedes erkannte Zeichen.</li>
+          <li xml:lang="de">Neu: Rot und Orange bedeuten nur noch Fehler oder unsichere Stellen. Noten und Bögen sind blau umrahmt, Takte grau.</li>
+          <li xml:lang="de">Neu: Die Stellen zum Prüfen sind ein Knopf mit der Anzahl, der eine Liste aller Stellen nach Art geordnet öffnet.</li>
+          <li xml:lang="de">Neu: Seitenwechsel oben in der Mitte mit Pfeilen und links als Miniansicht der Seiten wie in einem PDF-Betrachter.</li>
+          <li xml:lang="de">Neu: Die Seitenleiste lässt sich in „Bearbeitung“ und „Seiten“ getrennt zuklappen.</li>
+          <li xml:lang="de">Neu: In den Einstellungen stehen die Versionsnummer und die Neuerungen. Erkennung, Texterkennung und kyrillische Schrift sind immer eingeschaltet.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.13" date="2026-12-20">
       <description>
         <ul>
