@@ -270,6 +270,12 @@ fn export_musicxml(app: AppHandle, state: State<AppState>, job_id: String, dest:
     Ok(dest.display().to_string())
 }
 
+/// Versionshinweise (appdata/messages.json, beim Bauen eingebettet) für das Info-Fenster.
+#[tauri::command]
+fn changelog() -> &'static str {
+    include_str!("../../appdata/messages.json")
+}
+
 /// Aktuelles MusicXML als Text (für die Ergebnis-Ansicht).
 #[tauri::command]
 fn musicxml_text(app: AppHandle, state: State<AppState>, job_id: String) -> Result<String, String> {
@@ -359,6 +365,7 @@ pub fn run() {
             classify_region,
             export_musicxml,
             musicxml_text,
+            changelog,
             open_in_musescore,
             model_status,
             system_language,
