@@ -1738,6 +1738,18 @@ pub fn measure_status(m: &MeasureMusic, time: Option<(u32, u32)>) -> (&'static s
     if durs.iter().all(|&d| d == 0.0) {
         return ("unknown", None);
     }
+    // Schlusstakt alter Drucke: in jeder Zeile nur eine lange Schlussnote (Ganze/Doppelganze), alle
+    // gleich lang – länger als der Takt, aber so gedruckt und gemeint
+    let final_long = durs.windows(2).all(|w| (w[0] - w[1]).abs() < 0.01)
+        && durs[0] >= expect.max(4.0)
+        && m.staves.iter().all(|ev| {
+            ev.iter().all(|e| matches!(e.kind, EventKind::Note { .. }))
+                && ev.iter().filter(|e| e.voice <= 1).count() <= 1
+                && ev.iter().filter(|e| e.voice == 2).count() <= 1
+        });
+    if final_long {
+        return ("agree", Some(1.0));
+    }
     let ok = durs.iter().filter(|&&d| (d - expect).abs() < 0.01).count();
     let low_conf = m.staves.iter().flatten().any(|e| matches!(&e.kind, EventKind::Note { conf, .. } if *conf < 0.5));
     let share = ok as f64 / durs.len() as f64;

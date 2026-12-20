@@ -2835,6 +2835,9 @@ fn find_rests(
         if let Some(n) = short_rest(clean, labels, ci as u32 + 1, c, dist, il) {
             let dur = 0.5 / 2f64.powi(n as i32 - 1);
             let shape = ["EIGHTH_REST", "SIXTEENTH_REST", "THIRTY_SECOND_REST"][(n - 1) as usize];
+            // alte Viertelpause (wie eine gespiegelte Achtelpause) sieht für die Regel aus wie eine
+            // Sechzehntel: sieht das Erkennungsmodell sicher eine andere Pause, gilt dessen Wert
+            let (dur, shape) = det_rest(dets, k, cx, cy, il).unwrap_or((dur, shape));
             overlay.push(sym("rest", shape, "rests", c.x0 as f64, c.y0 as f64, cw, ch, 0.7, k));
             out.push(Rest { x: cx, staff: k, dur, bbox: (c.x0 as f64, c.y0 as f64, cw, ch), conf: 0.7 });
             continue;
@@ -2877,6 +2880,23 @@ fn find_rests(
         }
     }
     (out, similes)
+}
+
+/// Pause, die das Erkennungsmodell an dieser Stelle sicher sieht: (Dauer in Vierteln, Form).
+fn det_rest(dets: &[crate::detect::Det], k: usize, cx: f64, cy: f64, il: f64) -> Option<(f64, &'static str)> {
+    let d = dets
+        .iter()
+        .filter(|d| d.staff == k && d.prob >= 0.7 && d.class.starts_with("rest_") && d.contains(cx, cy, 0.3 * il))
+        .max_by(|a, b| a.prob.total_cmp(&b.prob))?;
+    Some(match d.class {
+        "rest_whole" => (4.0, "WHOLE_REST"),
+        "rest_half" => (2.0, "HALF_REST"),
+        "rest_quarter" => (1.0, "QUARTER_REST"),
+        "rest_8" => (0.5, "EIGHTH_REST"),
+        "rest_16" => (0.25, "SIXTEENTH_REST"),
+        "rest_32" => (0.125, "THIRTY_SECOND_REST"),
+        _ => return None,
+    })
 }
 
 /// C oder ¢ hinter dem Kopfbereich: liefert (rechter Rand, durchgestrichen, Umriss x,y,w,h).

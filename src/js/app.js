@@ -520,12 +520,11 @@ function renderThumbs() {
   const { report, pageImages } = state.result;
   $('#thumbs').innerHTML = report.pages
     .map((p, i) => {
-      const issues = p.measures.filter((m) => m.status === 'differ').length;
       const src = fileUrl(pageImages[i]);
       return `<li><button type="button" data-page="${i}" title="${t('page', { n: p.number })}">
         ${src ? `<img src="${escapeXml(src)}" alt="" loading="lazy" width="${p.width}" height="${p.height}">` : ''}
         <span>${t('page', { n: p.number })}</span>
-        ${issues ? `<span class="badge" title="${t('page.issues', { n: issues })}">${issues}</span>` : ''}
+        <span class="badge" hidden></span>
       </button></li>`;
     })
     .join('');
@@ -599,6 +598,14 @@ function renderChecksNav() {
   const total = pages.reduce((n, _, i) => n + openChecks(i).length, 0);
   $('#checks-nav').hidden = total === 0;
   $('#checks-count').textContent = here === total ? t('check.count', { n: total }) : t('check.countPage', { n: here, t: total });
+  // Miniaturen: dieselbe Zahl offener Stellen je Seite
+  for (const b of document.querySelectorAll('#thumbs [data-page]')) {
+    const n = openChecks(Number(b.dataset.page)).length;
+    const badge = b.querySelector('.badge');
+    badge.hidden = n === 0;
+    badge.textContent = n;
+    badge.title = t('check.count', { n });
+  }
 }
 
 /** Aufgeklappte Liste aller offenen Stellen, nach Art gruppiert, darin nach Seite und Takt. */
@@ -1043,6 +1050,7 @@ function applyLayers() {
   const onlyErrors = $('#show-mode').show.value !== 'all';
   // Konfidenz und Legende wirken nur auf die Boxen aller Zeichen
   $('#conf-panel').classList.toggle('is-off', onlyErrors);
+  $('#legend-panel').classList.toggle('is-off', onlyErrors);
   $('#conf').disabled = onlyErrors;
   viewer.setLayers({
     notes: f.notes.checked,

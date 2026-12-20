@@ -448,8 +448,11 @@
       }
     }
     /* Konfidenz zählt nur, wenn alle Boxen zu sehen sind */
-    & #conf-panel.is-off {
+    & :is(#conf-panel, #legend-panel).is-off {
       opacity: 0.5;
+    }
+    & #legend-panel.is-off .legend {
+      pointer-events: none;
     }
   }
 
@@ -1025,12 +1028,13 @@
         }
         & .is-bad { fill: var(--_danger); color: var(--_danger); }
       }
+      /* nur Rahmen, keine Fläche: die Noten bleiben lesbar */
       & .r-check {
-        fill: #f97316;
-        fill-opacity: 0.14;
+        fill: transparent;
         stroke: #ea580c;
-        stroke-opacity: 0.6;
+        stroke-opacity: 0.8;
         stroke-width: 1.5;
+        stroke-dasharray: 6 4;
         vector-effect: non-scaling-stroke;
         cursor: pointer;
       }
@@ -1389,14 +1393,14 @@
   }
 }
 
-/* „Bitte prüfen“: betroffener Takt violett, vermutete Fehlerstelle rot */
+/* „Bitte prüfen“: betroffener Takt orange gerahmt (keine Fläche), vermutete Fehlerstelle rot */
 .ov {
   & .check-area {
-    fill: #f97316;
-    fill-opacity: 0.12;
+    fill: none;
     stroke: #ea580c;
-    stroke-opacity: 0.6;
+    stroke-opacity: 0.8;
     stroke-width: 1.5;
+    stroke-dasharray: 6 4;
     vector-effect: non-scaling-stroke;
     pointer-events: none;
   }
@@ -1538,7 +1542,17 @@
   }
 }
 
-/* schmale Fenster: Gruppen der Werkzeugleiste umbrechen */
-.toolbar :is(.tb-left, .tb-right) {
-  flex-wrap: wrap;
+/* schmale Ansicht: „Bereich prüfen“ und „Ergebnis“ nur als Symbol, damit die Leiste einzeilig bleibt;
+   reicht es dann immer noch nicht, brechen die Gruppen um */
+.toolbar {
+  container-type: inline-size;
+
+  & :is(.tb-left, .tb-right) {
+    flex-wrap: wrap;
+  }
+}
+@container (width < 60rem) {
+  :is(#btn-region, #btn-result) > [data-i18n] {
+    display: none;
+  }
 }

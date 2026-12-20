@@ -16,7 +16,12 @@
                 "Neu: Seitenwechsel oben in der Mitte mit Pfeilen und links als Miniansicht der Seiten wie in einem PDF-Betrachter.",
                 "Neu: Die Seitenleiste lässt sich in „Bearbeitung“ und „Seiten“ getrennt zuklappen.",
                 "Neu: In den Einstellungen stehen die Versionsnummer und die Neuerungen. Erkennung, Texterkennung und kyrillische Schrift sind immer eingeschaltet.",
-                "Neu: Speichern, Herunterladen und das Öffnen in MuseScore liegen gesammelt im Menü „Speichern“ oben rechts, die Werkzeugleiste ist dadurch einzeilig."
+                "Neu: Speichern, Herunterladen und das Öffnen in MuseScore liegen gesammelt im Menü „Speichern“ oben rechts, die Werkzeugleiste ist dadurch einzeilig.",
+                "Neu: Takte zum Prüfen sind nur noch gerahmt statt farbig gefüllt, die Noten darin bleiben gut lesbar.",
+                "Neu: Die Miniaturen der Seiten zeigen, wie viele Stellen dort noch zu prüfen sind. Die Übersicht nennt die Takte, die stimmen, unsicher oder falsch sind.",
+                "Neu: In schmalen Fenstern zeigen „Bereich prüfen“ und „Ergebnis“ nur ihr Symbol, damit die Werkzeugleiste in eine Zeile passt.",
+                "Bugfix: Alte Viertelpausen, die wie eine gespiegelte Achtelpause aussehen, werden als Viertelpause erkannt.",
+                "Bugfix: Ein Schlusstakt mit einer langen Schlussnote in allen Stimmen gilt nicht mehr als falsch."
             ]
         },
         {

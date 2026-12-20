@@ -10,6 +10,10 @@ fn main() {
         let d = std::path::PathBuf::from(d);
         s.load_ocr(std::fs::read(d.join("det.onnx")).unwrap(), std::fs::read(d.join("rec.onnx")).unwrap(), None, None).map_err(|_| "OCR").unwrap();
     }
+    // OMR_AI=<oemer_seg_net.onnx>: mit KI-Notenköpfen (wie im Browser)
+    if let Ok(f) = std::env::var("OMR_AI") {
+        s.load_ai(std::fs::read(f).unwrap()).map_err(|_| "KI").unwrap();
+    }
     for i in 0..s.page_count() {
         println!("{}", s.analyze(i).map_err(|_| "Seite").unwrap());
         std::fs::write(out.join(format!("page{i}.png")), s.page_png(i).unwrap()).unwrap();
