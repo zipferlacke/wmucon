@@ -1,7 +1,7 @@
 {
   "name": "wmucon",
   "private": true,
-  "version": "0.0.12",
+  "version": "0.0.13",
   "description": "WMucon – Notenerkennung (klassisch + KI, komplett in Rust) mit farbigem Overlay",
   "scripts": {
     "tauri": "tauri",

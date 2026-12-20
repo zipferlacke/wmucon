@@ -8,6 +8,14 @@
     "changelog":[
         {
             "date":"2026-12-20",
+            "version":"0.0.13",
+            "changes":[
+                "Neu: Die Browser-Version aktualisiert sich von selbst, ohne dass der Browser-Cache geleert werden muss, und läuft nach dem ersten Öffnen auch ohne Internet.",
+                "Neu: Die Browser-Version zeigt ihre Versionsnummer in den Einstellungen."
+            ]
+        },
+        {
+            "date":"2026-12-20",
             "version":"0.0.12",
             "changes":[
                 "Neu: Korrekturen und Rückgängig sind deutlich schneller, weil bereits erkannte Stellen nicht noch einmal berechnet werden. Auch die erste Erkennung wird dadurch schneller.",

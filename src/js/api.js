@@ -52,8 +52,12 @@ export const api = {
   /** Wahrscheinlichste Zeichen im Rechteck: [[Klasse, Wahrscheinlichkeit], …] */
   classifyRegion: (jobId, page, region) => call('classify_region', { jobId, page, region }),
   exportMusicxml: (jobId, dest) => call('export_musicxml', { jobId, dest }),
-  /** Versionsnummer der App (in der Browser-Version `null`) */
-  appVersion: async () => (isTauri ? T.app.getVersion().catch(() => null) : null),
+  /** Versionsnummer der App; im Browser aus sw-files.json (`null`, wenn nicht mitgebaut) */
+  appVersion: async () => {
+    if (isTauri) return T.app.getVersion().catch(() => null);
+    if (!isWeb) return null;
+    return fetch(new URL('../sw-files.json', import.meta.url)).then((r) => r.json()).then((l) => l.version ?? null).catch(() => null);
+  },
   /** Aktuelles MusicXML als Text (Ergebnis-Ansicht) */
   musicxmlText: (jobId) => call('musicxml_text', { jobId }),
   modelStatus: () => call('model_status'),

@@ -7,7 +7,7 @@
 # Ergebnis einfach auf einen Webspace entpacken – statisches Hosting reicht. Der Server muss
 # .wasm als application/wasm ausliefern (bei Apache erledigt das die mitgelieferte .htaccess).
 #
-# Benötigt: Rust mit Ziel wasm32-unknown-unknown, wasm-pack, curl, sha256sum, zip.
+# Benötigt: Rust mit Ziel wasm32-unknown-unknown, wasm-pack, curl, sha256sum, zip, python3.
 # SKIP_MODELS=1 lässt die Texterkennungs-Modelle weg (Noten werden trotzdem erkannt).
 # wuefl-libs: immer das neueste GitHub-Release (tools/fetch-wuefl-libs.sh).
 set -euo pipefail
@@ -59,6 +59,15 @@ AddType application/octet-stream .onnx
   ExpiresActive On
   ExpiresByType application/octet-stream "access plus 30 days"
 </IfModule>
+# alles andere vor dem Benutzen kurz nachfragen (Unverändertes kommt weiter aus dem Cache)
+<IfModule mod_headers.c>
+  <FilesMatch "\.(html|js|mjs|css|json|wasm|svg|woff2)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+</IfModule>
 HT
+
+# 5. Service Worker: neue Fassungen kommen von selbst bei den Besuchern an
+python3 "$root/tools/web-stamp.py" "$out"
 
 (cd "$out" && rm -f ../wmucon-web.zip && zip -qr ../wmucon-web.zip . && echo "Fertig: $out und $(dirname "$out")/wmucon-web.zip")
