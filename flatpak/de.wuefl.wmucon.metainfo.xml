@@ -19,6 +19,18 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.12" date="2026-12-20">
+      <description>
+        <ul>
+          <li>New: corrections and undo are much faster, because spots that were already recognised are not calculated again. This also speeds up the first recognition.</li>
+          <li>New: while a correction is being calculated, a loading indicator shows that work is in progress.</li>
+          <li>Bug fix: the browser version also finds the built-in recognition on servers that do not answer the start check, and otherwise clearly shows that only sample data is displayed.</li>
+          <li xml:lang="de">Neu: Korrekturen und Rückgängig sind deutlich schneller, weil bereits erkannte Stellen nicht noch einmal berechnet werden. Auch die erste Erkennung wird dadurch schneller.</li>
+          <li xml:lang="de">Neu: Während eine Korrektur berechnet wird, zeigt eine Ladeanzeige, dass gerechnet wird.</li>
+          <li xml:lang="de">Bugfix: Die Browser-Version erkennt die eingebaute Erkennung auch auf Servern, die die Startprüfung nicht beantworten, und zeigt sonst deutlich an, dass nur Beispieldaten zu sehen sind.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.11" date="2026-12-19">
       <description>
         <ul>

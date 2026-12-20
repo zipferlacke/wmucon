@@ -309,7 +309,8 @@ const DICT = {
     'engine.notFound': 'Nicht gefunden',
     'engine.musescoreMissing': 'Nicht gefunden (optional, nur zum Öffnen der Ergebnisse)',
     'engine.checkFailed': 'Programme konnten nicht geprüft werden: {e}',
-    'demo': 'Browser-Vorschau: Es werden Beispieldaten angezeigt.',
+    'demo': 'Demo-Modus: Die Erkennung wurde nicht gefunden, deshalb werden Beispieldaten angezeigt. Der Ordner pkg/ fehlt neben index.html oder wird vom Server nicht ausgeliefert.',
+    'demoFile': 'Demo-Modus: Statt der gewählten Datei werden Beispieldaten angezeigt.',
     'filter.scores': 'Noten (PDF, Bild)',
   },
   en: {
@@ -618,7 +619,8 @@ const DICT = {
     'engine.notFound': 'Not found',
     'engine.musescoreMissing': 'Not found (optional, only needed to open results)',
     'engine.checkFailed': 'Could not check programs: {e}',
-    'demo': 'Browser preview: showing sample data.',
+    'demo': 'Demo mode: the recognition was not found, so sample data is shown. The pkg/ folder is missing next to index.html or the server does not deliver it.',
+    'demoFile': 'Demo mode: sample data is shown instead of the chosen file.',
     'filter.scores': 'Sheet music (PDF, image)',
   },
 };

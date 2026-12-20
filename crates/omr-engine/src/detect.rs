@@ -78,10 +78,23 @@ fn static_name(names: &'static [String], k: usize) -> &'static str {
 
 /// Alle Zeichen jeder Notenzeile (Notenzeilen parallel).
 pub fn detect_page(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
-    use rayon::prelude::*;
     if model().is_none() {
         return vec![];
     }
+    // dasselbe Bild mit denselben Notenzeilen (z. B. nach einer Korrektur): Funde wiederverwenden
+    let key = (crate::memo::fingerprint(img), crate::memo::hash_debug(&staves));
+    if let Some(d) = PAGE_MEMO.get(&key) {
+        return d;
+    }
+    let d = detect_page_raw(img, staves);
+    PAGE_MEMO.put(key, d.clone());
+    d
+}
+
+static PAGE_MEMO: crate::memo::Memo<(u64, u64), Vec<Det>> = crate::memo::Memo::new(16);
+
+fn detect_page_raw(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
+    use rayon::prelude::*;
     // Jeder Streifen zeigt auch Ränder der Nachbarzeilen: einen Fund nur in der Zeile behalten, zu
     // deren Mitte er am nächsten liegt (sonst stünde er doppelt und in der falschen Zeile)
     (0..staves.len())

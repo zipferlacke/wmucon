@@ -128,8 +128,26 @@ pub fn classify(img: &GrayImage, il: f64, centers: &[(f64, f64)]) -> Vec<Glyph> 
     classify_scaled(img, &c)
 }
 
+static MEMO: crate::memo::Memo<(u64, u64, u64, u64), Glyph> = crate::memo::Memo::new(200_000);
+
 /// Wie [`classify`], mit eigenem Linienabstand je Stelle (Notenzeilen verschiedener Größe).
+/// Schon einmal bewertete Stellen desselben Bildes kommen aus dem Zwischenspeicher.
 pub fn classify_scaled(img: &GrayImage, centers: &[(f64, f64, f64)]) -> Vec<Glyph> {
+    if model().is_none() {
+        return vec![];
+    }
+    if std::env::var("OMR_GLYPH_DUMP").is_ok() {
+        return classify_raw(img, centers);
+    }
+    let fp = crate::memo::fingerprint(img);
+    let keys: Vec<_> = centers.iter().map(|&(x, y, il)| crate::memo::key(fp, x, y, il)).collect();
+    MEMO.batch(&keys, |miss| {
+        let c: Vec<(f64, f64, f64)> = miss.iter().map(|&i| centers[i]).collect();
+        classify_raw(img, &c)
+    })
+}
+
+fn classify_raw(img: &GrayImage, centers: &[(f64, f64, f64)]) -> Vec<Glyph> {
     let Some(m) = model() else { return vec![] };
     let mut out = Vec::with_capacity(centers.len());
     for chunk in centers.chunks(128) {

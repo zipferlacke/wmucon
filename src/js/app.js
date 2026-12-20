@@ -237,7 +237,7 @@ async function init() {
   if (isWeb) document.querySelector('#btn-musescore [data-i18n]').dataset.i18n = 'toolbar.musescoreWeb';
   setLang(state.settings.language ?? 'auto', sysLang);
   applyConfidence();
-  if (!isTauri && !isWeb) notify(t('demo'), 'info', 6000);
+  if (!isTauri && !isWeb) notify(t('demo'), 'warning', 20000);
   refreshEngines();
 
   await onProgress(handleProgress);
@@ -385,6 +385,7 @@ async function startAnalysis(path) {
   $('#progress-log').textContent = '';
   $('#progress-eta').textContent = '';
   progress.start();
+  if (!isTauri && !isWeb) notify(t('demoFile'), 'warning', 8000);
   try {
     const result = await api.analyze(path);
     progress.done();
@@ -771,11 +772,28 @@ async function onRegionChoice(e) {
   await applyHint(region, hint);
 }
 
+/**
+ * Während die Seite neu berechnet wird: Ansicht abdecken (Ladeanzeige aus wuefl-libs), damit zu
+ * sehen ist, dass etwas passiert, und keine zweite Änderung dazwischenkommt. Erst nach kurzer
+ * Zeit, damit schnelle Änderungen nicht flackern.
+ */
+async function busy(work) {
+  const timer = setTimeout(() => (document.body.dataset.loading = ''), 250);
+  try {
+    return await work();
+  } finally {
+    clearTimeout(timer);
+    delete document.body.dataset.loading;
+  }
+}
+
 /** Korrektur anwenden: Bereich mit Hinweis neu erkennen lassen, Ansicht aktualisieren. */
 async function applyHint(region, hint) {
+  if (document.body.dataset.loading !== undefined) return;
   const before = state.result.report.pages[state.pageIndex].staves.map((s) => `${Math.round(s.top)}:${Math.round(s.left)}`);
   try {
-    const res = await api.recheckRegion(state.result.jobId, state.pageIndex, region, hint);
+    hideRegionMenu();
+    const res = await busy(() => api.recheckRegion(state.result.jobId, state.pageIndex, region, hint));
     state.result.report = res.report;
     setHistory(res);
     const page = res.report.pages[state.pageIndex];
@@ -821,7 +839,7 @@ async function undoRedo(redo) {
   if (!state.result || busyHistory) return;
   busyHistory = true;
   try {
-    const res = await api.undoRedo(state.result.jobId, redo);
+    const res = await busy(() => api.undoRedo(state.result.jobId, redo));
     if (!res) {
       notify(t(redo ? 'history.nothingRedo' : 'history.nothingUndo'), 'info', 2500);
       return;
