@@ -244,7 +244,7 @@ async function init() {
   }
   const sysLang = isTauri ? await api.systemLanguage().catch(() => navigator.language) : navigator.language;
   state.sysLang = sysLang;
-  if (isWeb) document.querySelector('#btn-musescore [data-i18n]').dataset.i18n = 'toolbar.musescoreWeb';
+  if (isWeb) document.querySelector('[data-export="musicxml"]').dataset.i18n = 'export.download';
   setLang(state.settings.language ?? 'auto', sysLang);
   applyConfidence();
   if (!isTauri && !isWeb) notify(t('demo'), 'warning', 20000);
@@ -274,7 +274,6 @@ async function init() {
     api.cancel();
     $('#progress-stage').textContent = t('progress.cancelling');
   });
-  $('#btn-musescore').addEventListener('click', openInMusescore);
   $('#export-menu').addEventListener('click', onExportClick);
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#export-menu')) $('#export-menu').open = false;
@@ -1115,6 +1114,7 @@ async function onExportClick(e) {
   $('#export-menu').open = false;
   try {
     if (b.dataset.export === 'folder') return await api.openJobFolder(state.result.jobId);
+    if (b.dataset.export === 'musescore') return await openInMusescore();
     const base = state.result.inputName.replace(/\.[^.]+$/, '');
     const dest = await pickSavePath({
       title: t('export.saveTitle'),

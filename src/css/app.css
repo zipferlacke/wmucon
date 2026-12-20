@@ -198,8 +198,14 @@
         font-variant-numeric: tabular-nums;
       }
     }
+    & .pager {
+      grid-column: 2;
+    }
+    /* immer ganz rechts, auch wenn die Seitenwahl fehlt (Startseite, nur eine Seite) */
     & .header-actions {
+      grid-column: 3;
       display: flex;
+      align-items: center;
       justify-content: flex-end;
       gap: 0.5rem;
     }

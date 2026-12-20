@@ -28,6 +28,21 @@
       <button type="button" class="button btn-ghost icon-only" data-shape="square" id="btn-page-next" data-fallback="›" data-i18n-title="pager.next"><span class="msr" aria-hidden="true">chevron_right</span></button>
     </div>
     <div class="header-actions">
+      <!-- Speichern: in MuseScore öffnen (App), MusicXML speichern bzw. herunterladen, Arbeitsordner -->
+      <details class="menu only-viewer" id="export-menu">
+        <summary class="button btn-primary"><span class="msr" aria-hidden="true">save</span><span data-i18n="toolbar.save">Speichern</span><span class="msr" aria-hidden="true">expand_more</span></summary>
+        <div class="menu-list">
+          <button type="button" data-export="musescore" data-desktop-only data-i18n="toolbar.musescore">In MuseScore öffnen</button>
+          <button type="button" data-export="musicxml" data-i18n="export.musicxml">MusicXML speichern …</button>
+          <button type="button" data-export="folder" data-desktop-only data-i18n="export.folder">Arbeitsordner öffnen</button>
+          <fieldset class="verse-layout" id="verse-layout" hidden>
+            <legend data-i18n="verses.title">Weitere Strophen</legend>
+            <label><input type="radio" name="verse-layout" value="auto"><span data-i18n="verses.auto">wie im Original</span></label>
+            <label><input type="radio" name="verse-layout" value="notes"><span data-i18n="verses.notes">alle unter die Noten</span></label>
+            <label><input type="radio" name="verse-layout" value="block"><span data-i18n="verses.block">als Textblock am Ende</span></label>
+          </fieldset>
+        </div>
+      </details>
       <button type="button" class="button btn-ghost only-viewer" id="btn-new">
         <span class="msr" aria-hidden="true">add</span><span data-i18n="app.newFile">Neue Datei</span>
       </button>
@@ -165,22 +180,6 @@
             <button type="button" class="button btn-ghost" data-zoom="fit" data-i18n-title="toolbar.zoomFit" id="zoom-label">100 %</button>
             <button type="button" class="button btn-ghost icon-only" data-shape="square" data-fallback="+" data-zoom="in" data-i18n-title="toolbar.zoomIn"><span class="msr">zoom_in</span></button>
           </div>
-          <button type="button" class="button btn-primary" id="btn-musescore">
-            <span class="msr" aria-hidden="true">open_in_new</span><span data-i18n="toolbar.musescore">In MuseScore öffnen</span>
-          </button>
-          <details class="menu" id="export-menu">
-            <summary class="button btn-ghost"><span class="msr" aria-hidden="true">download</span><span data-i18n="toolbar.export">Export</span></summary>
-            <div class="menu-list">
-              <button type="button" data-export="musicxml" data-i18n="export.musicxml">MusicXML speichern …</button>
-              <button type="button" data-export="folder" data-desktop-only data-i18n="export.folder">Arbeitsordner öffnen</button>
-              <fieldset class="verse-layout" id="verse-layout" hidden>
-                <legend data-i18n="verses.title">Weitere Strophen</legend>
-                <label><input type="radio" name="verse-layout" value="auto"><span data-i18n="verses.auto">wie im Original</span></label>
-                <label><input type="radio" name="verse-layout" value="notes"><span data-i18n="verses.notes">alle unter die Noten</span></label>
-                <label><input type="radio" name="verse-layout" value="block"><span data-i18n="verses.block">als Textblock am Ende</span></label>
-              </fieldset>
-            </div>
-          </details>
         </div>
       </div>
       <div class="panes" id="panes">
