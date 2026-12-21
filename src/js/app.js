@@ -719,13 +719,22 @@ async function autoRecognize(region, look = region) {
   box.hidden = false;
   box.innerHTML = `<p class="small muted">${t('region.recognizing')}</p>`;
   let res = [];
+  let notes = [];
   try {
-    res = (await api.classifyRegion(state.result.jobId, state.pageIndex, look)) ?? [];
+    [res, notes] = await Promise.all([
+      api.classifyRegion(state.result.jobId, state.pageIndex, look).catch(() => []),
+      api.regionNotes(state.result.jobId, state.pageIndex, look).catch(() => []),
+    ]);
   } catch {
     res = [];
   }
+  res ??= [];
+  notes ??= [];
   if (pendingRegion !== region) return; // Dialog inzwischen zu
   const items = [];
+  // mehrere Noten im Rechteck: alle auf einmal übernehmen (gleichzeitige als Akkord zusammengefasst)
+  pendingNotes = notes.length >= 2 ? notes : null;
+  if (pendingNotes) items.push(notesButton(pendingNotes));
   for (const [cls, p] of res) {
     const dotted = cls.endsWith('_dot');
     const base = dotted ? cls.slice(0, -4) : cls;
@@ -739,7 +748,7 @@ async function autoRecognize(region, look = region) {
     );
   }
   if (items.length) {
-    box.innerHTML = `<p class="small muted">${t('region.apply')}</p>${items.slice(0, 3).join('')}`;
+    box.innerHTML = `<p class="small muted">${t('region.apply')}</p>${items.slice(0, pendingNotes ? 4 : 3).join('')}`;
   } else if (pendingCheck) {
     box.hidden = true; // Prüf-Dialog: Auswahl bleibt eingeklappt, Erklärung steht schon oben
   } else {
@@ -749,11 +758,60 @@ async function autoRecognize(region, look = region) {
   placeMenu($('#region-menu'), { x: parseFloat($('#region-menu').style.left) - 8, y: parseFloat($('#region-menu').style.top) - 8 });
 }
 
+let pendingNotes = null;
+const NOTE_GLYPH = { breve: '\uE1D0', whole: '\uE1D2', half: '\uE1D3', quarter: '\uE1D5', eighth: '\uE1D7', sixteenth: '\uE1D9' };
+const NOTE_HINT = { breve: 'breve', whole: 'noteWhole', half: 'noteHalf', quarter: 'noteQuarter', eighth: 'noteEighth', sixteenth: 'noteSixteenth' };
+
+/** Noten nach Zeitpunkt gruppieren: Köpfe übereinander (fast gleiches x) klingen gleichzeitig. */
+function noteGroups(notes) {
+  const groups = [];
+  for (const n of notes) {
+    const g = groups.find((g) => Math.abs(g[0].x - n.x) < 0.7 * n.il);
+    if (g) g.push(n);
+    else groups.push([n]);
+  }
+  return groups.sort((a, b) => a[0].x - b[0].x);
+}
+
+/** Knopf „3 Noten übernehmen“ mit den erkannten Notenwerten. */
+function notesButton(notes) {
+  const name = (n) => (n.dot ? t('value.dotted') : '') + t(`value.${n.value === 'sixteenth' ? '16th' : n.value}`);
+  const parts = noteGroups(notes).map((g) => (g.length > 1 ? t('region.together', { what: g.map(name).join(' + ') }) : name(g[0])));
+  const glyphs = noteGroups(notes)
+    .map((g) => g.map((n) => NOTE_GLYPH[n.value] + (n.dot ? '\uE1E7' : '')).join(''))
+    .join(' ');
+  return `<button type="button" data-notes="1"><span class="smufl">${glyphs}</span><span>${t('region.notes', { n: notes.length, what: parts.join(', ') })}</span></button>`;
+}
+
+/** Alle Noten aus `pendingNotes` als Korrekturen anwenden (je Kopf ein kleines Rechteck). */
+async function applyNotes(notes) {
+  const items = [];
+  for (const n of notes) {
+    const r = { x: n.x - 0.5 * n.il, y: n.y - 0.35 * n.il, w: n.il, h: 0.7 * n.il };
+    items.push([r, NOTE_HINT[n.value] ?? 'noteQuarter']);
+    if (n.dot) items.push([r, 'dot']);
+  }
+  if (document.body.dataset.loading !== undefined) return;
+  try {
+    hideRegionMenu();
+    const res = await busy(() => api.recheckRegions(state.result.jobId, state.pageIndex, items));
+    state.result.report = res.report;
+    setHistory(res);
+    renderSummary();
+    renderPageTabs();
+    showPage(state.pageIndex, { keepView: true, fresh: [] });
+    notify(t('region.notesApplied', { n: notes.length }), 'success', 3000);
+  } catch (err) {
+    notify(String(err), 'error', 8000);
+  }
+}
+
 function hideRegionMenu() {
   $('#region-menu').hidden = true;
   viewer.clearRegion();
   pendingRegion = null;
   pendingCheck = null;
+  pendingNotes = null;
 }
 
 // ---------------------------------------------------------------------- Vorschläge an Prüfstellen
@@ -816,6 +874,11 @@ async function onSuggestion(e) {
 }
 
 async function onRegionChoice(e) {
+  if (e.target.closest('[data-notes]') && pendingNotes) {
+    const notes = pendingNotes;
+    $('#region-menu').hidden = true;
+    return applyNotes(notes);
+  }
   const a = e.target.closest('[data-auto]');
   if (a && pendingRegion) {
     const region = pendingRegion;

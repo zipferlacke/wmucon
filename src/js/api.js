@@ -51,6 +51,10 @@ export const api = {
   undoRedo: (jobId, redo) => call('undo_redo', { jobId, redo }),
   /** Wahrscheinlichste Zeichen im Rechteck: [[Klasse, Wahrscheinlichkeit], …] */
   classifyRegion: (jobId, page, region) => call('classify_region', { jobId, page, region }),
+  /** Noten im Rechteck: [{ x, y, value, dot, prob, il }, …] */
+  regionNotes: (jobId, page, region) => call('region_notes', { jobId, page, region }),
+  /** Mehrere Korrekturen auf einmal: items = [[region, hint], …] (ein Schritt zum Zurücknehmen) */
+  recheckRegions: (jobId, page, items) => call('recheck_regions', { jobId, page, items }),
   exportMusicxml: (jobId, dest) => call('export_musicxml', { jobId, dest }),
   /** Versionsnummer der App; im Browser aus sw-files.json (`null`, wenn nicht mitgebaut) */
   appVersion: async () => {

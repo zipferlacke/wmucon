@@ -181,6 +181,42 @@ async fn recheck_region(
     .map_err(|e| e.to_string())?
 }
 
+/// Mehrere Korrekturen auf einmal (alle Noten eines Rechtecks übernehmen).
+#[tauri::command]
+async fn recheck_regions(app: AppHandle, job_id: String, page: usize, items: Vec<(Region, Hint)>) -> Result<RecheckResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let ocr = state.ocr.lock().unwrap().clone();
+        let lang = config_dir(&app)
+            .map(|d| omr_engine::ocr::TextLang::parse(&Settings::load(&d).text_language))
+            .unwrap_or_default();
+        let mut jobs = state.jobs.lock().unwrap();
+        let job = jobs
+            .get_mut(&job_id)
+            .ok_or(i18n::tr("Unbekannter Durchlauf – bitte Datei erneut erkennen lassen.", "Unknown run – please recognize the file again."))?;
+        job::recheck_many(job, page, &items, ocr.as_deref(), lang)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Noten im Rechteck (Lage, Notenwert) für „Bereich prüfen“ mit mehreren Noten.
+#[tauri::command]
+async fn region_notes(app: AppHandle, job_id: String, page: usize, region: Region) -> Result<Vec<omr_engine::session::RegionNote>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let jobs = state.jobs.lock().unwrap();
+        let job = jobs
+            .get(&job_id)
+            .ok_or(i18n::tr("Unbekannter Durchlauf – bitte Datei erneut erkennen lassen.", "Unknown run – please recognize the file again."))?;
+        let st = job.pages.get(page).ok_or(i18n::tr("Seite gibt es nicht", "Page does not exist"))?;
+        let img = image::open(&job.images[page]).map_err(|e| e.to_string())?.to_luma8();
+        Ok(omr_engine::session::region_notes(st, &img, region))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// „Was ist in diesem Rechteck?“ – wahrscheinlichste Zeichen (Klasse, Wahrscheinlichkeit).
 #[tauri::command]
 async fn classify_region(app: AppHandle, job_id: String, page: usize, region: Region) -> Result<Vec<(String, f32)>, String> {
@@ -328,6 +364,8 @@ pub fn run() {
             recheck_region,
             undo_redo,
             classify_region,
+            region_notes,
+            recheck_regions,
             export_musicxml,
             musicxml_text,
             changelog,

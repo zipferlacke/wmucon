@@ -22,9 +22,11 @@
     <release version="0.0.16" date="2026-12-21">
       <description>
         <ul>
+          <li>New: “Check area” recognises several notes in the rectangle at once and applies them with one click; notes stacked above each other are placed at the same time.</li>
           <li>Bug fix: half notes in old prints are found again, and notes of two voices that sound together are placed above each other again instead of one after the other.</li>
           <li>Bug fix: an accidental in front of two closely stacked notes now belongs to the right note.</li>
           <li>New: system brackets, parts of beams and breves and more figured-bass accidentals no longer count as “unrecognised”, so old prints get fewer spots to check.</li>
+          <li xml:lang="de">Neu: Bei „Bereich prüfen“ werden mehrere Noten im Rechteck auf einmal erkannt und lassen sich mit einem Klick übernehmen; übereinanderstehende Noten werden dabei gleichzeitig gesetzt.</li>
           <li xml:lang="de">Bugfix: Halbe Noten in alten Drucken werden wieder gefunden, und gleichzeitig klingende Noten zweier Stimmen stehen wieder übereinander statt hintereinander.</li>
           <li xml:lang="de">Bugfix: Ein Vorzeichen vor zwei eng übereinanderliegenden Noten gehört jetzt zur richtigen Note.</li>
           <li xml:lang="de">Neu: Systemklammern, Teile von Balken und Doppelganzen sowie weitere Zeichen der Bezifferung gelten nicht mehr als „unerkannt“; dadurch gibt es auf alten Drucken weniger Prüfstellen.</li>

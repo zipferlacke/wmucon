@@ -525,6 +525,118 @@ pub fn make_report(pages: &[PageState]) -> Report {
 }
 
 
+/// Notenwert aus der Antwort des Notenmodells: (Name wie `half`, punktiert, Sicherheit des Kopfes).
+fn note_value_of(g: &crate::notes::NoteGuess) -> Option<(&'static str, bool, f32)> {
+    let (kc, kp) = g.head_class();
+    if kc == 0 || kp < 0.5 {
+        return None;
+    }
+    let (fc, _) = g.flag_count();
+    let (dc, _) = g.dot_count();
+    let (sc, _) = g.stem_class();
+    let base = match (kc, sc, fc) {
+        (3, _, _) => "whole",
+        (4, _, _) => "breve",
+        (2, _, _) => "half",
+        (1, 0, _) => "quarter",
+        (1, _, 0) => "quarter",
+        (1, _, 1) => "eighth",
+        _ => "sixteenth",
+    };
+    Some((base, dc > 0, kp))
+}
+
+/// Eine Note, die in einem gezogenen Rechteck steht (für „Bereich prüfen“ mit mehreren Noten).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RegionNote {
+    /// Mitte des Kopfes (Seitenkoordinaten)
+    pub x: f64,
+    pub y: f64,
+    /// Notenwert wie `half`, `quarter`
+    pub value: &'static str,
+    pub dot: bool,
+    pub prob: f32,
+    /// Linienabstand der Notenzeile
+    pub il: f64,
+}
+
+/// Alle Noten im Rechteck (auch über mehrere Notenzeilen): Köpfe vom Erkennungsmodell, Notenwert
+/// vom Notenmodell. Nach Lage sortiert (links nach rechts, gleichzeitig von oben nach unten).
+pub fn region_notes(st: &PageState, img: &image::GrayImage, r: Region) -> Vec<RegionNote> {
+    let mut out: Vec<RegionNote> = Vec::new();
+    for (k, s) in st.staves.iter().enumerate() {
+        let il = (s.bottom - s.top) / 4.0;
+        // Notenzeile samt Hilfslinien muss das Rechteck berühren
+        if s.bottom + 3.0 * il < r.y || s.top - 3.0 * il > r.y + r.h || s.right < r.x || s.left > r.x + r.w {
+            continue;
+        }
+        let pad = 0.2 * il;
+        let heads: Vec<crate::detect::Det> = crate::detect::detect_range(img, &st.staves, k, r.x - 4.0 * il, r.x + r.w + 4.0 * il)
+            .into_iter()
+            .filter(|d| d.class.starts_with("head_") && d.prob >= 0.4 && d.x >= r.x - pad && d.x <= r.x + r.w + pad && d.y >= r.y - pad && d.y <= r.y + r.h + pad)
+            .collect();
+        // auf Linie/Zwischenraum einrasten, doppelte Kästen zusammenfassen
+        let mut pts: Vec<(f64, f64, f32, &'static str)> = Vec::new();
+        for d in &heads {
+            let bottom = crate::raster::line_y(s, 4, d.x);
+            let half = (bottom - crate::raster::line_y(s, 0, d.x)) / 8.0;
+            let y = bottom - ((bottom - d.y) / half).round() * half;
+            if !pts.iter().any(|p| (p.0 - d.x).abs() < 0.7 * il && (p.1 - y).abs() < 0.3 * il) {
+                pts.push((d.x, y, d.prob, d.class));
+            }
+        }
+        let guesses = crate::notes::classify(img, &pts.iter().map(|p| (p.0, p.1, il)).collect::<Vec<_>>());
+        for (p, g) in pts.iter().zip(guesses.iter()) {
+            let (value, dot) = match note_value_of(g) {
+                Some((v, d, _)) => (v, d),
+                // Notenmodell unsicher: Kopfart des Erkennungsmodells
+                None => (
+                    match p.3 {
+                        "head_whole" => "whole",
+                        "head_breve" => "breve",
+                        "head_half" => "half",
+                        _ => "quarter",
+                    },
+                    false,
+                ),
+            };
+            out.push(RegionNote { x: p.0, y: p.1, value, dot, prob: p.2, il });
+        }
+    }
+    out.sort_by(|a, b| {
+        if (a.x - b.x).abs() < 0.7 * a.il {
+            a.y.total_cmp(&b.y)
+        } else {
+            a.x.total_cmp(&b.x)
+        }
+    });
+    out
+}
+
+/// Mehrere Zeichen-Korrekturen auf einmal anwenden (z. B. drei Noten aus einem Rechteck) und die
+/// Seite einmal neu erkennen. Ein Schritt zum Zurücknehmen.
+pub fn recheck_many(st: &PageState, img: GrayImage, items: &[(Region, Hint)], ocr: Option<&Ocr>, lang: TextLang) -> (PageState, usize, usize) {
+    if items.len() == 1 {
+        return recheck_page(st, img, items[0].0, items[0].1, ocr, lang);
+    }
+    let items: Vec<(Region, Hint)> = items.iter().copied().filter(|(_, h)| h.is_symbol()).collect();
+    if items.is_empty() {
+        return (st.clone(), 0, 0);
+    }
+    let mut corrections = st.corrections.clone();
+    corrections.extend(items.iter().copied());
+    let a = rebuild(img, st.scale, st.staves.clone());
+    let mut new_state = recognize_page_corr(&a, ocr, lang, corrections, Some(st.texts.clone()));
+    new_state.notes = st.notes.clone();
+    let touched = |r: &Region| items.iter().any(|(q, _)| r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);
+    for r in st.auto_fixed.iter().filter(|r| !touched(r)) {
+        if !new_state.auto_fixed.iter().any(|q| (q.x - r.x).abs() < 0.5 && (q.y - r.y).abs() < 0.5) {
+            new_state.auto_fixed.push(*r);
+        }
+    }
+    (new_state, items.len(), 0)
+}
+
 /// „Was ist in diesem Rechteck?“ – Erkennungsmodell und Notenmodell im Maßstab der nächsten
 /// Notenzeile an einigen Stellen im Rechteck. Liefert die wahrscheinlichsten Deutungen (Klasse,
 /// Wahrscheinlichkeit), beste zuerst. Notenköpfe kommen als `note_quarter`, `note_half_dot` usw.
@@ -565,23 +677,9 @@ pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec
         hp.push((cx, bottom - sp as f64 * half, il));
     }
     for g in crate::notes::classify(img, &hp) {
-        let (kc, kp) = g.head_class();
-        if kc == 0 || kp < 0.5 {
-            continue;
+        if let Some((base, dot, p)) = note_value_of(&g) {
+            add(&format!("note_{base}{}", if dot { "_dot" } else { "" }), p);
         }
-        let (fc, _) = g.flag_count();
-        let (dc, _) = g.dot_count();
-        let (sc, _) = g.stem_class();
-        let base = match (kc, sc, fc) {
-            (3, _, _) => "whole",
-            (4, _, _) => "breve",
-            (2, _, _) => "half",
-            (1, 0, _) => "quarter",
-            (1, _, 0) => "quarter",
-            (1, _, 1) => "eighth",
-            _ => "sixteenth",
-        };
-        add(&format!("note_{base}{}", if dc > 0 { "_dot" } else { "" }), kp);
     }
     let mut out: Vec<(String, f32)> = best.into_iter().filter(|(_, p)| *p >= 0.2).collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1));

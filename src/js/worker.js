@@ -84,6 +84,12 @@ const handlers = {
   classifyRegion({ page, region }) {
     return JSON.parse(session.classifyRegion(page, region.x, region.y, region.w, region.h));
   },
+  regionNotes({ page, region }) {
+    return JSON.parse(session.regionNotes(page, region.x, region.y, region.w, region.h));
+  },
+  recheckMany({ page, items }) {
+    return JSON.parse(session.recheckMany(page, JSON.stringify(items)));
+  },
   undoRedo({ redo }) {
     return JSON.parse(session.undoRedo(redo));
   },
