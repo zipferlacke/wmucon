@@ -350,4 +350,3 @@ pub fn note_guesses(dets: &[Det], heads: &[(f64, f64, f64)]) -> Vec<crate::notes
         })
         .collect()
 }
-

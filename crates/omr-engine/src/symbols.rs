@@ -1955,8 +1955,30 @@ pub fn detect_with(
         !dets.iter().any(|d| d.staff == k && d.is_accidental() && d.prob >= 0.6 && d.contains(x + w / 2.0, y + h / 2.0, 0.2 * il))
     });
     for &(x, y, w, h, k, g) in &unknown {
+        if let Some((kind, shape, cat, p)) = explain_blob(&dets, &staves[k], (x, y, w, h), il) {
+            overlay.push(sym(kind, &shape, cat, x, y, w, h, p, k));
+            continue;
+        }
+        // Vorzeichen der Bezifferung (alte Choralbücher): ♮/♯/♭ genau über oder unter einer Note,
+        // nicht links davon – gehört nicht zur Tonhöhe, ist aber kein Fehler
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        // (klein, schmal und hoch; das Zeichenmodell kennt die kleine Schrift kaum, daher genügt
+        // eine schwache Vermutung oder die Form)
+        let acc_guess = g.filter(|g| g.prob >= 0.12 && matches!(g.class, "sharp" | "flat" | "natural")).map(|g| g.class);
+        let acc_shape = classify_acc(&clean, x, y, x + w, y + h, il).map(|a| match a {
+            Acc::Sharp | Acc::DoubleSharp => "sharp",
+            Acc::Flat | Acc::DoubleFlat => "flat",
+            Acc::Natural => "natural",
+        });
+        if let Some(cls) = acc_guess.or(acc_shape) {
+            let small = h >= 1.0 * il && h <= 2.5 * il && w >= 0.3 * il && w <= 1.4 * il;
+            if small && heads.iter().any(|hd| (hd.x - cx).abs() < 0.9 * il && (hd.y - cy).abs() > 0.9 * il && (hd.y - cy).abs() < 3.5 * il) {
+                overlay.push(sym("figure", &format!("FIGURE_{}", cls.to_uppercase()), "accidentals", x, y, w, h, 0.6, k));
+                continue;
+            }
+        }
         if std::env::var("OMR_UNKNOWN").is_ok() {
-            eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
+            eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k} Vermutung {:?}", g.map(|g| (g.class, g.prob)));
         }
         // Vermutung des Klassifikators mitgeben (für die Erklärung in der Oberfläche)
         let mut s = sym("unknown", "UNKNOWN", "other", x, y, w, h, 0.0, k);
@@ -2193,6 +2215,10 @@ pub fn detect_with(
                 if joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k) {
                     continue;
                 }
+            }
+            if let Some((kind, shape, cat, p)) = explain_blob(&dets, &staves[k], (x, y, w, h), il) {
+                overlay.push(sym(kind, &shape, cat, x, y, w, h, p, k));
+                continue;
             }
             if std::env::var("OMR_UNKNOWN").is_ok() {
                 eprintln!("Unerklärt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k}");
@@ -2989,6 +3015,40 @@ fn find_rests(
         }
     }
     (out, similes)
+}
+
+/// Ein sonst unerklärter Fleck, der doch ein bekanntes Zeichen ist: Zeilenstrich der
+/// Gesangbücher (kurzer senkrechter Strich durch die oberste Linie, Ende einer Liedzeile) oder ein
+/// Zeichen, das das Erkennungsmodell dort sicher sieht (z. B. ein ♮ der Bezifferung unter der Note,
+/// ein Schlüssel). Liefert (Art, Form, Kategorie, Sicherheit).
+fn explain_blob(dets: &[crate::detect::Det], st: &Staff, (x, y, w, h): (f64, f64, f64, f64), il: f64) -> Option<(&'static str, String, &'static str, f64)> {
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let top = line_y(st, 0, cx);
+    if std::env::var("OMR_TICK").is_ok() {
+        eprintln!("Strich? {x:.0},{y:.0} {w:.0}x{h:.0} oben {top:.0} LA {il:.1}");
+    }
+    if w <= 0.5 * il && h >= 0.5 * il && h <= 1.9 * il && y >= top - 1.9 * il && y + h <= top + 0.9 * il && y + h >= top - 0.45 * il {
+        return Some(("line-end", "LINE_END_TICK".into(), "barlines", 0.7));
+    }
+    let d = dets
+        .iter()
+        .filter(|d| d.prob >= 0.6 && !matches!(d.class, "stem" | "beam" | "barline") && !d.class.starts_with("head_") && !d.class.starts_with("stem_"))
+        .filter(|d| d.contains(cx, cy, 0.3 * il))
+        .max_by(|a, b| a.prob.total_cmp(&b.prob))?;
+    let cat = if d.is_accidental() {
+        "accidentals"
+    } else if d.class.starts_with("clef_") {
+        "clefs"
+    } else if d.class.starts_with("rest_") {
+        "rests"
+    } else if d.class.starts_with("dyn_") {
+        "dynamics"
+    } else if d.class.starts_with("flag") {
+        "stems"
+    } else {
+        "articulations"
+    };
+    Some((d.class, d.class.to_uppercase(), cat, d.prob as f64))
 }
 
 /// Pause, die das Erkennungsmodell an dieser Stelle sicher sieht: (Dauer in Vierteln, Form).
