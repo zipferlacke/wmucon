@@ -7,6 +7,15 @@
 
     "changelog":[
         {
+            "date":"2026-12-21",
+            "version":"0.0.16",
+            "changes":[
+                "Bugfix: Halbe Noten in alten Drucken werden wieder gefunden, und gleichzeitig klingende Noten zweier Stimmen stehen wieder übereinander statt hintereinander.",
+                "Bugfix: Ein Vorzeichen vor zwei eng übereinanderliegenden Noten gehört jetzt zur richtigen Note.",
+                "Neu: Systemklammern, Teile von Balken und Doppelganzen sowie weitere Zeichen der Bezifferung gelten nicht mehr als „unerkannt“; dadurch gibt es auf alten Drucken weniger Prüfstellen."
+            ]
+        },
+        {
             "date":"2026-12-20",
             "version":"0.0.15",
             "changes":[
