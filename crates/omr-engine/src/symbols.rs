@@ -987,6 +987,8 @@ pub fn detect_with(
                     }
                 }
             }
+            // das Erkennungsmodell muss dort auch einen Kopf sehen (sonst sind es oft Balkenenden)
+            let best = best.filter(|b| dets.is_empty() || std::env::var("OMR_STEMEND_DET").is_err() || dets.iter().any(|d| d.class.starts_with("head_") && d.prob >= 0.3 && (d.x - b.0).abs() < 0.7 * il && (d.y - b.1).abs() < 0.6 * il));
             if let Some((cx, cy, filled, up, _)) = best {
                 if let Some(k) = staff_of(cx, cy) {
                     if cx > headers[k].end + 0.3 * il && !heads.iter().any(|h| (h.x - cx).abs() < 0.6 * il && (h.y - cy).abs() < 0.4 * il) {
@@ -1019,7 +1021,11 @@ pub fn detect_with(
             }
             let cx = st.x + if st.up { -0.55 * il } else { 0.55 * il };
             if let Some((hx, hy, f, _)) = head_near(bin, &clean, cx, cy, il, 2.0) {
-                if f == filled && !heads.iter().any(|h| (h.x - hx).abs() < 0.6 * il && (h.y - hy).abs() < 0.4 * il) {
+                // mit Erkennungsmodell: nur, wenn es dort auch einen Kopf sieht (OMR_CHORD_FREE=1: immer)
+                let det_ok = dets.is_empty()
+                    || std::env::var("OMR_CHORD_FREE").is_ok()
+                    || dets.iter().any(|d| d.class.starts_with("head_") && d.prob >= 0.3 && (d.x - hx).abs() < 0.7 * il && (d.y - hy).abs() < 0.6 * il);
+                if det_ok && f == filled && !heads.iter().any(|h| (h.x - hx).abs() < 0.6 * il && (h.y - hy).abs() < 0.4 * il) {
                     heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.55 });
                     stems[si].heads.push(heads.len() - 1);
                 }
@@ -1408,6 +1414,34 @@ pub fn detect_with(
             }
         }
     }
+    // Köpfe der Formsuche, wo das Erkennungsmodell keinen Kopf, aber einen Balken oder ein Fähnchen
+    // sieht: das Ende eines Balkens, kein Kopf. OMR_BEAMHEAD=0 schaltet ab.
+    if !dets.is_empty() && std::env::var("OMR_BEAMHEAD").as_deref() != Ok("0") {
+        let keep: Vec<bool> = heads
+            .iter()
+            .map(|h| {
+                if h.conf >= 1.0 || h.forced.is_some() {
+                    return true;
+                }
+                let head_seen = dets.iter().any(|d| d.class.starts_with("head_") && d.prob >= 0.3 && (d.x - h.x).abs() < 0.7 * il && (d.y - h.y).abs() < 0.6 * il);
+                let beam_here = dets.iter().any(|d| (d.class == "beam" || d.class.starts_with("flag")) && d.prob >= 0.3 && d.contains(h.x, h.y, 0.1 * il));
+                head_seen || !beam_here
+            })
+            .collect();
+        if keep.iter().any(|k| !k) {
+            let old = std::mem::take(&mut heads);
+            heads = reindex(old, &keep, &mut stems);
+            for st in stems.iter_mut() {
+                st.heads.sort_unstable();
+                st.heads.dedup();
+            }
+        }
+    }
+    if let Ok(z) = std::env::var("OMR_HEADS") {
+        for h in heads.iter().filter(|h| z.is_empty() || z.parse::<usize>().ok() == Some(h.staff)) {
+            eprintln!("Kopf Zeile {} {:.0},{:.0} Stufe {} gefüllt {} Sicherheit {:.2} Hals {:?}", h.staff, h.x, h.y, h.steps, h.filled, h.conf, h.stem);
+        }
+    }
     if let Some(g) = gray {
         let pos: Vec<(f64, f64, f64)> = heads.iter().map(|h| (h.x, h.y, staff_il(staves, h.staff, h.x))).collect();
         // Antworten je Kopf: Notenmodell und/oder Erkennungsmodell (OMR_NOTE_SRC = notes | det | beide)
@@ -1422,6 +1456,28 @@ pub fn detect_with(
         };
         if guess.len() == heads.len() {
             apply_note_model(&mut heads, &mut stems, &guess, il, &mut overlay);
+        }
+    }
+    // Hohl oder gefüllt: Schwärzung innen nachmessen (Regel) – deutlich hell innen ist ein hohler
+    // Kopf, deutlich dunkel ein gefüllter, auch wenn ein Modell es anders sah (auf Fotos und Scans
+    // laufen hohle Köpfe zu bzw. werden gefüllte grau). OMR_FILL=0 schaltet ab, OMR_FILL=a,b setzt
+    // die Schwellen.
+    let fill_t: Option<(f64, f64)> = match std::env::var("OMR_FILL").as_deref() {
+        Ok("0") => None,
+        Ok(v) => v.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))),
+        Err(_) => Some((0.4, 0.8)),
+    };
+    if let Some((lo, hi)) = fill_t {
+        for h in heads.iter_mut().filter(|h| h.conf < 1.0 && h.forced.is_none() && !h.breve) {
+            let inner = [-0.12, 0.0, 0.12].iter().map(|dx| ring_score(bin, &clean, h.x + dx * il, h.y, il).1).fold(1.0, f64::min);
+            if std::env::var("OMR_FILL_DBG").is_ok() {
+                eprintln!("Kopf {:.0},{:.0} gefüllt {} innen {inner:.2}", h.x, h.y, h.filled);
+            }
+            if h.filled && inner < lo {
+                h.filled = false;
+            } else if !h.filled && inner > hi {
+                h.filled = true;
+            }
         }
     }
     // Korrektur „Punkt“: Note im Bereich (oder links daneben, wenn nur der Punkt markiert wurde)
@@ -1948,6 +2004,26 @@ pub fn detect_with(
         {
             hd.acc = Some(acc);
             overlay.push(sym("alter", shape, "accidentals", bx, by, d.w, d.h, d.prob as f64, k));
+        }
+    }
+    // Vorzeichen, die die Formregel anders gelesen hat als das Erkennungsmodell (♯/♭ auf Fotos):
+    // ist das Modell sehr sicher, gilt seines. OMR_DET_ACC=0 schaltet ab.
+    for d in dets.iter().filter(|d| d.is_accidental() && d.prob as f64 >= std::env::var("OMR_DET_ACC").ok().and_then(|v| v.parse().ok()).unwrap_or(0.75)) {
+        let k = d.staff;
+        let sil = staff_il(staves, k, d.x);
+        let acc = match d.class {
+            "sharp" => Acc::Sharp,
+            "flat" => Acc::Flat,
+            "natural" => Acc::Natural,
+            "double_sharp" => Acc::DoubleSharp,
+            _ => Acc::DoubleFlat,
+        };
+        if let Some(hd) = heads
+            .iter_mut()
+            .filter(|hd| hd.staff == k && hd.conf < 1.0 && hd.forced.is_none() && hd.acc.is_some_and(|a| a != acc) && hd.x - d.x > 0.4 * sil && hd.x - d.x < 3.0 * sil && (hd.y - d.y).abs() < 1.0 * sil)
+            .min_by(|a, b| (a.x - d.x).total_cmp(&(b.x - d.x)))
+        {
+            hd.acc = Some(acc);
         }
     }
     // Flecken, die zu einem solchen Vorzeichen gehören, sind erklärt

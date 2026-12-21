@@ -25,11 +25,13 @@
           <li>New: sheets from a music notation program (clean PDFs) are recognised many times faster. Scans and photos are still read with the more thorough recognition.</li>
           <li>New: the recognition model has been retrained and tells for every stem how many beams or flags it has. Phone photos are recognised much more reliably as a result.</li>
           <li>New: line-end ticks in hymnals, figured-bass accidentals above or below the notes and other known symbols no longer count as “unrecognised”, so old prints get far fewer spots to check.</li>
+          <li>Bug fix: half and whole notes whose heads are filled in on scans or photos are no longer read as quarters; sixteenths after a dotted eighth and empty measures at the start of a line are handled correctly.</li>
           <li>Bug fix: treble and bass clefs are no longer confused on photos, so many more pitches are right there.</li>
           <li>Bug fix: rests are recognised more reliably, including ones that are hard to separate from their surroundings.</li>
           <li xml:lang="de">Neu: Notenblätter aus einem Notensatzprogramm (saubere PDFs) werden ein Vielfaches schneller erkannt. Scans und Fotos werden weiter mit der gründlicheren Erkennung gelesen.</li>
           <li xml:lang="de">Neu: Das Erkennungsmodell ist neu trainiert und sagt an jedem Notenhals, wie viele Balken oder Fähnchen daranhängen. Handyfotos werden dadurch deutlich zuverlässiger erkannt.</li>
           <li xml:lang="de">Neu: Zeilenstriche der Gesangbücher, Vorzeichen der Bezifferung über oder unter den Noten und weitere bekannte Zeichen gelten nicht mehr als „unerkannt“. Dadurch gibt es auf alten Drucken deutlich weniger Prüfstellen.</li>
+          <li xml:lang="de">Bugfix: Halbe und ganze Noten, deren Kopf auf Scans oder Fotos zugelaufen ist, werden nicht mehr als Viertel gelesen; Sechzehntel nach einer punktierten Achtel und leere Takte am Zeilenanfang werden richtig erkannt.</li>
           <li xml:lang="de">Bugfix: Violin- und Bassschlüssel werden auf Fotos nicht mehr verwechselt, dadurch stimmen dort viel mehr Tonhöhen.</li>
           <li xml:lang="de">Bugfix: Pausen werden zuverlässiger erkannt, auch solche, die nur schwer von ihrer Umgebung zu trennen sind.</li>
         </ul>

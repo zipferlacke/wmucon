@@ -412,6 +412,9 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
             }
             measures.push(MeasureMusic { left: l, right: r, staves: per_staff, ..Default::default() });
         }
+        if std::env::var("OMR_MEAS").is_ok() {
+            eprintln!("System {:?}: Takte {:?}", idx, measures.iter().map(|m| (((m.right - m.left) / il * 10.0).round() / 10.0, m.staves.iter().map(|e| e.len()).sum::<usize>())).collect::<Vec<_>>());
+        }
         // schmale leere „Takte“ (z. B. zwischen Kopf und Wiederholungsstrich) entfernen
         if measures.len() > 1 {
             // leerer Anfang vor einem Wiederholungsstrich (Punkte rechts) am Zeilenbeginn
@@ -422,6 +425,13 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
             }
             // sehr schmaler „Takt“ direkt am Zeilenanfang: Rest des Kopfs (z. B. Alla-breve-Strich)
             if measures.len() > 1 && measures[0].right - measures[0].left < 3.0 * il {
+                let l = measures[0].left;
+                measures.remove(0);
+                measures[0].left = l;
+            }
+            // danach noch ein ganz leerer schmaler „Takt“ (doppelter Strich am Zeilenanfang, z. B.
+            // ein Wiederholungsbeginn, dessen Punkte nicht erkannt wurden)
+            while measures.len() > 1 && measures[0].right - measures[0].left < 8.0 * il && measures[0].staves.iter().all(|e| e.is_empty()) {
                 let l = measures[0].left;
                 measures.remove(0);
                 measures[0].left = l;
@@ -783,6 +793,9 @@ pub fn repair_rhythm(page: &mut PageMusic, il: f64) {
     // bei Gleichstand: übliche Taktlänge vor ungewöhnlicher, kürzere vor längerer
     let common = |k: i64| [16i64, 12, 8, 24, 32, 6, 20].contains(&k);
     let Some(page_e) = counts.iter().max_by_key(|(k, n)| (**n, common(**k), -**k)).map(|(k, _)| *k as f64 / 4.0) else { return };
+    if std::env::var("OMR_REPAIR").is_ok() {
+        eprintln!("Reparatur: Taktlänge der Seite {page_e}");
+    }
     for sys in &mut page.systems {
         for m in &mut sys.measures {
           // mehrere Runden: jede reparierte Stimme liefert neue Bezugspunkte für die übrigen
@@ -847,7 +860,21 @@ pub fn repair_rhythm(page: &mut PageMusic, il: f64) {
                 }
                 let durs: Vec<f64> = idx.iter().map(|&i| m.staves[j][i].dur).collect();
                 let xs: Vec<f64> = idx.iter().map(|&i| m.staves[j][i].x).collect();
-                let opts: Vec<Vec<(f64, f64)>> = idx.iter().map(|&i| edits(&m.staves[j][i])).collect();
+                let mut opts: Vec<Vec<(f64, f64)>> = idx.iter().map(|&i| edits(&m.staves[j][i])).collect();
+                // übliche Figuren machen eine Halbierung billig: punktierte Achtel + „Achtel“ (→ 16tel),
+                // 16tel-Pause + „Achtel“ (→ 16tel) – der zweite Balken ist dort oft nur ein Stummel
+                let mut figure_at: Vec<usize> = Vec::new();
+                for p in 1..idx.len() {
+                    let (prev, cur) = (&m.staves[j][idx[p - 1]], &m.staves[j][idx[p]]);
+                    let figure = ((prev.dur - 0.75).abs() < 1e-6 && matches!(prev.kind, EventKind::Note { .. }))
+                        || ((prev.dur - 0.25).abs() < 1e-6 && matches!(prev.kind, EventKind::Rest));
+                    if figure && (cur.dur - 0.5).abs() < 1e-6 && matches!(cur.kind, EventKind::Note { .. }) {
+                        for o in opts[p].iter_mut().filter(|(n, _)| (n - 0.25).abs() < 1e-6) {
+                            o.1 = o.1.min(0.4);
+                        }
+                        figure_at.push(p);
+                    }
+                }
                 let base_bad = mismatches(&durs, &xs);
                 // Kandidaten: eine oder zwei Änderungen
                 let mut cands: Vec<(f64, Vec<(usize, f64)>)> = Vec::new();
@@ -888,7 +915,9 @@ pub fn repair_rhythm(page: &mut PageMusic, il: f64) {
                     let e = &m.staves[j][idx[k]];
                     e.dot_hint && (n - e.dur * 1.5).abs() < 1e-6
                 });
-                let backed = (anchored >= 2 && anchored * 2 >= xs.len() && best.1 == 0) || only_hinted_dots;
+                // nur eine solche Figur zur 16tel gemacht und der Takt geht damit genau auf
+                let only_figure = best.2.len() == 1 && best.2.iter().all(|&(k, n)| figure_at.contains(&k) && (n - 0.25).abs() < 1e-6) && best.1 == 0;
+                let backed = (anchored >= 2 && anchored * 2 >= xs.len() && best.1 == 0) || only_hinted_dots || only_figure;
                 if std::env::var("OMR_REPAIR").is_ok() {
                     eprintln!(
                         "Reparatur Zeile {j} St {v} Summe {t} Ziel {e_m}: bestes {:?} zweites {:?} verankert {anchored}/{} Fehler vorher {base_bad}",
