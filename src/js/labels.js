@@ -15,6 +15,9 @@ const KIND = {
   word: ['Wort', 'Word'], sentence: ['Text', 'Text'], 'lyric-item': ['Liedtext', 'Lyrics'], 'lyric-line': ['Liedtext', 'Lyrics'],
   'chord-name': ['Akkordsymbol', 'Chord symbol'], ledger: ['Hilfslinie', 'Ledger line'],
   unknown: ['Unbekanntes Zeichen', 'Unknown symbol'],
+  'line-end': ['Zeilenstrich (Ende einer Liedzeile)', 'Line-end tick'], figure: ['Bezifferung', 'Figured bass'],
+  sharp: ['Kreuz', 'Sharp'], flat: ['Be', 'Flat'], natural: ['Auflösungszeichen', 'Natural'],
+  clef_g: ['Violinschlüssel', 'Treble clef'], clef_f: ['Bassschlüssel', 'Bass clef'], clef_c: ['C-Schlüssel', 'C clef'],
 };
 
 const SHAPE = {

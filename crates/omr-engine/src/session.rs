@@ -5,8 +5,7 @@ use crate::music::{infer_time, measure_status, to_musicxml, PageLayout, PageMusi
 pub use crate::music::VerseLayout;
 use crate::ocr::{Ocr, TextBox, TextLang};
 use crate::page::{rebuild, recheck_region, Hint, PageAnalysis, Region};
-use crate::ai::{SegMap, SegModel};
-use crate::recognize::{recognize_corrected, segment_progress};
+use crate::recognize::recognize_corrected;
 use crate::scale::Scale;
 use image::GrayImage;
 use omr_core::i18n::t2;
@@ -28,8 +27,6 @@ pub struct PageState {
     pub music: PageMusic,
     /// erkannte Bögen
     pub arcs: Vec<omr_core::report::ArcView>,
-    /// KI-Karte (einmal gerechnet, bei „Bereich prüfen“ wiederverwendet)
-    pub ai: Option<std::sync::Arc<SegMap>>,
     /// Korrekturen des Nutzers (bleiben bei jeder neuen Erkennung der Seite erhalten)
     pub corrections: Vec<(Region, Hint)>,
     /// Vom Programm selbst ergänzte Stellen (zweiter Durchgang bei unvollständigen Takten)
@@ -38,61 +35,27 @@ pub struct PageState {
 
 /// Texte lesen, Symbole und Musik erkennen.
 pub fn recognize_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang) -> PageState {
-    recognize_page_ai(a, ocr, lang, None)
-}
-
-/// Wie [`recognize_page`], mit KI-Modell für die Notenköpfe (langsamer, genauer bei Scans).
-pub fn recognize_page_ai(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>) -> PageState {
-    recognize_page_progress(a, ocr, lang, ai, &|_, _, _| {})
+    recognize_page_progress(a, ocr, lang, &|_, _, _| {})
 }
 
 /// Meldet den Fortschritt einer Seite: (Schritt, Anteil der Seite 0..1, Anteil des Schritts 0..1).
-/// Schritte: `ai` (KI-Karte der Notenköpfe), `ocr` (Texte), `symbols` (Zeichen, Noten, Takte), `done`.
+/// Schritte: `ocr` (Texte), `symbols` (Zeichen, Noten, Takte), `done`.
 pub type StepProgress<'a> = &'a dyn Fn(&'static str, f64, f64);
 
-/// Anteile von KI und Texterkennung grob nach gemessener Laufzeit (KI-Karte ist der größte Brocken)
-fn shares(ai: bool, ocr: bool) -> (f64, f64) {
-    match (ai, ocr) {
-        (true, true) => (0.5, 0.2),
-        (true, false) => (0.6, 0.0),
-        (false, true) => (0.0, 0.35),
-        (false, false) => (0.0, 0.0),
-    }
-}
-
-/// Wie [`recognize_page_ai`], meldet den Fortschritt der Seite.
-pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, ai: Option<&SegModel>, progress: StepProgress) -> PageState {
-    let (w_ai, _) = shares(ai.is_some(), ocr.is_some());
-    let map = ai.and_then(|m| {
-        progress("ai", 0.0, 0.0);
-        segment_progress(a, m, &|f| progress("ai", w_ai * f, f))
-    });
-    finish_page(a, ocr, lang, map, w_ai, progress)
-}
-
-/// Zweite Hälfte der Erkennung mit fertiger KI-Karte (im Browser von mehreren Workern gerechnet).
-pub fn recognize_page_with_map(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<SegMap>, progress: StepProgress) -> PageState {
-    let (w_ai, _) = shares(map.is_some(), ocr.is_some());
-    finish_page(a, ocr, lang, map, w_ai, progress)
-}
-
-fn finish_page(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<SegMap>, w_ai: f64, progress: StepProgress) -> PageState {
-    let (_, w_ocr) = shares(w_ai > 0.0, ocr.is_some());
+/// Wie [`recognize_page`], meldet den Fortschritt der Seite.
+pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, progress: StepProgress) -> PageState {
+    // Texterkennung braucht grob ein Drittel der Zeit einer Seite
+    let w_ocr = if ocr.is_some() { 0.35 } else { 0.0 };
     let texts = ocr
         .map(|o| {
-            progress("ocr", w_ai, 0.0);
-            o.read_lang_progress(&a.image, &a.staves, lang, &|f| progress("ocr", w_ai + w_ocr * f, f))
+            progress("ocr", 0.0, 0.0);
+            o.read_lang_progress(&a.image, &a.staves, lang, &|f| progress("ocr", w_ocr * f, f))
         })
         .unwrap_or_default();
-    progress("symbols", w_ai + w_ocr, 0.0);
-    let st = recognize_page_corr(a, ocr, lang, map.map(std::sync::Arc::new), Vec::new(), Some(texts));
+    progress("symbols", w_ocr, 0.0);
+    let st = recognize_page_corr(a, ocr, lang, Vec::new(), Some(texts));
     progress("done", 1.0, 1.0);
     st
-}
-
-/// Mit bereits gerechneter KI-Karte.
-pub fn recognize_page_map(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, map: Option<std::sync::Arc<SegMap>>) -> PageState {
-    recognize_page_corr(a, ocr, lang, map, Vec::new(), None)
 }
 
 /// `known_texts`: bereits gelesene Texte (Symbolkorrektur – Texte ändern sich nicht)
@@ -100,12 +63,11 @@ fn recognize_page_corr(
     a: &PageAnalysis,
     ocr: Option<&Ocr>,
     lang: TextLang,
-    map: Option<std::sync::Arc<SegMap>>,
     corrections: Vec<(Region, Hint)>,
     known_texts: Option<Vec<TextBox>>,
 ) -> PageState {
     let texts = known_texts.unwrap_or_else(|| ocr.map(|o| o.read_lang(&a.image, &a.staves, lang)).unwrap_or_default());
-    let (rec, corrections, auto_fixed) = second_pass(a, &texts, map.as_deref(), corrections);
+    let (rec, corrections, auto_fixed) = second_pass(a, &texts, corrections);
     let (symbols, music, arcs) = match rec {
         Some(r) => {
             let arcs = r
@@ -136,7 +98,6 @@ fn recognize_page_corr(
         symbols,
         music,
         arcs,
-        ai: map,
         corrections,
         auto_fixed,
     }
@@ -148,12 +109,11 @@ fn recognize_page_corr(
 fn second_pass(
     a: &PageAnalysis,
     texts: &[TextBox],
-    map: Option<&SegMap>,
     mut corrections: Vec<(Region, Hint)>,
 ) -> (Option<crate::recognize::Recognition>, Vec<(Region, Hint)>, Vec<Region>) {
     // Köpfe des Erkennungsmodells nur bei der ersten Erkennung ausprobieren
     let auto_heads = corrections.is_empty();
-    let mut rec = recognize_corrected(a, texts, map, &corrections);
+    let mut rec = recognize_corrected(a, texts, &corrections);
     let mut auto = Vec::new();
     let Some(il) = a.scale.map(|s| s.interline as f64) else { return (rec, corrections, auto) };
     let bad = |r: &crate::recognize::Recognition| -> (usize, Vec<omr_core::report::Check>) {
@@ -195,7 +155,7 @@ fn second_pass(
                 tries += 1;
                 let mut c2 = corrections.clone();
                 c2.push((region, hint));
-                let Some(r2) = recognize_corrected(a, texts, map, &c2) else { continue };
+                let Some(r2) = recognize_corrected(a, texts, &c2) else { continue };
                 let (n2, _) = bad(&r2);
                 if n2 < nbad {
                     nbad = n2;
@@ -227,7 +187,7 @@ fn second_pass(
                 let old: std::collections::HashSet<_> = before.iter().map(key).collect();
                 let mut c2 = corrections.clone();
                 c2.extend(props.iter().copied());
-                if let Some(r2) = recognize_corrected(a, texts, map, &c2) {
+                if let Some(r2) = recognize_corrected(a, texts, &c2) {
                     let (n2, after) = bad(&r2);
                     // neu schlechte Takte (Fläche des ganzen Takts)
                     let worse: Vec<[f64; 4]> = after.iter().filter(|c| !old.contains(&key(c))).map(|c| c.area.unwrap_or([c.x, c.y, c.w, c.h])).collect();
@@ -244,7 +204,7 @@ fn second_pass(
                     } else if !kept.is_empty() {
                         let mut c3 = corrections.clone();
                         c3.extend(kept.iter().copied());
-                        recognize_corrected(a, texts, map, &c3).filter(|r| bad(r).0 <= nbad)
+                        recognize_corrected(a, texts, &c3).filter(|r| bad(r).0 <= nbad)
                     } else {
                         None
                     };
@@ -354,10 +314,9 @@ fn recheck_inner(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr
     staves.sort_by(|a, b| a.top.total_cmp(&b.top));
     // Seite mit neuen Notenlinien komplett neu erkennen; Texte neu lesen (Rollen hängen von den Zeilen ab)
     let a = rebuild(img, scale, staves);
-    // die KI-Karte hängt nur vom Bild ab → wiederverwenden
     // Symbolkorrektur: Notenzeilen gleich → Texte nicht neu lesen
     let known = (hint.is_symbol() || ocr.is_none()).then(|| st.texts.clone());
-    let mut new_state = recognize_page_corr(&a, ocr, lang, st.ai.clone(), corrections, known);
+    let mut new_state = recognize_page_corr(&a, ocr, lang, corrections, known);
     new_state.notes = st.notes.clone();
     // automatisch Ergänztes bleibt zum Nachsehen markiert – außer dort, wo der Nutzer gerade korrigiert hat
     let touched = |r: &Region| r.x < region.x + region.w && r.x + r.w > region.x && r.y < region.y + region.h && r.y + r.h > region.y;
@@ -566,7 +525,7 @@ pub fn make_report(pages: &[PageState]) -> Report {
 }
 
 
-/// „Was ist in diesem Rechteck?“ – Zeichen-Klassifikator und Notenmodell im Maßstab der nächsten
+/// „Was ist in diesem Rechteck?“ – Erkennungsmodell und Notenmodell im Maßstab der nächsten
 /// Notenzeile an einigen Stellen im Rechteck. Liefert die wahrscheinlichsten Deutungen (Klasse,
 /// Wahrscheinlichkeit), beste zuerst. Notenköpfe kommen als `note_quarter`, `note_half_dot` usw.
 /// Nächste Notenzeile zu `cy` und ihr Linienabstand an der Stelle `cx`.
@@ -579,45 +538,20 @@ fn staff_near(staves: &[Staff], cx: f64, cy: f64) -> Option<(usize, f64)> {
     Some((k, (crate::raster::line_y(s, 4, cx) - crate::raster::line_y(s, 0, cx)) / 4.0))
 }
 
-/// Zeichenmodell auf einen Bereich (Mitte und vier Stellen darum, im Maßstab der Notenzeile):
-/// beste Wahrscheinlichkeit je Klasse.
-fn glyph_guesses(img: &image::GrayImage, il: f64, r: Region) -> std::collections::HashMap<String, f32> {
-    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    // einige Stellen im Rechteck (bei kleinen Rechtecken nur die Mitte)
-    let mut pos = vec![(cx, cy, il)];
-    for (dx, dy) in [(-0.3, 0.0), (0.3, 0.0), (0.0, -0.3), (0.0, 0.3)] {
-        let (x, y) = (cx + dx * r.w.min(2.0 * il), cy + dy * r.h.min(2.0 * il));
-        pos.push((x, y, il));
-    }
-    let mut best: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
-    let mut add = |c: &str, p: f32| {
-        if c == "background" || c == "other" {
-            return;
-        }
-        let e = best.entry(c.to_string()).or_insert(0.0);
-        *e = e.max(p);
-    };
-    for g in crate::glyphs::classify_scaled(img, &pos) {
-        add(g.class, g.prob);
-        add(g.second, g.second_prob);
-    }
-    best
-}
-
 pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec<(String, f32)> {
     let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
     let Some((k, il)) = staff_near(&st.staves, cx, cy) else {
         return vec![];
     };
     let s = &st.staves[k];
-    let mut best = glyph_guesses(img, il, r);
+    let mut best: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
     let mut add = |c: &str, p: f32| {
         let e = best.entry(c.to_string()).or_insert(0.0);
         *e = e.max(p);
     };
     // Erkennungsmodell auf dem Stück der Notenzeile um das Rechteck (sieht den Zusammenhang)
     for d in crate::detect::detect_region(img, &st.staves, (r.x, r.y, r.w, r.h)) {
-        if !matches!(d.class, "stem" | "beam" | "barline") {
+        if !d.is_stem() && !matches!(d.class, "beam" | "barline") {
             add(d.class, d.prob);
         }
     }

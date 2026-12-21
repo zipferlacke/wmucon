@@ -62,8 +62,23 @@ def degrade(img, rnd, nrng):
     for _ in range(int(rnd.uniform(0, 60) * (nw * nh) / 2e6)):
         r = rnd.uniform(0.5, 3.5)
         cv2.circle(g, (rnd.randrange(nw), rnd.randrange(nh)), int(r), float(rnd.uniform(ink, ink + 80)), -1)
+    # alte Drucke: durchscheinende Rückseite (gespiegelt, blass) und ausgefranste, unterbrochene Striche
+    if rnd.random() < 0.2:
+        back = cv2.flip(cv2.resize(warped, (nw, nh)), 1).astype(np.float32) / 255.0
+        g -= (1.0 - back) * rnd.uniform(8, 35)
+    if rnd.random() < 0.25:
+        holes = cv2.resize(nrng.random((max(nh // 3, 2), max(nw // 3, 2))).astype(np.float32), (nw, nh), interpolation=cv2.INTER_NEAREST)
+        g = np.where((holes < rnd.uniform(0.03, 0.12)) & (a < 0.5), paper * rnd.uniform(0.75, 0.95), g)
     if rnd.random() < 0.6:
         g = cv2.GaussianBlur(g, (0, 0), rnd.uniform(0.3, 1.2))
+    # Handyfoto: leichte Bewegungsunschärfe in eine Richtung
+    if rnd.random() < 0.12:
+        k = rnd.randint(3, 5)
+        kern = np.zeros((k, k), np.float32)
+        kern[k // 2, :] = 1.0 / k
+        if rnd.random() < 0.5:
+            kern = kern.T
+        g = cv2.filter2D(g, -1, kern)
     # Scanner mit Schwellwert (reines Schwarz-Weiß), manchmal
     if rnd.random() < 0.12:
         t = rnd.uniform(110, 170)

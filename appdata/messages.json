@@ -8,6 +8,20 @@
     "changelog":[
         {
             "date":"2026-12-20",
+            "version":"0.0.15",
+            "changes":[
+                "Neu: Notenblätter aus einem Notensatzprogramm (saubere PDFs) werden ein Vielfaches schneller erkannt. Scans und Fotos werden weiter mit der gründlicheren Erkennung gelesen.",
+                "Neu: Das Erkennungsmodell ist neu trainiert und sagt an jedem Notenhals, wie viele Balken oder Fähnchen daranhängen. Handyfotos werden dadurch deutlich zuverlässiger erkannt.",
+                "Neu: Zeilenstriche der Gesangbücher, Vorzeichen der Bezifferung über oder unter den Noten und weitere bekannte Zeichen gelten nicht mehr als „unerkannt“. Dadurch gibt es auf alten Drucken deutlich weniger Prüfstellen.",
+                "Neu: Die Erkennung ist deutlich schneller, vor allem bei Scans, Fotos und Dateien mit mehreren Seiten; der zusätzliche Download der KI-Notenerkennung (rund 38 MB) entfällt.",
+                "Bugfix: Hohle Notenköpfe in alten Drucken bekommen öfter die richtige Tonhöhe.",
+                "Bugfix: Halbe und ganze Noten, deren Kopf auf Scans oder Fotos zugelaufen ist, werden nicht mehr als Viertel gelesen; Sechzehntel nach einer punktierten Achtel und leere Takte am Zeilenanfang werden richtig erkannt.",
+                "Bugfix: Violin- und Bassschlüssel werden auf Fotos nicht mehr verwechselt, dadurch stimmen dort viel mehr Tonhöhen.",
+                "Bugfix: Pausen werden zuverlässiger erkannt, auch solche, die nur schwer von ihrer Umgebung zu trennen sind."
+            ]
+        },
+        {
+            "date":"2026-12-20",
             "version":"0.0.14",
             "changes":[
                 "Neu: Die Original-Ansicht zeigt das Notenblatt sauber, nur mit Kästen. Standardmäßig sind nur Fehler markiert, mit „Alle Boxen“ jedes erkannte Zeichen.",
@@ -15,7 +29,13 @@
                 "Neu: Die Stellen zum Prüfen sind ein Knopf mit der Anzahl, der eine Liste aller Stellen nach Art geordnet öffnet.",
                 "Neu: Seitenwechsel oben in der Mitte mit Pfeilen und links als Miniansicht der Seiten wie in einem PDF-Betrachter.",
                 "Neu: Die Seitenleiste lässt sich in „Bearbeitung“ und „Seiten“ getrennt zuklappen.",
-                "Neu: In den Einstellungen stehen die Versionsnummer und die Neuerungen. Erkennung, Texterkennung und kyrillische Schrift sind immer eingeschaltet."
+                "Neu: In den Einstellungen stehen die Versionsnummer und die Neuerungen. Erkennung, Texterkennung und kyrillische Schrift sind immer eingeschaltet.",
+                "Neu: Speichern, Herunterladen und das Öffnen in MuseScore liegen gesammelt im Menü „Speichern“ oben rechts, die Werkzeugleiste ist dadurch einzeilig.",
+                "Neu: Takte zum Prüfen sind nur noch gerahmt statt farbig gefüllt, die Noten darin bleiben gut lesbar.",
+                "Neu: Die Miniaturen der Seiten zeigen, wie viele Stellen dort noch zu prüfen sind. Die Übersicht nennt die Takte, die stimmen, unsicher oder falsch sind.",
+                "Neu: In schmalen Fenstern zeigen „Bereich prüfen“ und „Ergebnis“ nur ihr Symbol, damit die Werkzeugleiste in eine Zeile passt.",
+                "Bugfix: Alte Viertelpausen, die wie eine gespiegelte Achtelpause aussehen, werden als Viertelpause erkannt.",
+                "Bugfix: Ein Schlusstakt mit einer langen Schlussnote in allen Stimmen gilt nicht mehr als falsch."
             ]
         },
         {

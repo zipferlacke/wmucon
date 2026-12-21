@@ -140,6 +140,7 @@ impl Ocr {
 
     /// Wie [`Ocr::read_lang`], meldet den fertigen Anteil (0..1).
     pub fn read_lang_progress(&self, img: &GrayImage, staves: &[Staff], lang: TextLang, progress: &dyn Fn(f64)) -> Vec<TextBox> {
+    crate::memo::timed("texterkennung", || {
         let Ok(boxes) = self.detect(img) else { return vec![] };
         let n = boxes.len().max(1) as f64;
         let mut out = Vec::new();
@@ -219,7 +220,8 @@ impl Ocr {
         }
         add_lyric_dashes(img, &mut out);
         out
-    }
+        })
+}
 
     /// DB-Detektion → achsenparallele Boxen in Bildkoordinaten.
     fn detect(&self, img: &GrayImage) -> Result<Vec<(u32, u32, u32, u32)>> {

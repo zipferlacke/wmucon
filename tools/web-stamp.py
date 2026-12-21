@@ -37,6 +37,10 @@ for need in ("index.html", "pkg/omr_web_bg.wasm", "libs/wuefl-libs/css/import.cs
         sys.exit(f"{out}: {need} fehlt")
 
 version = json.loads((root / "package.json").read_text())["version"]
+# die Einstellungen zeigen diese Nummer neben den Neuerungen – beides muss zusammenpassen
+newest = (json.loads((root / "appdata/messages.json").read_text()).get("changelog") or [{}])[0].get("version")
+if newest and newest != version:
+    print(f"Warnung: package.json sagt {version}, die neuesten Neuerungen sind {newest}", file=sys.stderr)
 template = (root / "tools/web-sw.js").read_text()
 build = hashlib.sha256(json.dumps([version, files, models, template]).encode()).hexdigest()[:10]
 (out / "sw-files.json").write_text(json.dumps({"version": version, "build": build, "files": files, "models": models}, indent=1))

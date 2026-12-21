@@ -17,7 +17,7 @@ und sagen, was dort ist – die Seite wird mit diesem Hinweis neu erkannt.
 | Maßstab | Linienstärke + Linienabstand aus Lauflängen-Histogrammen (wie Audiveris' SCALE) |
 | Notenlinien | Projektion in Streifen, 5er-Gruppen, Verkettung (gebogene Linien ok) |
 | Linien entfernen | Notenlinien + Hilfslinien, Symbole darauf bleiben erhalten |
-| Notenköpfe | **KI** (Segmentierungsnetz aus oemer, auf echten Scans trainiert, läuft über rten auch im Browser) – zerlegt Akkorde in einzelne Köpfe; ohne KI klassisch: Distanztransformation, eingeschlossene Weißflächen, Ellipsen-Ring am Halsende |
+| Notenköpfe | Formsuche (Distanztransformation, eingeschlossene Weißflächen, Ellipsen-Ring am Halsende), Lage und Art vom **Erkennungsmodell** (alle Zeichen einer Notenzeile auf einmal) und **Notenmodell** (je Kopf: gefüllt/hohl, Hals, Balken, Punkte) bestätigt; beide eigene kleine Netze über rten, auch im Browser |
 | Hälse, Taktstriche | senkrechte Striche; Taktstriche verbinden Notenzeilen zu Systemen (Klaviersystem); auch Mensurstriche (nur zwischen den Zeilen, vom Liedtext unterbrochen) |
 | Balken/Fähnchen, Punkte | Läufe am Halsende zählen (Achtel, Sechzehntel, 32tel; abgerissene Fähnchen in Scans); kleine runde Flecken rechts vom Kopf |
 | Wiederholungen & Sprünge | Wiederholungsstriche mit Punkten, Volten (1./2. Klammer), Segno, Coda, Faulenzer (Takt wiederholen); Texte D.C./D.S./Fine/To Coda über die Texterkennung |
@@ -67,13 +67,6 @@ den Taktlängen bestimmt (6/8 und 3/4 sind so nicht unterscheidbar).
 bis Sechzehntel), Taktstrich, „hier ist nichts“ (Erkanntes löschen) oder „hier ist eine
 Notenzeile“. Die Korrekturen bleiben bei jeder neuen Berechnung der Seite erhalten; Takte und
 MusicXML werden sofort neu gerechnet.
-
-## KI-Notenerkennung
-
-In den Einstellungen an (Standard). Das Modell (~38 MB, oemer, MIT-Lizenz) wird beim ersten Mal
-geladen. Rechenzeit etwa 30–100 s pro Seite je nach Rechner (nur die Streifen um die Notenzeilen
-werden gerechnet); bei „Bereich prüfen“ wird die Karte wiederverwendet. Ohne Modell läuft die
-klassische Erkennung.
 
 ## Browser-Version
 

@@ -23,22 +23,13 @@ mkdir -p "$out/appdata" && cp "$root/appdata/messages.json" "$out/appdata/"
 rm -rf "$out/libs/wuefl-libs"
 "$root/tools/fetch-wuefl-libs.sh" "$out/libs/wuefl-libs"
 
-# 2. Erkennung als WebAssembly (SIMD für die Texterkennung)
+# 2. Erkennung als WebAssembly (SIMD für die Modelle)
 RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128" \
   wasm-pack build "$root/crates/omr-web" --release --target web --out-dir "$out/pkg" 2>&1 | grep -v "^\[INFO\]" || true
 test -f "$out/pkg/omr_web_bg.wasm" || { echo "WebAssembly-Bau fehlgeschlagen" >&2; exit 1; }
-# zweite Fassung mit Relaxed-SIMD für die KI-Worker (js/ai-pool.js); die JS-Hülle muss dieselbe sein
-RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128,+relaxed-simd" CARGO_TARGET_DIR="$root/target/relaxed" \
-  wasm-pack build "$root/crates/omr-web" --release --target web --out-dir "$out/pkg-relaxed" 2>&1 | grep -v "^\[INFO\]" || true
-if cmp -s "$out/pkg/omr_web.js" "$out/pkg-relaxed/omr_web.js"; then
-  mv "$out/pkg-relaxed/omr_web_bg.wasm" "$out/pkg/omr_web_relaxed_bg.wasm"
-else
-  echo "Warnung: Relaxed-SIMD-Fassung fehlt oder passt nicht, KI läuft mit normalem SIMD" >&2
-fi
-rm -rf "$out/pkg-relaxed"
 rm -f "$out/pkg/.gitignore" "$out/pkg/package.json" "$out/pkg/README.md"
 
-# 3. Modelle für Texterkennung und KI-Notenerkennung (mit Prüfsumme)
+# 3. Modelle für die Texterkennung (mit Prüfsumme)
 if [ -z "${SKIP_MODELS:-}" ]; then
   mkdir -p "$out/models"
   base=https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0
@@ -49,7 +40,6 @@ if [ -z "${SKIP_MODELS:-}" ]; then
   get PP-OCRv6_det_small.onnx "$base/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx" 090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f
   get PP-OCRv6_rec_small.onnx "$base/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx" 6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884
   get eslav_PP-OCRv5_rec_mobile.onnx "$base/onnx/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile.onnx" 08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab
-  get oemer_seg_net.onnx https://github.com/BreezeWhite/oemer/releases/download/checkpoints/2nd_model.onnx ed2e1a86ea75712ee6cdc740e96f7a36753543cf9bb980227c071c9256d9d82e
   get ppocrv5_eslav_dict.txt "$base/paddle/PP-OCRv5/rec/eslav_PP-OCRv5_rec_mobile/ppocrv5_eslav_dict.txt" -
 fi
 

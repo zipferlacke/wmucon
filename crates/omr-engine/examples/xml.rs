@@ -6,19 +6,12 @@ fn main() {
         let d = std::path::PathBuf::from(d);
         omr_engine::ocr::Ocr::load(&d.join("PP-OCRv6_det_small.onnx"), &d.join("PP-OCRv6_rec_small.onnx"), None).ok()
     });
-    let ai = std::env::var("WMUCON_AI").ok().map(|p| omr_engine::ai::SegModel::load(std::path::Path::new(&p)).unwrap());
-    let a_path = a[0].clone();
     let pages: Vec<_> = load(std::path::Path::new(&a[0]))
         .unwrap()
         .iter()
-        .enumerate()
-        .map(|(i, p)| {
+        .map(|p| {
             let a = analyze_page(p).unwrap();
-            // KI-Karte neben der Datei zwischenspeichern (Entwicklung)
-            let map = ai.as_ref().and_then(|m| {
-                omr_engine::ai::cached(std::path::Path::new(&format!("{}.{i}.karte", a_path)), || omr_engine::recognize::segment(&a, m))
-            });
-            session::recognize_page_map(&a, ocr.as_ref(), omr_engine::ocr::TextLang::Auto, map.map(std::sync::Arc::new))
+            session::recognize_page(&a, ocr.as_ref(), omr_engine::ocr::TextLang::Auto)
         })
         .collect();
     let rep = session::make_report(&pages);

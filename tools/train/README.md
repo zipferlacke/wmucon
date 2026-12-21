@@ -1,31 +1,3 @@
-# Zeichen-Klassifikator trainieren
-
-Das Modell `crates/omr-engine/models/glyphs.onnx` erkennt, was an einer Stelle steht:
-Vorzeichen (auch Doppelkreuz/-b), Pausen, Fähnchen, Notenköpfe, Punkte, Artikulation
-(Staccato, Tenuto, Akzent, Marcato …), Verzierungen (Triller, Mordent, Doppelschlag),
-Fermaten, Atemzeichen, Dynamik (ppp … fff, sf, sfz, fp, rfz, sfp), Schlüssel, Taktzeichen,
-Segno/Coda und Tremolo – Klassen siehe `labels.json`.
-
-Benötigt: MuseScore 3 (`mscore3`), Python mit `music21`, `svgelements`, `opencv-python`,
-`torch`, `onnx`.
-
-```sh
-# 1. Stücke (music21-Korpus) zufällig mit Notation anreichern
-python3 gen_pieces.py xml 140
-# 2. mit MuseScore rendern; Zeichenpositionen aus dem SVG-Export
-python3 render.py xml seiten
-# 3. (neue Zeichenformen benennen: Kontaktbogen ansehen, labels.json ergänzen)
-python3 sheet.py seiten bogen.png Accidental,Rest,Hook
-# 4. Ausschnitte mit Scan-/Foto-Verschlechterung
-python3 crops.py seiten labels.json ausschnitte.npz 3
-# 5. trainieren und exportieren
-python3 train.py ausschnitte.npz glyphs.onnx 7
-cp glyphs.onnx ../../crates/omr-engine/models/
-```
-
-Prüfen am Ende des Laufs: Genauigkeit je Klasse auf Stücken, die nicht im Training waren.
-`notation_eval.py vorlage.musicxml erkannt.musicxml …` zählt die Zeichen in der Ausgabe.
-
 # Notenmodell trainieren
 
 Das Modell `crates/omr-engine/models/notes.onnx` schaut sich jeden gefundenen Notenkopf mit
@@ -36,8 +8,11 @@ Daraus ergibt sich der Notenwert; die Engine übernimmt die Antworten, wo das Mo
 ```sh
 # 1. Choräle als Klaviersatz (2 Stimmen je System) mit abgewandelten Rhythmen
 python3 gen_piano.py pxml 110
-# 2. rendern (wie oben)
+# 2. mit MuseScore rendern; Zeichenpositionen aus dem SVG-Export
 python3 render.py pxml pseiten
+#    dazu Einzelstimmen mit viel Notation (music21-Korpus)
+python3 gen_pieces.py xml 140
+python3 render.py xml seiten
 # 3. Ausschnitte je Kopf (Antworten aus MuseScores SVG), 3 Verschlechterungen je Seite
 python3 notes_crops.py pseiten labels.json noten_klavier.npz 3
 python3 notes_crops.py seiten labels.json noten_sonst.npz 1
@@ -85,13 +60,20 @@ Vollständigkeit = wie viele Zeichen gefunden wurden), und `det.onnx` + `det.jso
 Abschalten zum Vergleich: `OMR_NO_DET=1`; Funde anzeigen: `OMR_DET=1`.
 
 Der Trainingsstand des ausgelieferten Modells liegt in `det_arbeit/det.pt` – `sh det_all.sh`
-trainiert von dort aus weiter.
+trainiert von dort aus weiter. Er stammt aus 35 Durchläufen mit 55 Klassen und danach 8 Durchläufen
+mit den Halsklassen (Lernrate `DET_LR=8e-4`); die Zahl der Durchläufe zählt ab dort (16 = 8 weitere).
+
+**Halsklassen:** Hälse sind nach der Zahl ihrer Balken bzw. Fähnchen eingeteilt (`stem`,
+`stem_b1` … `stem_b3`) – so sagt das Modell direkt den Notenwert, auch bei übereinanderliegenden
+Balken und Balkenstummeln. `det_halsklassen.py alt neu` macht das aus einem Datenordner von
+`det_data.py` (ohne neu zu rendern). `train_det.py` übernimmt ein `det.pt` mit weniger Klassen als
+Start; die neuen Klassen beginnen wie ihre Grundklasse.
 
 **Alles in einem** – `det_all.sh` erzeugt beide Datensätze (Fertiges übersprungen) und trainiert;
 liegt im Arbeitsordner schon ein `det.pt`, geht es dort weiter:
 
 ```sh
-sh det_all.sh det_arbeit 30
+sh det_all.sh det_arbeit 16
 ```
 
 ## Auf eine eigene Notenausgabe nachtrainieren

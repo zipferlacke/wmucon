@@ -19,6 +19,28 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.15" date="2026-12-20">
+      <description>
+        <ul>
+          <li>New: sheets from a music notation program (clean PDFs) are recognised many times faster. Scans and photos are still read with the more thorough recognition.</li>
+          <li>New: the recognition model has been retrained and tells for every stem how many beams or flags it has. Phone photos are recognised much more reliably as a result.</li>
+          <li>New: line-end ticks in hymnals, figured-bass accidentals above or below the notes and other known symbols no longer count as “unrecognised”, so old prints get far fewer spots to check.</li>
+          <li>New: recognition is much faster, especially for scans, photos and files with several pages; the extra download of the AI note recognition (about 38 MB) is no longer needed.</li>
+          <li>Bug fix: hollow note heads in old prints get the right pitch more often.</li>
+          <li>Bug fix: half and whole notes whose heads are filled in on scans or photos are no longer read as quarters; sixteenths after a dotted eighth and empty measures at the start of a line are handled correctly.</li>
+          <li>Bug fix: treble and bass clefs are no longer confused on photos, so many more pitches are right there.</li>
+          <li>Bug fix: rests are recognised more reliably, including ones that are hard to separate from their surroundings.</li>
+          <li xml:lang="de">Neu: Notenblätter aus einem Notensatzprogramm (saubere PDFs) werden ein Vielfaches schneller erkannt. Scans und Fotos werden weiter mit der gründlicheren Erkennung gelesen.</li>
+          <li xml:lang="de">Neu: Das Erkennungsmodell ist neu trainiert und sagt an jedem Notenhals, wie viele Balken oder Fähnchen daranhängen. Handyfotos werden dadurch deutlich zuverlässiger erkannt.</li>
+          <li xml:lang="de">Neu: Zeilenstriche der Gesangbücher, Vorzeichen der Bezifferung über oder unter den Noten und weitere bekannte Zeichen gelten nicht mehr als „unerkannt“. Dadurch gibt es auf alten Drucken deutlich weniger Prüfstellen.</li>
+          <li xml:lang="de">Neu: Die Erkennung ist deutlich schneller, vor allem bei Scans, Fotos und Dateien mit mehreren Seiten; der zusätzliche Download der KI-Notenerkennung (rund 38 MB) entfällt.</li>
+          <li xml:lang="de">Bugfix: Hohle Notenköpfe in alten Drucken bekommen öfter die richtige Tonhöhe.</li>
+          <li xml:lang="de">Bugfix: Halbe und ganze Noten, deren Kopf auf Scans oder Fotos zugelaufen ist, werden nicht mehr als Viertel gelesen; Sechzehntel nach einer punktierten Achtel und leere Takte am Zeilenanfang werden richtig erkannt.</li>
+          <li xml:lang="de">Bugfix: Violin- und Bassschlüssel werden auf Fotos nicht mehr verwechselt, dadurch stimmen dort viel mehr Tonhöhen.</li>
+          <li xml:lang="de">Bugfix: Pausen werden zuverlässiger erkannt, auch solche, die nur schwer von ihrer Umgebung zu trennen sind.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.14" date="2026-12-20">
       <description>
         <ul>
@@ -28,12 +50,24 @@
           <li>New: page navigation with arrows at the top centre and page thumbnails on the left, as in a PDF viewer.</li>
           <li>New: the sidebar sections “Editing” and “Pages” can be collapsed separately.</li>
           <li>New: the settings show the version number and what’s new. Recognition, text recognition and Cyrillic script are always on.</li>
+          <li>New: saving, downloading and opening in MuseScore are collected in the “Save” menu at the top right, so the toolbar fits on one line.</li>
+          <li>New: measures to check are only outlined instead of filled with colour, so the notes inside stay readable.</li>
+          <li>New: the page thumbnails show how many spots there are still to check. The overview lists the measures that are fine, uncertain or wrong.</li>
+          <li>New: in narrow windows “check area” and “result” show only their icon so the toolbar fits on one line.</li>
+          <li>Bug fix: old-style quarter rests that look like a mirrored eighth rest are recognised as quarter rests.</li>
+          <li>Bug fix: a final measure with one long final note in every part is no longer marked as wrong.</li>
           <li xml:lang="de">Neu: Die Original-Ansicht zeigt das Notenblatt sauber, nur mit Kästen. Standardmäßig sind nur Fehler markiert, mit „Alle Boxen“ jedes erkannte Zeichen.</li>
           <li xml:lang="de">Neu: Rot und Orange bedeuten nur noch Fehler oder unsichere Stellen. Noten und Bögen sind blau umrahmt, Takte grau.</li>
           <li xml:lang="de">Neu: Die Stellen zum Prüfen sind ein Knopf mit der Anzahl, der eine Liste aller Stellen nach Art geordnet öffnet.</li>
           <li xml:lang="de">Neu: Seitenwechsel oben in der Mitte mit Pfeilen und links als Miniansicht der Seiten wie in einem PDF-Betrachter.</li>
           <li xml:lang="de">Neu: Die Seitenleiste lässt sich in „Bearbeitung“ und „Seiten“ getrennt zuklappen.</li>
           <li xml:lang="de">Neu: In den Einstellungen stehen die Versionsnummer und die Neuerungen. Erkennung, Texterkennung und kyrillische Schrift sind immer eingeschaltet.</li>
+          <li xml:lang="de">Neu: Speichern, Herunterladen und das Öffnen in MuseScore liegen gesammelt im Menü „Speichern“ oben rechts, die Werkzeugleiste ist dadurch einzeilig.</li>
+          <li xml:lang="de">Neu: Takte zum Prüfen sind nur noch gerahmt statt farbig gefüllt, die Noten darin bleiben gut lesbar.</li>
+          <li xml:lang="de">Neu: Die Miniaturen der Seiten zeigen, wie viele Stellen dort noch zu prüfen sind. Die Übersicht nennt die Takte, die stimmen, unsicher oder falsch sind.</li>
+          <li xml:lang="de">Neu: In schmalen Fenstern zeigen „Bereich prüfen“ und „Ergebnis“ nur ihr Symbol, damit die Werkzeugleiste in eine Zeile passt.</li>
+          <li xml:lang="de">Bugfix: Alte Viertelpausen, die wie eine gespiegelte Achtelpause aussehen, werden als Viertelpause erkannt.</li>
+          <li xml:lang="de">Bugfix: Ein Schlusstakt mit einer langen Schlussnote in allen Stimmen gilt nicht mehr als falsch.</li>
         </ul>
       </description>
     </release>
