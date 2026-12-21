@@ -20,7 +20,7 @@ pub struct Progress {
     /// 0..1, `None` = unbestimmt
     pub percent: Option<f64>,
     pub log: Option<String>,
-    /// Schrittliste der Erkennung (`staves`, `ai`, `ocr`, `symbols`) und Seitenzahl – einmal am Anfang
+    /// Schrittliste der Erkennung (`staves`, `ocr`, `symbols`) und Seitenzahl – einmal am Anfang
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steps: Option<Vec<&'static str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,8 +78,6 @@ pub struct Ctx<'a> {
     pub cache_dir: PathBuf,
     /// Texterkennung (bereits geladen) – `None` = ohne Texte
     pub ocr: Option<&'a omr_engine::ocr::Ocr>,
-    /// KI-Notenerkennung (bereits geladen) – `None` = nur klassisch
-    pub ai: Option<&'a omr_engine::ai::SegModel>,
     /// Sprache der Texte (`auto` = alle Zeichen, beide Schriften)
     pub text_lang: TextLang,
     pub cancel: &'a AtomicBool,
@@ -113,9 +111,6 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
     ctx.say("analyze", t2("Erkenne {} Seite(n) …", "Recognizing {} page(s) …", &[&n.to_string()]), Some(0.05));
     // Plan für die Fortschrittsanzeige: diese Schritte je Seite
     let mut steps = vec!["staves"];
-    if ctx.ai.is_some() {
-        steps.push("ai");
-    }
     if ctx.ocr.is_some() {
         steps.push("ocr");
     }
@@ -130,7 +125,6 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
         let total: f64 = frac.iter().map(|a| a.load(Ordering::SeqCst) as f64 / 1000.0).sum::<f64>() / n.max(1) as f64;
         let what = match stage {
             "staves" => tr("Notenlinien suchen", "Finding staff lines"),
-            "ai" => tr("KI: Notenköpfe", "AI: note heads"),
             "ocr" => tr("Texte lesen", "Reading text"),
             "symbols" => tr("Zeichen, Noten und Takte erkennen", "Recognizing symbols, notes and measures"),
             _ => tr("fertig", "done"),
@@ -142,7 +136,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             log: None,
             page: Some(i),
             step: Some(match stage {
-                "staves" | "ai" | "ocr" | "symbols" => stage,
+                "staves" | "ocr" | "symbols" => stage,
                 _ => "done",
             }),
             frac: Some(step_frac), ..Default::default() });
@@ -159,7 +153,7 @@ pub fn run(ctx: &Ctx, input: &Path) -> Result<(String, JobInfo, AnalysisResult),
             let image = pages_dir.join(format!("page-{}.png", i + 1));
             a.image.save(&image).map_err(|e| t2("Seite {}: {}", "Page {}: {}", &[&(i + 1).to_string(), &e.to_string()]))?;
             // Notenlinien ≈ 10 % der Seite, der Rest nach den Schritten der Erkennung
-            let state = session::recognize_page_progress(&a, ctx.ocr, ctx.text_lang, ctx.ai, &|stage, f, step_frac| report(i, 0.1 + 0.9 * f, stage, step_frac));
+            let state = session::recognize_page_progress(&a, ctx.ocr, ctx.text_lang, &|stage, f, step_frac| report(i, 0.1 + 0.9 * f, stage, step_frac));
             let k = done.fetch_add(1, Ordering::SeqCst) + 1;
             let heads: usize = state.symbols.iter().filter(|s| s.kind == "head").count();
             (ctx.emit)(Progress {
@@ -262,7 +256,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let events = Mutex::new(Vec::<Progress>::new());
         let emit = |p: Progress| events.lock().unwrap().push(p);
-        let ctx = Ctx { cache_dir: tmp.clone(), ocr: None, ai: None, text_lang: TextLang::Auto, cancel: &cancel, emit: &emit };
+        let ctx = Ctx { cache_dir: tmp.clone(), ocr: None, text_lang: TextLang::Auto, cancel: &cancel, emit: &emit };
 
         let (_, mut job, res) = run(&ctx, &fixture("score1.pdf")).expect("Durchlauf");
         let p = &res.report.pages[0];

@@ -13,10 +13,8 @@
 //! Die KI-Modelle (ONNX) kommen in späteren Schritten als zweite Meinung dazu.
 
 pub mod input;
-pub mod ai;
 pub mod curves;
 pub mod detect;
-pub mod glyphs;
 pub mod memo;
 pub mod notes;
 pub mod music;

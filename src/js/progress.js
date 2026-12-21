@@ -1,14 +1,14 @@
 // Fortschritt der Erkennung: alle Schritte als Liste (fertig in Textfarbe, laufend fett, kommend grau)
 // mit Prozent, ein stetig laufender Balken und eine ruhige Restzeit.
 // Die Dauer je Schritt wird aus früheren Läufen auf diesem Rechner gelernt. Während des Laufs zählt
-// die Messung: der gemeldete fertige Anteil (`frac` bei KI und Texten) und die Zeiten fertiger Seiten.
+// die Messung: der gemeldete fertige Anteil (`frac` bei den Texten) und die Zeiten fertiger Seiten.
 
 import { isWeb } from './api.js';
 import { t } from './i18n.js';
 
 const KEY = 'wmucon.stepSecs';
 // Erstschätzung je Seite in Sekunden (wird nach dem ersten Lauf durch Messwerte ersetzt)
-const DEFAULT_SECS = isWeb ? { staves: 3, ai: 25, ocr: 12, symbols: 8, finish: 1 } : { staves: 2, ai: 12, ocr: 6, symbols: 6, finish: 1 };
+const DEFAULT_SECS = isWeb ? { staves: 3, ocr: 12, symbols: 8, finish: 1 } : { staves: 2, ocr: 6, symbols: 6, finish: 1 };
 const LOAD_SECS = 1;
 
 const now = () => performance.now() / 1000;

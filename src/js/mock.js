@@ -157,7 +157,7 @@ function makeResult() {
   };
 }
 
-let settings = { musescorePath: null, ocr: true, cyrillic: true, language: 'auto', textLanguage: 'auto', ai: true };
+let settings = { musescorePath: null, ocr: true, cyrillic: true, language: 'auto', textLanguage: 'auto' };
 const engines = { musescore: null };
 let current = null;
 let progressHandler = () => {};

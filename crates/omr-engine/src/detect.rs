@@ -50,6 +50,15 @@ pub fn available() -> bool {
 }
 
 /// Ein Fund in Seitenkoordinaten.
+/// Deutung eines Zeichens: beste Klasse mit Wahrscheinlichkeit, dazu die zweitbeste.
+#[derive(Debug, Clone, Copy)]
+pub struct Glyph {
+    pub class: &'static str,
+    pub prob: f32,
+    pub second: &'static str,
+    pub second_prob: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Det {
     pub class: &'static str,

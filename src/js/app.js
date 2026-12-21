@@ -236,10 +236,10 @@ async function init() {
     notify(t('settings.loadFailed', { e }), 'error');
     state.settings = {};
   }
-  // KI, Texterkennung und kyrillische Schrift sind immer an (nicht mehr abschaltbar); welche
+  // Texterkennung und kyrillische Schrift sind immer an (nicht mehr abschaltbar); welche
   // Schrift gelesen wird, kommt über die Liedtext-Sprache auf der Startseite
-  if (state.settings.ai === false || state.settings.ocr === false || state.settings.cyrillic === false) {
-    state.settings = { ...state.settings, ai: true, ocr: true, cyrillic: true };
+  if (state.settings.ocr === false || state.settings.cyrillic === false) {
+    state.settings = { ...state.settings, ocr: true, cyrillic: true };
     api.saveSettings(state.settings).catch(() => {});
   }
   const sysLang = isTauri ? await api.systemLanguage().catch(() => navigator.language) : navigator.language;
@@ -1173,7 +1173,6 @@ function initSettingsDialog() {
       ...state.settings,
       musescorePath: val('musescorePath'),
       ocr: true,
-      ai: true,
       cyrillic: true,
       language: f.language.value,
     };

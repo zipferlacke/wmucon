@@ -34,43 +34,6 @@ struct AppState {
     busy: AtomicBool,
     /// Texterkennung – einmal geladen, dann wiederverwendet
     ocr: Mutex<Option<Arc<Ocr>>>,
-    /// KI-Notenerkennung – einmal geladen, dann wiederverwendet
-    ai: Mutex<Option<Arc<omr_engine::ai::SegModel>>>,
-}
-
-/// KI-Modell für die Noten laden (beim ersten Mal herunterladen). Fehler → klassisch weiter.
-fn ensure_ai(app: &AppHandle, emit: &dyn Fn(Progress)) -> Option<Arc<omr_engine::ai::SegModel>> {
-    let state = app.state::<AppState>();
-    if let Some(m) = state.ai.lock().unwrap().clone() {
-        return Some(m);
-    }
-    let data = app.path().app_data_dir().ok()?;
-    let progress = |label: &str, p: f64| {
-        emit(Progress {
-            stage: "models",
-            message: i18n::t2("Lade KI-Modell „{}“ (nur beim ersten Mal) … {} %", "Downloading AI model “{}” (first run only) … {} %", &[label, &format!("{:.0}", p * 100.0)]),
-            percent: None,
-            log: None, ..Default::default() })
-    };
-    let paths = match models::ensure(&data, &models::AI, &progress) {
-        Ok(p) => p,
-        Err(e) => {
-            emit(Progress { stage: "models", message: i18n::t2("KI-Erkennung übersprungen: {}", "AI recognition skipped: {}", &[&e]), percent: None, log: Some(e), ..Default::default() });
-            return None;
-        }
-    };
-    match omr_engine::ai::SegModel::load(&paths[0]) {
-        Ok(m) => {
-            let m = Arc::new(m);
-            *state.ai.lock().unwrap() = Some(m.clone());
-            Some(m)
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&paths[0]);
-            emit(Progress { stage: "models", message: i18n::t2("KI-Erkennung übersprungen: {}", "AI recognition skipped: {}", &[&e.to_string()]), percent: None, log: None, ..Default::default() });
-            None
-        }
-    }
 }
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -180,9 +143,8 @@ async fn analyze(app: AppHandle, path: String) -> Result<AnalysisResult, String>
             let settings = Settings::load(&config_dir(&handle)?);
             i18n::set(&settings.language, &sys_locale());
             let ocr = if settings.ocr { ensure_ocr(&handle, settings.cyrillic && matches!(settings.text_language.as_str(), "auto" | "uk"), &emit) } else { None };
-            let ai = if settings.ai { ensure_ai(&handle, &emit) } else { None };
             let text_lang = omr_engine::ocr::TextLang::parse(&settings.text_language);
-            let ctx = Ctx { cache_dir, ocr: ocr.as_deref(), ai: ai.as_deref(), text_lang, cancel: &state.cancel, emit: &emit };
+            let ctx = Ctx { cache_dir, ocr: ocr.as_deref(), text_lang, cancel: &state.cancel, emit: &emit };
             job::run(&ctx, &PathBuf::from(&path))
         })();
 
@@ -352,7 +314,10 @@ pub fn run() {
             if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
                 pinch::install(&w);
             }
-            let _ = app;
+            // Modell der früheren KI-Karte (~38 MB) aufräumen
+            if let Ok(d) = app.path().app_data_dir() {
+                models::remove_old(&d);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -170,38 +170,32 @@ pub(crate) fn sym_pub(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64
     sym(kind, shape, cat, x, y, w, h, conf, staff)
 }
 
-/// Fleck mit dem Zeichenmodell im Maßstab der Notenzeile ansehen (wie „Bereich prüfen“: Mitte und
-/// vier Stellen darum). Ist er sicher ein ♭/♯/♮ und steht rechts daneben eine Note ohne Vorzeichen,
+/// Fleck, in dem das Erkennungsmodell sicher ein ♭/♯/♮ sieht: und steht rechts daneben eine Note ohne Vorzeichen,
 /// bekommt sie es (und es wird gezeichnet) → `true`.
-fn accidental_from_blob(g: &image::GrayImage, staves: &[Staff], heads: &mut [Head], overlay: &mut Vec<Symbol>, (x, y, w, h): (f64, f64, f64, f64), k: usize) -> bool {
+fn accidental_from_blob(dets: &[crate::detect::Det], staves: &[Staff], heads: &mut [Head], overlay: &mut Vec<Symbol>, (x, y, w, h): (f64, f64, f64, f64), k: usize) -> bool {
     let sil = staff_il(staves, k, x + w / 2.0);
     if w > 2.0 * sil || h > 4.5 * sil || h < 0.8 * sil {
         return false;
     }
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    // nur wenn rechts daneben überhaupt eine Note ohne Vorzeichen steht (spart das Modell)
+    // nur wenn rechts daneben überhaupt eine Note ohne Vorzeichen steht
     let near = |hd: &Head| hd.staff == k && hd.acc.is_none() && hd.x > cx && hd.x - cx < 3.0 * sil && (hd.y - cy).abs() < 1.2 * sil;
     if !heads.iter().any(near) {
         return false;
     }
-    let mut pos = vec![(cx, cy, sil)];
-    for (dx, dy) in [(-0.3, 0.0), (0.3, 0.0), (0.0, -0.3), (0.0, 0.3)] {
-        pos.push((cx + dx * w.min(2.0 * sil), cy + dy * h.min(2.0 * sil), sil));
-    }
-    let mut best: Option<(Acc, f32)> = None;
-    for r in crate::glyphs::classify_scaled(g, &pos) {
-        for (c, p) in [(r.class, r.prob), (r.second, r.second_prob)] {
-            let acc = match c {
+    let best = dets
+        .iter()
+        .filter(|d| d.staff == k && d.contains(cx, cy, 0.2 * sil))
+        .filter_map(|d| {
+            let acc = match d.class {
                 "flat" => Acc::Flat,
                 "sharp" => Acc::Sharp,
                 "natural" => Acc::Natural,
-                _ => continue,
+                _ => return None,
             };
-            if best.is_none_or(|b| p > b.1) {
-                best = Some((acc, p));
-            }
-        }
-    }
+            Some((acc, d.prob))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1));
     let Some((acc, p)) = best.filter(|b| b.1 >= 0.65) else { return false };
     if std::env::var("OMR_ACC").is_ok() {
         eprintln!("Fleck → Vorzeichen {x:.0},{y:.0} {w:.0}x{h:.0}: {acc:?} {p:.2}");
@@ -215,28 +209,6 @@ fn accidental_from_blob(g: &image::GrayImage, staves: &[Staff], heads: &mut [Hea
     };
     overlay.push(sym("alter", shape, "accidentals", x, y, w, h, p as f64, k));
     true
-}
-
-/// Sieht das Zeichenmodell (Mitte und vier Stellen darum, im Maßstab der Notenzeile) hier eher ein
-/// Vorzeichen als eine Pause?
-fn looks_like_accidental(g: &image::GrayImage, staves: &[Staff], k: usize, (x, y, w, h): (f64, f64, f64, f64)) -> bool {
-    let sil = staff_il(staves, k, x + w / 2.0);
-    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-    let mut pos = vec![(cx, cy, sil)];
-    for (dx, dy) in [(-0.3, 0.0), (0.3, 0.0), (0.0, -0.3), (0.0, 0.3)] {
-        pos.push((cx + dx * w.min(2.0 * sil), cy + dy * h.min(2.0 * sil), sil));
-    }
-    let (mut acc, mut rest) = (0f32, 0f32);
-    for r in crate::glyphs::classify_scaled(g, &pos) {
-        for (c, p) in [(r.class, r.prob), (r.second, r.second_prob)] {
-            if matches!(c, "sharp" | "flat" | "natural") {
-                acc = acc.max(p);
-            } else if c.starts_with("rest") {
-                rest = rest.max(p);
-            }
-        }
-    }
-    acc > rest
 }
 
 /// Teil eines schon erkannten Vorzeichens (z. B. die von einer Notenlinie abgetrennte Hälfte eines ♯):
@@ -280,10 +252,10 @@ fn sym(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f6
 
 /// `raw` = Originalbild ohne Textmaske (für Volten, Segno, Coda über den Zeilen).
 pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> PageSymbols {
-    detect_with(None, bin, raw, scale, staves, None, &[])
+    detect_with(None, bin, raw, scale, staves, &[])
 }
 
-/// Wie [`detect`], mit KI-Karte: Notenköpfe kommen dann aus der Karte (genauer bei Scans).
+/// Wie [`detect`], mit Graubild für Erkennungs- und Notenmodell.
 /// `corr`: Korrekturen des Nutzers („hier ist eine Note / ein ♭ / nichts“), werden zuletzt angewandt.
 pub fn detect_with(
     gray: Option<&image::GrayImage>,
@@ -291,7 +263,6 @@ pub fn detect_with(
     raw: &Binary,
     scale: &Scale,
     staves: &[Staff],
-    ai: Option<&crate::ai::SegMap>,
     corr: &[(crate::page::Region, crate::page::Hint)],
 ) -> PageSymbols {
     crate::memo::timed("zeichen-gesamt", || {
@@ -309,8 +280,8 @@ pub fn detect_with(
             eprintln!("Modell: {} {:.2} bei {:.0},{:.0} ({:.0}×{:.0}) Zeile {}", d.class, d.prob, d.x, d.y, d.w, d.h, d.staff);
         }
     }
-    // Köpfe direkt vom Erkennungsmodell statt aus der KI-Karte (OMR_DETHEADS=1, Versuch)
-    let det_heads_mode = ai.is_none() && !dets.is_empty() && std::env::var("OMR_DETHEADS").as_deref() == Ok("1");
+    // Köpfe direkt vom Erkennungsmodell (OMR_DETHEADS=1, Versuch)
+    let det_heads_mode = !dets.is_empty() && std::env::var("OMR_DETHEADS").as_deref() == Ok("1");
 
     // Zone jeder Notenzeile (bis zur Mitte zur Nachbarzeile, max. 6 Linienabstände)
     let zones: Vec<(f64, f64)> = (0..staves.len())
@@ -367,9 +338,9 @@ pub fn detect_with(
             }
         }
     }
-    // Tonart mit dem Zeichen-Klassifikator vervollständigen: weitere ♭/♯ direkt hinter den
+    // Tonart mit dem Erkennungsmodell vervollständigen: weitere ♭/♯ direkt hinter den
     // erkannten, wenn sie an der Stelle stehen, an der das nächste Tonart-Vorzeichen stehen muss
-    if let Some(g) = gray {
+    if !dets.is_empty() {
         const FLATS: [i32; 7] = [4, 7, 3, 6, 2, 5, 1];
         const SHARPS: [i32; 7] = [8, 5, 9, 6, 3, 7, 4];
         for (k, st) in staves.iter().enumerate() {
@@ -379,7 +350,7 @@ pub fn detect_with(
                 Clef::Alto => -1,
             };
             // Senkrechte Striche hinter dem bisherigen Kopfbereich: ♭ hat einen, ♯ zwei. Jeder Kandidat
-            // muss an der Höhe des nächsten Tonart-Vorzeichens stehen und vom Klassifikator bestätigt werden.
+            // muss an der Höhe des nächsten Tonart-Vorzeichens stehen und vom Erkennungsmodell bestätigt werden.
             let bottom = line_y(st, 4, headers[k].end);
             let half = (bottom - line_y(st, 0, headers[k].end)) / 8.0;
             let (ytop, ybot) = ((st.top - 3.0 * il).max(0.0) as u32, ((st.bottom + 3.0 * il) as u32).min(clean.height - 1));
@@ -428,12 +399,9 @@ pub fn detect_with(
                     if (mid - (y_pitch - dy * il)).abs() > 0.7 * il {
                         continue;
                     }
-                    let r = crate::glyphs::classify(g, il, &[(sx + dx * il, mid)]);
-                    let Some(r) = r.first().copied() else { continue };
-                    if std::env::var("OMR_GLYPHS").is_ok() {
-                        eprintln!("Tonart Zeile {k} (bisher {}): Strich x {sx:.0} → {} {:.2}", headers[k].key, r.class, r.prob);
-                    }
-                    if r.class == kind && r.prob >= 0.7 {
+                    let (px, py) = (sx + dx * il, mid);
+                    let Some(r) = dets.iter().filter(|d| d.staff == k && d.class == kind && d.contains(px, py, 0.3 * il)).max_by(|a, b| a.prob.total_cmp(&b.prob)) else { continue };
+                    if r.prob >= 0.7 {
                         let sign = if kind == "flat" { -1 } else { 1 };
                         headers[k].key += sign;
                         let wdt = if kind == "flat" { 0.85 } else { 1.0 };
@@ -720,124 +688,6 @@ pub fn detect_with(
         }
         heads = dh;
     }
-    // KI-Karte vorhanden: Notenköpfe aus der Karte (Akkorde werden in einzelne Köpfe zerlegt)
-    if let Some(map) = ai {
-        let mask = Binary {
-            width: map.width,
-            height: map.height,
-            data: map.cls.iter().map(|&c| c == crate::ai::NOTEHEAD).collect(),
-        };
-        let (mlab, mcomps) = components(&mask, true);
-        let sc = map.scale;
-        let mut ai_heads: Vec<Head> = Vec::new();
-        for (ci, c) in mcomps.iter().enumerate() {
-            let (x0, y0, x1, y1) = (c.x0 as f64 / sc, c.y0 as f64 / sc, (c.x1 + 1) as f64 / sc, (c.y1 + 1) as f64 / sc);
-            let (cw, ch) = (x1 - x0, y1 - y0);
-            if cw < 0.5 * il || ch < 0.4 * il || cw > 3.0 * il || ch > 6.0 * il || (c.area as f64) / (sc * sc) < 0.35 * il * il {
-                continue;
-            }
-            // Spaltenweise: Sekunden liegen nebeneinander → breite Flecken in zwei Hälften teilen
-            let cols: Vec<(f64, f64)> = if cw > 1.75 * il { vec![(x0, (x0 + x1) / 2.0), ((x0 + x1) / 2.0, x1)] } else { vec![(x0, x1)] };
-            for (cx0, cx1) in cols {
-                // Zeilenprofil dieser Spalte (Kartenpixel)
-                let (mx0, mx1) = ((cx0 * sc) as u32, ((cx1 * sc) as u32).min(map.width - 1));
-                let rows: Vec<(f64, u32)> = (c.y0..=c.y1)
-                    .map(|my| {
-                        let n = (mx0..=mx1).filter(|&mx| mlab[(my * map.width + mx) as usize] == ci as u32 + 1).count() as u32;
-                        (my as f64 / sc, n)
-                    })
-                    .collect();
-                let ys: Vec<f64> = rows.iter().filter(|r| r.1 > 0).map(|r| r.0).collect();
-                let (Some(&ya), Some(&yb)) = (ys.first(), ys.last()) else { continue };
-                let hh = yb - ya + 1.0 / sc;
-                // Köpfe auf Linien-/Zwischenraumhöhen suchen: je Höhe Anteil Kartenpixel in einem Band
-                // von ±0,4 LA; die besten Höhen mit mindestens einer Terz Abstand nehmen
-                let cyb = (ya + yb) / 2.0;
-                let Some(k0) = staff_of((cx0 + cx1) / 2.0, cyb) else { continue };
-                let xm = (cx0 + cx1) / 2.0;
-                let bottom0 = line_y(&staves[k0], 4, xm);
-                let half0 = (bottom0 - line_y(&staves[k0], 0, xm)) / 8.0;
-                let band = |y: f64| -> f64 {
-                    let (my0, my1) = (((y - 0.4 * il) * sc).max(0.0) as u32, ((y + 0.4 * il) * sc) as u32);
-                    let mut n = 0;
-                    let mut tot = 0;
-                    for my in my0..=my1.min(map.height - 1) {
-                        for mx in mx0..=mx1 {
-                            tot += 1;
-                            n += (mlab[(my * map.width + mx) as usize] == ci as u32 + 1) as usize;
-                        }
-                    }
-                    n as f64 / tot.max(1) as f64
-                };
-                let s_lo = ((bottom0 - (yb - 0.3 * il)) / half0).ceil() as i32;
-                let s_hi = ((bottom0 - (ya + 0.3 * il)) / half0).floor() as i32;
-                let mut cand: Vec<(i32, f64)> = (s_lo..=s_hi.max(s_lo)).map(|sp| (sp, band(bottom0 - sp as f64 * half0))).collect();
-                cand.sort_by(|a, b| b.1.total_cmp(&a.1));
-                let best = cand.first().map(|c| c.1).unwrap_or(0.0);
-                let mut picks: Vec<i32> = Vec::new();
-                for (sp, v) in cand {
-                    if v >= 0.6 * best && picks.iter().all(|&q| (q - sp).abs() >= 2) {
-                        picks.push(sp);
-                    }
-                }
-                let _ = hh;
-                let n = picks.len();
-                for j in 0..n {
-                    let fy = bottom0 - picks[j] as f64 * half0;
-                    // x-Mitte dieses Kopfes aus den Kartenpixeln seiner Höhe
-                    let (mut sx, mut cnt) = (0.0, 0.0);
-                    let (my0, my1) = (((fy - 0.35 * il) * sc) as u32, ((fy + 0.35 * il) * sc) as u32);
-                    for my in my0.max(c.y0)..=my1.min(c.y1) {
-                        for mx in mx0..=mx1 {
-                            if mlab[(my * map.width + mx) as usize] == ci as u32 + 1 {
-                                sx += mx as f64 / sc;
-                                cnt += 1.0;
-                            }
-                        }
-                    }
-                    if cnt == 0.0 {
-                        continue;
-                    }
-                    let fx = sx / cnt;
-                    let Some(k) = staff_of(fx, fy) else { continue };
-                    if fx < headers[k].end + 0.2 * il {
-                        continue;
-                    }
-                    // auf Linie/Zwischenraum einrasten (genauere Mitte für den Füll-Test)
-                    let sp = steps_of(k, fx, fy);
-                    let bottom = line_y(&staves[k], 4, fx);
-                    let fy = bottom - sp as f64 * (bottom - line_y(&staves[k], 0, fx)) / 8.0;
-                    // gefüllt oder hohl: Schwärzung innen (ohne Notenlinien), bestes von drei x-Lagen
-                    let inner = [-0.12, 0.0, 0.12].iter().map(|dx| ring_score(bin, &clean, fx + dx * il, fy, il).1).fold(1.0, f64::min);
-                    let filled = inner > 0.55;
-                    ai_heads.push(Head {
-                        outer_w: 1.3 * il,
-                        x: fx,
-                        y: fy,
-                        filled,
-                        staff: k,
-                        steps: steps_of(k, fx, fy),
-                        stem: None,
-                        dot: false,
-                        acc: None,
-                        breve: false, dot_maybe: false, forced: None, forced_dot: None,
-                        conf: 0.9,
-                    });
-                }
-            }
-        }
-        // doppelte Köpfe (gleiche Zeile und Höhe, fast gleiche Stelle) zusammenfassen
-        let mut uniq: Vec<Head> = Vec::new();
-        for h in ai_heads {
-            if let Some(u) = uniq.iter_mut().find(|u| u.staff == h.staff && u.steps == h.steps && (u.x - h.x).abs() < 0.8 * il) {
-                u.x = (u.x + h.x) / 2.0;
-                u.filled |= h.filled;
-                continue;
-            }
-            uniq.push(h);
-        }
-        heads = uniq;
-    }
     if let Ok(rg) = std::env::var("OMR_SEGS") {
         let (a, b) = rg.split_once('-').unwrap_or(("0", "0"));
         let (a, b): (f64, f64) = (a.parse().unwrap_or(0.0), b.parse().unwrap_or(0.0));
@@ -978,7 +828,7 @@ pub fn detect_with(
         }
         // Hals ohne erkannten Kopf: Kopf am Ende per Ellipsen-Ring suchen (hohle Köpfe in Scans,
         // deren Loch durch Notenlinien „ausläuft“)
-        if ai.is_none() && !det_heads_mode && !bar_like && len >= 2.5 * il && len <= 6.0 * il {
+        if !det_heads_mode && !bar_like && len >= 2.5 * il && len <= 6.0 * il {
             let mut best: Option<(f64, f64, bool, bool, f64)> = None;
             for up in [true, false] {
                 if let Some((cx, cy, filled, score)) = head_at_stem_end(bin, &clean, sg.x, if up { sg.y1 } else { sg.y0 }, up, il) {
@@ -1002,8 +852,8 @@ pub fn detect_with(
         }
         loose.push(sg);
     }
-    // Akkorde: weitere (v. a. hohle) Köpfe am Hals übereinander suchen (die KI-Karte kennt sie schon)
-    for si in 0..if ai.is_some() || det_heads_mode { 0 } else { stems.len() } {
+    // Akkorde: weitere (v. a. hohle) Köpfe am Hals übereinander suchen
+    for si in 0..if det_heads_mode { 0 } else { stems.len() } {
         let st = stems[si].clone();
         let Some(&h0) = st.heads.first() else { continue };
         let k = heads[h0].staff;
@@ -1207,38 +1057,6 @@ pub fn detect_with(
         st.flags = best;
         st.beamed = beam;
     }
-    // Fähnchen mit dem Zeichen-Klassifikator gegenprüfen (nur Hälse ohne Balken): das Fenster
-    // liegt dort, wo das Fähnchen vom Halsende herabhängt
-    if let Some(g) = gray {
-        let idx: Vec<usize> = (0..stems.len()).filter(|&i| !stems[i].beamed && !stems[i].heads.is_empty() && stems[i].heads.iter().all(|&h| heads[h].filled)).collect();
-        let centers: Vec<(f64, f64)> = idx
-            .iter()
-            .map(|&i| {
-                let st = &stems[i];
-                let (tip, dir) = if st.up { (st.y0, 1.0) } else { (st.y1, -1.0) };
-                (st.x + 0.55 * il, tip + dir * 1.3 * il)
-            })
-            .collect();
-        let res = crate::glyphs::classify(g, il, &centers);
-        for (n, &i) in idx.iter().enumerate() {
-            let Some(r) = res.get(n) else { break };
-            let want = match r.class {
-                "flag8" => Some(1),
-                "flag16" => Some(2),
-                "flag32" => Some(3),
-                _ => None,
-            };
-            if std::env::var("OMR_GLYPHS").is_ok() {
-                eprintln!("Fähnchen? Hals x {:.0}: klassisch {} → {} {:.2}", stems[i].x, stems[i].flags, r.class, r.prob);
-            }
-            match want {
-                Some(f) if r.prob >= 0.8 && f != stems[i].flags => stems[i].flags = f,
-                // sicher kein Fähnchen (Kopf/Linie/Hintergrund an der Stelle)
-                None if stems[i].flags > 0 && r.prob >= 0.92 && matches!(r.class, "background" | "head_filled" | "head_half") => stems[i].flags = 0,
-                _ => {}
-            }
-        }
-    }
     // Punkte: kleine runde Flecken rechts neben Köpfen
     for c in bcomps.iter() {
         let (cw, ch) = (c.w() as f64, c.h() as f64);
@@ -1437,6 +1255,7 @@ pub fn detect_with(
             }
         }
     }
+    snap_to_det(&mut heads, &dets, staves, il);
     if let Ok(z) = std::env::var("OMR_HEADS") {
         for h in heads.iter().filter(|h| z.is_empty() || z.parse::<usize>().ok() == Some(h.staff)) {
             eprintln!("Kopf Zeile {} {:.0},{:.0} Stufe {} gefüllt {} Sicherheit {:.2} Hals {:?}", h.staff, h.x, h.y, h.steps, h.filled, h.conf, h.stem);
@@ -1616,7 +1435,7 @@ pub fn detect_with(
     }
 
     // ------------------------------------------------------------ 6. Pausen, Hilfslinien
-    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay, gray, &dets);
+    let (mut rests, similes) = find_rests(&clean, &blab, &bcomps, &dist, staves, &headers, &heads, &stems, &barlines, il, &mut overlay, &dets);
     ledgers(bin, staves, &heads, il, scale.line as f64, &mut overlay);
     for (r, h) in corr {
         let dur = match h {
@@ -1866,10 +1685,6 @@ pub fn detect_with(
         merged.push(c);
     }
     let centers: Vec<(f64, f64)> = merged.iter().map(|c| ((c.0 + c.2) / 2.0, (c.1 + c.3) / 2.0)).collect();
-    let guesses = match gray {
-        Some(g) if !centers.is_empty() => crate::glyphs::classify(g, il, &centers),
-        _ => vec![],
-    };
     let dbg_glyphs = std::env::var("OMR_GLYPHS").is_ok();
     let mut unknown = Vec::new();
     let mut marks: Vec<Mark> = Vec::new();
@@ -1877,7 +1692,7 @@ pub fn detect_with(
         let (x0, y0, x1, y1, k, inline) = *c;
         let (cx, cy) = centers[ci];
         let (w, h) = (x1 - x0, y1 - y0);
-        let mut g = guesses.get(ci).copied();
+        let mut g: Option<crate::detect::Glyph> = None;
         // Sieht das Erkennungsmodell hier sicher ein Zeichen, gilt seine Antwort (es kennt den
         // Zusammenhang der ganzen Zeile); Wahrscheinlichkeit auf die Schwellen unten umgerechnet
         let sil = staff_il(staves, k, cx);
@@ -1888,7 +1703,7 @@ pub fn detect_with(
         {
             let p = 0.6 + 0.4 * d.prob;
             if g.is_none_or(|g| g.class != d.class || g.prob < p) {
-                g = Some(crate::glyphs::Glyph { class: d.class, prob: p, second: g.map(|g| g.class).unwrap_or("other"), second_prob: g.map(|g| g.prob).unwrap_or(0.0) });
+                g = Some(crate::detect::Glyph { class: d.class, prob: p, second: g.map(|g| g.class).unwrap_or("other"), second_prob: g.map(|g| g.prob).unwrap_or(0.0) });
             }
         }
         if dbg_glyphs {
@@ -1975,8 +1790,8 @@ pub fn detect_with(
     }
     // Unbekannte Flecken genau ansehen: sicheres ♭/♯/♮ mit einer Note rechts daneben wird zu deren
     // Vorzeichen (oft ein ♭, dessen Strich als Hals erkannt wurde – übrig bleibt nur der Bauch)
-    if let Some(g) = gray {
-        unknown.retain(|&(x, y, w, h, k, _)| !(joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k)));
+    if !dets.is_empty() {
+        unknown.retain(|&(x, y, w, h, k, _)| !(joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(&dets, staves, &mut heads, &mut overlay, (x, y, w, h), k)));
     }
     // Vorzeichen, die das Erkennungsmodell sicher sieht, deren Fleck aber anderswo aufgegangen ist
     // (z. B. der Strich eines ♭ als Notenhals): der Note rechts daneben geben
@@ -2095,66 +1910,6 @@ pub fn detect_with(
             true
         }
     });
-    // Vorzeichen direkt vor Köpfen gezielt nachsehen – im Maßstab der jeweiligen Notenzeile (kleine
-    // ♭ vor Noten in Scans gehen bei der Suche nach freien Flecken oft unter, weil sie Kopf oder
-    // Hilfslinie berühren)
-    if let Some(g) = gray {
-        let mut cand: Vec<(f64, f64, f64)> = Vec::new();
-        let mut owner: Vec<usize> = Vec::new();
-        for (i, hd) in heads.iter().enumerate() {
-            if hd.acc.is_some() || hd.x < headers[hd.staff].end + 1.5 * il {
-                continue;
-            }
-            let sil = staff_il(staves, hd.staff, hd.x);
-            for d in [1.25, 1.55, 1.85] {
-                for dy in [-0.45, -0.15, 0.0] {
-                    let (cx, cy) = (hd.x - d * sil, hd.y + dy * sil);
-                    // kein anderer Kopf an der Stelle (Sekunde im Akkord) und überhaupt Tinte
-                    if heads.iter().any(|o| (o.x - cx).abs() < 0.7 * sil && (o.y - cy).abs() < 0.5 * sil) {
-                        continue;
-                    }
-                    if fill_ratio(&clean, cx - 0.35 * sil, cy - 0.9 * sil, cx + 0.35 * sil, cy + 0.6 * sil) < 0.12 {
-                        continue;
-                    }
-                    cand.push((cx, cy, sil));
-                    owner.push(i);
-                }
-            }
-        }
-        if !cand.is_empty() {
-            let res = crate::glyphs::classify_scaled(g, &cand);
-            if std::env::var("OMR_ACC").is_ok() {
-                for (j, r) in res.iter().enumerate() {
-                    if r.class != "background" {
-                        eprintln!("Vorzeichen-Kandidat {:.0},{:.0}: {} {:.2} ({} {:.2})", cand[j].0, cand[j].1, r.class, r.prob, r.second, r.second_prob);
-                    }
-                }
-                eprintln!("{} Kandidaten", cand.len());
-            }
-            let mut best: std::collections::HashMap<usize, (f32, &'static str, usize)> = std::collections::HashMap::new();
-            for (j, r) in res.iter().enumerate() {
-                if matches!(r.class, "sharp" | "flat" | "natural") && r.prob >= 0.85 {
-                    let e = best.entry(owner[j]).or_insert((0.0, r.class, j));
-                    if r.prob > e.0 {
-                        *e = (r.prob, r.class, j);
-                    }
-                }
-            }
-            for (i, (p, class, j)) in best {
-                let acc = match class {
-                    "sharp" => Acc::Sharp,
-                    "flat" => Acc::Flat,
-                    _ => Acc::Natural,
-                };
-                heads[i].acc = Some(acc);
-                let (cx, cy, sil) = cand[j];
-                overlay.push(sym("alter", &class.to_uppercase(), "accidentals", cx - 0.45 * sil, cy - 1.1 * sil, 0.9 * sil, 1.9 * sil, p as f64, heads[i].staff));
-                if std::env::var("OMR_NOTES").is_ok() {
-                    eprintln!("  Vorzeichen {class} vor Kopf {:.0},{:.0} ({p:.2})", heads[i].x, heads[i].y);
-                }
-            }
-        }
-    }
 
     // Unerklärte Tinte: alles, was erkannt wurde, als Maske abziehen. Reste ab etwa einem halben
     // Notenkopf, die zu nichts gehören (auch wenn sie an einer erkannten Note hängen), werden
@@ -2288,7 +2043,7 @@ pub fn detect_with(
                 if recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) > 0 {
                     continue;
                 }
-                if joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(g, staves, &mut heads, &mut overlay, (x, y, w, h), k) {
+                if joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(&dets, staves, &mut heads, &mut overlay, (x, y, w, h), k) {
                     continue;
                 }
             }
@@ -2315,6 +2070,7 @@ pub fn detect_with(
         })
         .map(|d| (d.x, d.y, d.staff, d.class != "head_filled"))
         .collect();
+    snap_to_det(&mut heads, &dets, staves, il);
     PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks, det_heads }
     })
 }
@@ -2416,6 +2172,41 @@ fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f
         }
     }
     out
+}
+
+/// Tonhöhe nach dem Erkennungsmodell: liegt dessen Kopf um eine Stufe neben dem gefundenen (alte
+/// Drucke mit schrägen, dickwandigen hohlen Köpfen), gilt seine Mitte. OMR_SNAP=0 schaltet ab,
+/// OMR_SNAP=<p> setzt die Mindestsicherheit.
+fn snap_to_det(heads: &mut [Head], dets: &[crate::detect::Det], staves: &[Staff], il: f64) {
+    if dets.is_empty() || std::env::var("OMR_SNAP").as_deref() == Ok("0") {
+        return;
+    }
+    let snap_p: f32 = std::env::var("OMR_SNAP").ok().and_then(|v| v.parse().ok()).unwrap_or(0.5);
+    for i in 0..heads.len() {
+        let h = &heads[i];
+        if h.conf >= 1.0 || h.forced.is_some() || h.breve {
+            continue;
+        }
+        let Some(d) = dets
+            .iter()
+            .filter(|d| d.class.starts_with("head_") && d.prob >= snap_p && (d.x - h.x).abs() < 0.7 * il && (d.y - h.y).abs() < 0.8 * il)
+            .min_by(|a, b| ((a.x - h.x).powi(2) + (a.y - h.y).powi(2)).total_cmp(&((b.x - h.x).powi(2) + (b.y - h.y).powi(2))))
+        else {
+            continue;
+        };
+        let st = &staves[h.staff];
+        let (bottom, top) = (line_y(st, 4, d.x), line_y(st, 0, d.x));
+        let s = ((bottom - d.y) / ((bottom - top) / 8.0)).round() as i32;
+        if (s - h.steps).abs() != 1 {
+            continue;
+        }
+        // ein anderer Kopf am selben Hals sitzt schon dort: Akkord, nicht verschieben
+        let taken = heads.iter().enumerate().any(|(j, o)| j != i && o.staff == h.staff && o.steps == s && (o.x - h.x).abs() < 1.2 * il);
+        if !taken {
+            heads[i].y = d.y;
+            heads[i].steps = s;
+        }
+    }
 }
 
 /// Köpfe filtern und Hals-Verweise anpassen.
@@ -2973,7 +2764,6 @@ fn find_rests(
     barlines: &[Barline],
     il: f64,
     overlay: &mut Vec<Symbol>,
-    gray: Option<&image::GrayImage>,
     dets: &[crate::detect::Det],
 ) -> (Vec<Rest>, Vec<(f64, usize)>) {
     let mut out = Vec::new();
@@ -3051,13 +2841,6 @@ fn find_rests(
         {
             let col_max = (c.x0..=c.x1).map(|x| vrun(clean, x, cy as u32)).max().unwrap_or(0) as f64;
             if col_max > 2.0 * il {
-                continue;
-            }
-            // direkt vor einem Notenkopf auf gleicher Höhe steht oft ein Vorzeichen (z. B. ein von der Linie
-            // zerteiltes ♯): sieht das Zeichenmodell dort eher ein Vorzeichen als eine Pause, keine Pause
-            if heads.iter().any(|h| h.staff == k && h.x - cx > 0.6 * il && h.x - cx < 2.4 * il && (h.y - cy).abs() < 1.5 * il)
-                && gray.is_some_and(|g| looks_like_accidental(g, staves, k, (c.x0 as f64, c.y0 as f64, cw, ch)))
-            {
                 continue;
             }
             // das Erkennungsmodell sieht hier ein Vorzeichen (und keine Pause)
