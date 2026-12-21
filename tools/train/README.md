@@ -85,13 +85,20 @@ Vollständigkeit = wie viele Zeichen gefunden wurden), und `det.onnx` + `det.jso
 Abschalten zum Vergleich: `OMR_NO_DET=1`; Funde anzeigen: `OMR_DET=1`.
 
 Der Trainingsstand des ausgelieferten Modells liegt in `det_arbeit/det.pt` – `sh det_all.sh`
-trainiert von dort aus weiter.
+trainiert von dort aus weiter. Er stammt aus 35 Durchläufen mit 55 Klassen und danach 8 Durchläufen
+mit den Halsklassen (Lernrate `DET_LR=8e-4`); die Zahl der Durchläufe zählt ab dort (16 = 8 weitere).
+
+**Halsklassen:** Hälse sind nach der Zahl ihrer Balken bzw. Fähnchen eingeteilt (`stem`,
+`stem_b1` … `stem_b3`) – so sagt das Modell direkt den Notenwert, auch bei übereinanderliegenden
+Balken und Balkenstummeln. `det_halsklassen.py alt neu` macht das aus einem Datenordner von
+`det_data.py` (ohne neu zu rendern). `train_det.py` übernimmt ein `det.pt` mit weniger Klassen als
+Start; die neuen Klassen beginnen wie ihre Grundklasse.
 
 **Alles in einem** – `det_all.sh` erzeugt beide Datensätze (Fertiges übersprungen) und trainiert;
 liegt im Arbeitsordner schon ein `det.pt`, geht es dort weiter:
 
 ```sh
-sh det_all.sh det_arbeit 30
+sh det_all.sh det_arbeit 16
 ```
 
 ## Auf eine eigene Notenausgabe nachtrainieren

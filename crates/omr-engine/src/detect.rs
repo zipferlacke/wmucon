@@ -67,6 +67,20 @@ impl Det {
     pub fn contains(&self, x: f64, y: f64, pad: f64) -> bool {
         (x - self.x).abs() <= self.w / 2.0 + pad && (y - self.y).abs() <= self.h / 2.0 + pad
     }
+    /// Hals (mit oder ohne Balken-/Fähnchenzahl)
+    pub fn is_stem(&self) -> bool {
+        self.class == "stem" || self.class.starts_with("stem_b")
+    }
+    /// Zahl der Balken bzw. Fähnchen am Hals, wenn das Modell sie kennt (Klassen `stem_b1` … `stem_b3`)
+    pub fn stem_beams(&self) -> Option<usize> {
+        match self.class {
+            "stem" => Some(0),
+            "stem_b1" => Some(1),
+            "stem_b2" => Some(2),
+            "stem_b3" => Some(3),
+            _ => None,
+        }
+    }
     pub fn is_accidental(&self) -> bool {
         matches!(self.class, "sharp" | "flat" | "natural" | "double_sharp" | "double_flat")
     }
@@ -249,7 +263,7 @@ mod tests {
     fn klassen_aus_json() {
         let c = super::classes(r#"{"classes": ["sharp", "flat", "stem"], "stride": 4}"#);
         assert_eq!(c, vec!["sharp", "flat", "stem"]);
-        assert_eq!(super::classes(include_str!("../models/det.json")).len(), 55);
+        assert_eq!(super::classes(include_str!("../models/det.json")).len(), 58);
     }
 }
 
@@ -270,6 +284,7 @@ pub fn note_guesses(dets: &[Det], heads: &[(f64, f64, f64)]) -> Vec<crate::notes
         (0..n).map(|i| if i == k { p } else { rest }).collect()
     };
     let arr = |v: Vec<f32>| -> [f32; 5] { [v[0], v[1], v[2], v[3], v[4]] };
+    let has_counts = dets.iter().any(|d| d.class.starts_with("stem_b"));
     heads
         .iter()
         .map(|&(x, y, il)| {
@@ -293,7 +308,7 @@ pub fn note_guesses(dets: &[Det], heads: &[(f64, f64, f64)]) -> Vec<crate::notes
             // Hals: rechts neben dem Kopf nach oben oder links nach unten
             let stem = dets
                 .iter()
-                .filter(|d| d.class == "stem" && d.prob >= 0.4)
+                .filter(|d| d.is_stem() && d.prob >= 0.4)
                 .filter_map(|d| {
                     let (top, bot) = (d.y - d.h / 2.0, d.y + d.h / 2.0);
                     let up = d.x > x && d.x - x < 0.9 * il && (bot - y).abs() < 0.9 * il;
@@ -310,7 +325,16 @@ pub fn note_guesses(dets: &[Det], heads: &[(f64, f64, f64)]) -> Vec<crate::notes
                 None => ([0.6, 0.2, 0.2], None),
             };
             // Fähnchen am Halsende, sonst Balken über dem Hals zählen
+            // Modell mit Balkenzahl je Hals: die Klasse des Halses sagt es direkt
+            let counted = stem.filter(|_| has_counts).and_then(|(d, _)| d.stem_beams().map(|n| (n, d.prob)));
             let flags_p = match tip {
+                Some(_) if counted.is_some() => {
+                    // die Halsklasse ist eine direkte Aussage: sicher genug, um die Zählung der
+                    // Regeln zu ersetzen (die verlangt 0,9)
+                    let (n, p) = counted.unwrap();
+                    let v = spread(4, n, if p >= 0.6 { 0.95 } else { p });
+                    [v[0], v[1], v[2], v[3]]
+                }
                 Some((sx, ty)) => {
                     let flag = dets
                         .iter()

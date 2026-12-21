@@ -619,7 +619,7 @@ pub fn classify_region(st: &PageState, img: &image::GrayImage, r: Region) -> Vec
     };
     // Erkennungsmodell auf dem Stück der Notenzeile um das Rechteck (sieht den Zusammenhang)
     for d in crate::detect::detect_region(img, &st.staves, (r.x, r.y, r.w, r.h)) {
-        if !matches!(d.class, "stem" | "beam" | "barline") {
+        if !d.is_stem() && !matches!(d.class, "beam" | "barline") {
             add(d.class, d.prob);
         }
     }

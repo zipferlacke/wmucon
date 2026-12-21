@@ -305,7 +305,7 @@ pub fn detect_with(
     // von der Linie zerteiltes ♯ oder ein ♭, dessen Strich wie ein Hals aussieht)
     let dets: Vec<crate::detect::Det> = gray.map(|g| crate::detect::detect_page(g, staves)).unwrap_or_default();
     if std::env::var("OMR_DET").is_ok() {
-        for d in dets.iter().filter(|d| std::env::var("OMR_DET").as_deref() == Ok("alle") || !matches!(d.class, "head_filled" | "stem" | "beam" | "barline")) {
+        for d in dets.iter().filter(|d| std::env::var("OMR_DET").as_deref() == Ok("alle") || !(d.is_stem() || matches!(d.class, "head_filled" | "beam" | "barline"))) {
             eprintln!("Modell: {} {:.2} bei {:.0},{:.0} ({:.0}×{:.0}) Zeile {}", d.class, d.prob, d.x, d.y, d.w, d.h, d.staff);
         }
     }
@@ -1827,7 +1827,7 @@ pub fn detect_with(
         let sil = staff_il(staves, k, cx);
         if let Some(d) = dets
             .iter()
-            .filter(|d| d.staff == k && d.prob >= 0.5 && d.contains(cx, cy, 0.3 * sil) && !matches!(d.class, "head_filled" | "head_half" | "head_whole" | "head_breve" | "stem" | "beam" | "barline"))
+            .filter(|d| d.staff == k && d.prob >= 0.5 && d.contains(cx, cy, 0.3 * sil) && !d.is_stem() && !matches!(d.class, "head_filled" | "head_half" | "head_whole" | "head_breve" | "beam" | "barline"))
             .max_by(|a, b| a.prob.total_cmp(&b.prob))
         {
             let p = 0.6 + 0.4 * d.prob;

@@ -11,6 +11,7 @@
             "version":"0.0.15",
             "changes":[
                 "Neu: Notenblätter aus einem Notensatzprogramm (saubere PDFs) werden ein Vielfaches schneller erkannt. Scans und Fotos werden weiter mit der gründlicheren Erkennung gelesen.",
+                "Neu: Das Erkennungsmodell ist neu trainiert und sagt an jedem Notenhals, wie viele Balken oder Fähnchen daranhängen. Handyfotos werden dadurch deutlich zuverlässiger erkannt.",
                 "Neu: Zeilenstriche der Gesangbücher, Vorzeichen der Bezifferung über oder unter den Noten und weitere bekannte Zeichen gelten nicht mehr als „unerkannt“. Dadurch gibt es auf alten Drucken deutlich weniger Prüfstellen.",
                 "Bugfix: Violin- und Bassschlüssel werden auf Fotos nicht mehr verwechselt, dadurch stimmen dort viel mehr Tonhöhen.",
                 "Bugfix: Pausen werden zuverlässiger erkannt, auch solche, die nur schwer von ihrer Umgebung zu trennen sind."
