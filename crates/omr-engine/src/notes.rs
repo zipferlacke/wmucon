@@ -54,6 +54,16 @@ fn argmax(v: &[f32]) -> (usize, f32) {
 }
 
 impl NoteGuess {
+    /// Mittel zweier Antworten (z. B. Notenmodell und Erkennungsmodell)
+    pub fn mean(&self, o: &NoteGuess) -> NoteGuess {
+        let m = |a: &[f32], b: &[f32], out: &mut [f32]| a.iter().zip(b).zip(out.iter_mut()).for_each(|((x, y), z)| *z = (x + y) / 2.0);
+        let mut r = self.clone();
+        m(&self.head, &o.head, &mut r.head);
+        m(&self.stem, &o.stem, &mut r.stem);
+        m(&self.flags, &o.flags, &mut r.flags);
+        m(&self.dots, &o.dots, &mut r.dots);
+        r
+    }
     pub fn head_class(&self) -> (usize, f32) {
         argmax(&self.head)
     }

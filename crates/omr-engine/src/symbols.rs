@@ -309,6 +309,8 @@ pub fn detect_with(
             eprintln!("Modell: {} {:.2} bei {:.0},{:.0} ({:.0}×{:.0}) Zeile {}", d.class, d.prob, d.x, d.y, d.w, d.h, d.staff);
         }
     }
+    // Köpfe direkt vom Erkennungsmodell statt aus der KI-Karte (OMR_DETHEADS=1, Versuch)
+    let det_heads_mode = ai.is_none() && !dets.is_empty() && std::env::var("OMR_DETHEADS").as_deref() == Ok("1");
 
     // Zone jeder Notenzeile (bis zur Mitte zur Nachbarzeile, max. 6 Linienabstände)
     let zones: Vec<(f64, f64)> = (0..staves.len())
@@ -337,6 +339,34 @@ pub fn detect_with(
         .enumerate()
         .map(|(k, s)| header(&clean, &bcomps, s, il, k, &mut overlay))
         .collect();
+    // Schlüssel: sieht das Erkennungsmodell am Zeilenanfang sicher einen anderen, gilt seiner
+    // (die Formregel verwechselt auf Fotos Violin- und Bassschlüssel). OMR_DET_CLEF=0 schaltet ab.
+    if std::env::var("OMR_DET_CLEF").as_deref() != Ok("0") {
+        for (k, s) in staves.iter().enumerate() {
+            let best = dets
+                .iter()
+                .filter(|d| d.staff == k && d.class.starts_with("clef_") && d.prob >= 0.6 && d.x > s.left - 1.0 * il && d.x < s.left + 4.0 * il)
+                .max_by(|a, b| a.prob.total_cmp(&b.prob));
+            if let Some(d) = best {
+                let c = match d.class {
+                    "clef_g" => Clef::Treble,
+                    "clef_f" => Clef::Bass,
+                    _ => Clef::Alto,
+                };
+                if c != headers[k].clef {
+                    headers[k].clef = c;
+                    let shape = match c {
+                        Clef::Treble => "G_CLEF",
+                        Clef::Bass => "F_CLEF",
+                        Clef::Alto => "C_CLEF",
+                    };
+                    if let Some(o) = overlay.iter_mut().find(|o| o.kind == "clef" && o.staff == Some(k as i64)) {
+                        o.shape = shape.into();
+                    }
+                }
+            }
+        }
+    }
     // Tonart mit dem Zeichen-Klassifikator vervollständigen: weitere ♭/♯ direkt hinter den
     // erkannten, wenn sie an der Stelle stehen, an der das nächste Tonart-Vorzeichen stehen muss
     if let Some(g) = gray {
@@ -643,6 +673,53 @@ pub fn detect_with(
         // schmale Außenbreite: ohne Hals fällt der Kopf später wieder weg (keine ganze Note)
         heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.6 });
     }
+    // Köpfe vom Erkennungsmodell: Lage auf Linie/Zwischenraum einrasten, Kopfart vom Modell
+    if det_heads_mode {
+        let mut dh: Vec<Head> = Vec::new();
+        for d in dets.iter().filter(|d| d.class.starts_with("head_") && d.prob >= 0.5) {
+            let Some(k) = staff_of(d.x, d.y) else { continue };
+            if d.x < headers[k].end + 0.2 * il {
+                continue;
+            }
+            let sp = steps_of(k, d.x, d.y);
+            let bottom = line_y(&staves[k], 4, d.x);
+            let fy = bottom - sp as f64 * (bottom - line_y(&staves[k], 0, d.x)) / 8.0;
+            // gefüllt: Modell, bei Unsicherheit die Schwärzung innen
+            let filled = if d.prob >= 0.7 {
+                d.class == "head_filled"
+            } else {
+                [-0.12, 0.0, 0.12].iter().map(|dx| ring_score(bin, &clean, d.x + dx * il, fy, il).1).fold(1.0, f64::min) > 0.55
+            };
+            if dh.iter().any(|u| u.staff == k && u.steps == sp && (u.x - d.x).abs() < 0.8 * il) {
+                continue;
+            }
+            dh.push(Head {
+                outer_w: 1.3 * il,
+                x: d.x,
+                y: fy,
+                filled,
+                staff: k,
+                steps: sp,
+                stem: None,
+                dot: false,
+                acc: None,
+                breve: d.class == "head_breve",
+                dot_maybe: false,
+                forced: None,
+                forced_dot: None,
+                conf: (0.6 + 0.4 * d.prob as f64).min(0.95),
+            });
+        }
+        // Köpfe der Formsuche, die das Modell nicht hat, bleiben (das Modell übersieht selten einen)
+        if std::env::var("OMR_DETHEADS_ONLY").is_err() {
+            for h in std::mem::take(&mut heads) {
+                if !dh.iter().any(|u| u.staff == h.staff && (u.x - h.x).abs() < 0.8 * il && (u.y - h.y).abs() < 0.6 * il) {
+                    dh.push(h);
+                }
+            }
+        }
+        heads = dh;
+    }
     // KI-Karte vorhanden: Notenköpfe aus der Karte (Akkorde werden in einzelne Köpfe zerlegt)
     if let Some(map) = ai {
         let mask = Binary {
@@ -901,7 +978,7 @@ pub fn detect_with(
         }
         // Hals ohne erkannten Kopf: Kopf am Ende per Ellipsen-Ring suchen (hohle Köpfe in Scans,
         // deren Loch durch Notenlinien „ausläuft“)
-        if ai.is_none() && !bar_like && len >= 2.5 * il && len <= 6.0 * il {
+        if ai.is_none() && !det_heads_mode && !bar_like && len >= 2.5 * il && len <= 6.0 * il {
             let mut best: Option<(f64, f64, bool, bool, f64)> = None;
             for up in [true, false] {
                 if let Some((cx, cy, filled, score)) = head_at_stem_end(bin, &clean, sg.x, if up { sg.y1 } else { sg.y0 }, up, il) {
@@ -924,7 +1001,7 @@ pub fn detect_with(
         loose.push(sg);
     }
     // Akkorde: weitere (v. a. hohle) Köpfe am Hals übereinander suchen (die KI-Karte kennt sie schon)
-    for si in 0..if ai.is_some() { 0 } else { stems.len() } {
+    for si in 0..if ai.is_some() || det_heads_mode { 0 } else { stems.len() } {
         let st = stems[si].clone();
         let Some(&h0) = st.heads.first() else { continue };
         let k = heads[h0].staff;
@@ -1333,7 +1410,16 @@ pub fn detect_with(
     }
     if let Some(g) = gray {
         let pos: Vec<(f64, f64, f64)> = heads.iter().map(|h| (h.x, h.y, staff_il(staves, h.staff, h.x))).collect();
-        let guess = crate::notes::classify(g, &pos);
+        // Antworten je Kopf: Notenmodell und/oder Erkennungsmodell (OMR_NOTE_SRC = notes | det | beide)
+        let src = std::env::var("OMR_NOTE_SRC").unwrap_or_else(|_| "notes".into());
+        let from_notes = if src == "det" { vec![] } else { crate::notes::classify(g, &pos) };
+        let from_det = if src == "notes" || dets.is_empty() { vec![] } else { crate::detect::note_guesses(&dets, &pos) };
+        let guess = match (from_notes.len() == heads.len(), from_det.len() == heads.len()) {
+            (true, true) => from_notes.iter().zip(&from_det).map(|(a, b)| a.mean(b)).collect(),
+            (true, false) => from_notes,
+            (false, true) => from_det,
+            _ => vec![],
+        };
         if guess.len() == heads.len() {
             apply_note_model(&mut heads, &mut stems, &guess, il, &mut overlay);
         }
@@ -2885,7 +2971,8 @@ fn find_rests(
     // Pausen, die nur das Erkennungsmodell sieht (die Formregeln fanden dort nichts): sehr sicher,
     // hinter dem Kopfbereich und nicht auf einem Notenkopf. OMR_DET_RESTS=0 schaltet das ab.
     if std::env::var("OMR_DET_RESTS").as_deref() != Ok("0") {
-        for d in dets.iter().filter(|d| d.class.starts_with("rest_") && d.prob >= 0.8) {
+        let rest_min: f64 = std::env::var("OMR_REST_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.8);
+        for d in dets.iter().filter(|d| d.class.starts_with("rest_") && d.prob as f64 >= rest_min) {
             let k = d.staff;
             if k >= staves.len() || d.x < headers[k].end + 0.5 * il {
                 continue;

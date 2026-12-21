@@ -22,6 +22,7 @@ Läuft auf NVIDIA (CUDA), Apple-GPU (MPS, macOS) oder CPU – siehe device.py.
 Am Ende: Treffer je Klasse auf Stücken, die nicht im Training waren (Gruppe < 10).
 """
 import json
+import os
 import math
 import random
 import sys
@@ -173,13 +174,30 @@ def focal(logit, gt):
 model = Det(K).to(dev)
 ckpt = torch.load(start, map_location="cpu") if start else None
 if ckpt is not None:
-    model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt)
+    sd = ckpt["model"] if "model" in ckpt else ckpt
+    own = model.state_dict()
+    if sd["heat.1.weight"].shape != own["heat.1.weight"].shape:
+        # neue Klassen dazugekommen (z. B. Hals mit Balkenzahl): gleiche Klassen übernehmen, neue
+        # starten wie ihre Grundklasse („stem_b2“ wie „stem“); Lauf beginnt neu (Optimierer, Plan)
+        old = ckpt.get("classes") or []
+        for key in ("heat.1.weight", "heat.1.bias"):
+            nv = own[key].clone()
+            for i, c in enumerate(classes):
+                base = c if c in old else c.split("_b")[0]
+                if base in old:
+                    nv[i] = sd[key][old.index(base)]
+            sd[key] = nv
+        print(f"Klassen erweitert: {len(old)} → {len(classes)}, neuer Lauf ab diesen Gewichten", flush=True)
+        ckpt = {"model": sd}
+    model.load_state_dict(sd)
 print(f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f} Mio. Parameter", flush=True)
 workers = 0 if dev.type == "mps" else min(4, (torch.get_num_threads() or 2))
 dl = torch.utils.data.DataLoader(Strips(train_rows, True), batch_size=16, shuffle=True, num_workers=workers, drop_last=True)
-opt = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=1e-4)
+# DET_LR: höchste Lernrate (zum Nachtrainieren ab fertigen Gewichten kleiner wählen, z. B. 8e-4)
+max_lr = float(os.environ.get("DET_LR", "2e-3"))
+opt = torch.optim.AdamW(model.parameters(), lr=max_lr, weight_decay=1e-4)
 steps = epochs * max(1, len(dl))
-sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=2e-3, total_steps=steps, pct_start=0.1)
+sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=max_lr, total_steps=steps, pct_start=0.1)
 first = 0
 if ckpt is not None and "epoch" in ckpt:
     opt.load_state_dict(ckpt["opt"])

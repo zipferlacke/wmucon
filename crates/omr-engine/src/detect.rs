@@ -252,3 +252,102 @@ mod tests {
         assert_eq!(super::classes(include_str!("../models/det.json")).len(), 55);
     }
 }
+
+/// Keine Aussage über Fähnchen/Balken (alle gleich wahrscheinlich)
+fn return_flags_unknown() -> (usize, f32) {
+    (usize::MAX, 0.25)
+}
+
+/// Antworten wie vom Notenmodell (`crate::notes::NoteGuess`), aber aus den Funden des
+/// Erkennungsmodells abgelesen: Kopfart des Kopfes an der Stelle, Hals daneben (Richtung aus der
+/// Lage), Fähnchen bzw. Balken am Halsende, Punkt rechts daneben. `heads`: Mitte und Linienabstand.
+pub fn note_guesses(dets: &[Det], heads: &[(f64, f64, f64)]) -> Vec<crate::notes::NoteGuess> {
+    let spread = |n: usize, k: usize, p: f32| -> Vec<f32> {
+        if k >= n {
+            return vec![1.0 / n as f32; n];
+        }
+        let rest = (1.0 - p).max(0.0) / (n - 1) as f32;
+        (0..n).map(|i| if i == k { p } else { rest }).collect()
+    };
+    let arr = |v: Vec<f32>| -> [f32; 5] { [v[0], v[1], v[2], v[3], v[4]] };
+    heads
+        .iter()
+        .map(|&(x, y, il)| {
+            // Kopfart: nächster Kopf-Fund an der Stelle; keiner → keine Aussage (alles gleich)
+            let head = dets
+                .iter()
+                .filter(|d| d.class.starts_with("head_") && (d.x - x).abs() < 0.6 * il && (d.y - y).abs() < 0.4 * il)
+                .max_by(|a, b| a.prob.total_cmp(&b.prob));
+            let head_p = match head {
+                Some(d) => {
+                    let k = match d.class {
+                        "head_filled" => 1,
+                        "head_half" => 2,
+                        "head_whole" => 3,
+                        _ => 4,
+                    };
+                    arr(spread(5, k, d.prob))
+                }
+                None => [0.2; 5],
+            };
+            // Hals: rechts neben dem Kopf nach oben oder links nach unten
+            let stem = dets
+                .iter()
+                .filter(|d| d.class == "stem" && d.prob >= 0.4)
+                .filter_map(|d| {
+                    let (top, bot) = (d.y - d.h / 2.0, d.y + d.h / 2.0);
+                    let up = d.x > x && d.x - x < 0.9 * il && (bot - y).abs() < 0.9 * il;
+                    let down = d.x < x && x - d.x < 0.9 * il && (top - y).abs() < 0.9 * il;
+                    (up || down).then_some((d, up))
+                })
+                .max_by(|a, b| a.0.prob.total_cmp(&b.0.prob));
+            let (stem_p, tip) = match stem {
+                Some((d, up)) => {
+                    let mut v = spread(3, if up { 1 } else { 2 }, d.prob);
+                    v.truncate(3);
+                    ([v[0], v[1], v[2]], Some((d.x, if up { d.y - d.h / 2.0 } else { d.y + d.h / 2.0 })))
+                }
+                None => ([0.6, 0.2, 0.2], None),
+            };
+            // Fähnchen am Halsende, sonst Balken über dem Hals zählen
+            let flags_p = match tip {
+                Some((sx, ty)) => {
+                    let flag = dets
+                        .iter()
+                        .filter(|d| d.class.starts_with("flag") && d.prob >= 0.5 && (d.x - sx).abs() < 1.2 * il && (d.y - ty).abs() < 2.5 * il)
+                        .max_by(|a, b| a.prob.total_cmp(&b.prob));
+                    let beams = dets
+                        .iter()
+                        .filter(|d| d.class == "beam" && d.prob >= 0.5 && sx >= d.x - d.w / 2.0 - 0.2 * il && sx <= d.x + d.w / 2.0 + 0.2 * il && (d.y - ty).abs() < d.h / 2.0 + 1.6 * il)
+                        .count();
+                    let (n, p) = match flag {
+                        Some(f) => (
+                            match f.class {
+                                "flag8" => 1,
+                                "flag16" => 2,
+                                _ => 3,
+                            },
+                            f.prob,
+                        ),
+                        // Balken: übereinander liegende Balken fasst das Modell oft zu einem
+                        // Fund zusammen – die Zahl ist daher keine Aussage, nur „Balken ja“
+                        None if beams > 0 => return_flags_unknown(),
+                        None => (0, 0.8),
+                    };
+                    let v = spread(4, n, p);
+                    [v[0], v[1], v[2], v[3]]
+                }
+                None => [0.85, 0.05, 0.05, 0.05],
+            };
+            // Punkte rechts daneben (auf gleicher Höhe bzw. im Zwischenraum darüber)
+            let dots = dets
+                .iter()
+                .filter(|d| d.class == "dot" && d.prob >= 0.5 && d.x - x > 0.5 * il && d.x - x < 2.4 * il && (d.y - y).abs() < 0.6 * il)
+                .count();
+            // kein Punkt gefunden ist keine sichere Aussage (das Modell übersieht kleine Punkte eher)
+            let dv = if dots == 0 { vec![0.45, 0.3, 0.25] } else { spread(3, dots.min(2), 0.8) };
+            crate::notes::NoteGuess { head: head_p, stem: stem_p, flags: flags_p, dots: [dv[0], dv[1], dv[2]] }
+        })
+        .collect()
+}
+
