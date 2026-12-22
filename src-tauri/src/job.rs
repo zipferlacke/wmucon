@@ -227,6 +227,27 @@ pub fn recheck(
     Ok(RecheckResult { report: make_report(&job.pages), added, removed, page, can_undo: !job.undo.is_empty(), can_redo: false })
 }
 
+/// Mehrere Zeichen-Korrekturen auf einmal (z. B. alle Noten eines Rechtecks), ein Schritt zum Zurücknehmen.
+pub fn recheck_many(
+    job: &mut JobInfo,
+    page: usize,
+    items: &[(Region, Hint)],
+    ocr: Option<&omr_engine::ocr::Ocr>,
+    lang: TextLang,
+) -> Result<RecheckResult, String> {
+    let st = job.pages.get(page).ok_or(tr("Seite gibt es nicht", "Page does not exist"))?.clone();
+    let img = image::open(&job.images[page]).map_err(|e| e.to_string())?.to_luma8();
+    let (new_state, added, removed) = session::recheck_many(&st, img, items, ocr, lang);
+    let old = std::mem::replace(&mut job.pages[page], new_state);
+    job.undo.push((page, old));
+    if job.undo.len() > HISTORY {
+        job.undo.remove(0);
+    }
+    job.redo.clear();
+    write_musicxml(job);
+    Ok(RecheckResult { report: make_report(&job.pages), added, removed, page, can_undo: !job.undo.is_empty(), can_redo: false })
+}
+
 /// Letzte Korrektur zurücknehmen (`redo = false`) bzw. wiederholen (`redo = true`).
 /// `None`, wenn es nichts zurückzunehmen bzw. zu wiederholen gibt.
 pub fn undo_redo(job: &mut JobInfo, redo: bool) -> Option<RecheckResult> {

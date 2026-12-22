@@ -192,6 +192,32 @@ impl Session {
         serde_json::to_string(&r).map_err(js_err)
     }
 
+    /// Mehrere Korrekturen auf einmal: `items` = JSON [[{x,y,w,h}, "hint"], …].
+    #[wasm_bindgen(js_name = recheckMany)]
+    pub fn recheck_many(&mut self, page: usize, items: &str) -> Result<String, JsError> {
+        let st = self.pages.get(page).and_then(|p| p.clone()).ok_or_else(|| js_err("Seite gibt es nicht"))?;
+        let img = self.images[page].clone().ok_or_else(|| js_err("Seitenbild fehlt"))?;
+        let items: Vec<(Region, Hint)> = serde_json::from_str(items).map_err(js_err)?;
+        let (new_state, added, removed) = session::recheck_many(&st, img, &items, self.ocr.as_ref(), self.lang);
+        if let Some(old) = self.pages[page].replace(new_state) {
+            self.undo.push((page, old));
+            if self.undo.len() > 50 {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        let r = RecheckJson { report: session::make_report(&self.done()), added, removed, page, can_undo: !self.undo.is_empty(), can_redo: false };
+        serde_json::to_string(&r).map_err(js_err)
+    }
+
+    /// Noten im Rechteck – JSON-Liste {x, y, value, dot, prob, il}.
+    #[wasm_bindgen(js_name = regionNotes)]
+    pub fn region_notes(&self, page: usize, x: f64, y: f64, w: f64, h: f64) -> Result<String, JsError> {
+        let st = self.pages.get(page).and_then(|p| p.as_ref()).ok_or_else(|| js_err("Seite gibt es nicht"))?;
+        let img = self.images[page].as_ref().ok_or_else(|| js_err("Seitenbild fehlt"))?;
+        serde_json::to_string(&session::region_notes(st, img, Region { x, y, w, h })).map_err(js_err)
+    }
+
     /// „Was ist in diesem Rechteck?“ – JSON-Liste [Klasse, Wahrscheinlichkeit].
     #[wasm_bindgen(js_name = classifyRegion)]
     pub fn classify_region(&self, page: usize, x: f64, y: f64, w: f64, h: f64) -> Result<String, JsError> {

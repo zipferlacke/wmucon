@@ -210,6 +210,8 @@ export async function invoke(cmd, args) {
     }
     case 'undo_redo': return null;
     case 'classify_region': return [['sharp', 0.91], ['natural', 0.06]];
+    case 'region_notes': return [];
+    case 'recheck_regions': await sleep(250); return { report: current.report, added: args.items.length, removed: 0 };
     case 'cancel_analysis': return null;
     case 'open_job_folder': throw new Error('In der Browser-Vorschau nicht verfügbar.');
     case 'open_in_musescore': throw new Error('In der Browser-Vorschau nicht verfügbar.');

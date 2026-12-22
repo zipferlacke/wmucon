@@ -200,8 +200,13 @@ fn accidental_from_blob(dets: &[crate::detect::Det], staves: &[Staff], heads: &m
     if std::env::var("OMR_ACC").is_ok() {
         eprintln!("Fleck → Vorzeichen {x:.0},{y:.0} {w:.0}x{h:.0}: {acc:?} {p:.2}");
     }
-    let Some(hd) = heads.iter_mut().filter(|hd| near(hd)).min_by(|a, b| (a.x - cx).total_cmp(&(b.x - cx))) else { return false };
+    let by = if acc == Acc::Flat { y + 0.72 * h } else { cy };
+    let fit = |hd: &Head| (hd.x - cx) + 1.5 * (hd.y - by).abs();
+    let Some(hd) = heads.iter_mut().filter(|hd| near(hd)).min_by(|a, b| fit(a).total_cmp(&fit(b))) else { return false };
     hd.acc = Some(acc);
+    if std::env::var("OMR_ACC").is_ok() {
+        eprintln!("Vorzeichen Fleck {acc:?} → Kopf {:.0},{:.0}", hd.x, hd.y);
+    }
     let shape = match acc {
         Acc::Sharp => "SHARP",
         Acc::Flat => "FLAT",
@@ -280,8 +285,8 @@ pub fn detect_with(
             eprintln!("Modell: {} {:.2} bei {:.0},{:.0} ({:.0}×{:.0}) Zeile {}", d.class, d.prob, d.x, d.y, d.w, d.h, d.staff);
         }
     }
-    // Köpfe direkt vom Erkennungsmodell (OMR_DETHEADS=1, Versuch)
-    let det_heads_mode = !dets.is_empty() && std::env::var("OMR_DETHEADS").as_deref() == Ok("1");
+    // Köpfe direkt vom Erkennungsmodell, die Formsuche ergänzt nur (OMR_DETHEADS=0: wie früher)
+    let det_heads_mode = !dets.is_empty() && std::env::var("OMR_DETHEADS").as_deref() != Ok("0");
 
     // Zone jeder Notenzeile (bis zur Mitte zur Nachbarzeile, max. 6 Linienabstände)
     let zones: Vec<(f64, f64)> = (0..staves.len())
@@ -661,9 +666,13 @@ pub fn detect_with(
             if dh.iter().any(|u| u.staff == k && u.steps == sp && (u.x - d.x).abs() < 0.8 * il) {
                 continue;
             }
+            // waagrechte Lage von der Formsuche, wenn sie den Kopf auch hat (genauer am Hals; der
+            // Kasten des Modells ist bei verschwommenen Fotos oft zu breit)
+            let form = heads.iter().filter(|h| h.staff == k && (h.x - d.x).abs() < 0.8 * il && (h.y - d.y).abs() < 0.6 * il).min_by(|a, b| (a.x - d.x).abs().total_cmp(&(b.x - d.x).abs()));
+            let (hx, ow) = form.map_or((d.x, 1.3 * il), |h| (h.x, h.outer_w.max(1.1 * il)));
             dh.push(Head {
-                outer_w: 1.3 * il,
-                x: d.x,
+                outer_w: ow,
+                x: hx,
                 y: fy,
                 filled,
                 staff: k,
@@ -952,11 +961,24 @@ pub fn detect_with(
         if matches!(last, Some((_, Hint::Erase))) {
             keep[i] = false;
         }
-        // hohler „Kopf“ am Hals einer gefüllten Note: Lücke zwischen zwei Fähnchen/Balken
+        // hohler „Kopf“ am Hals einer gefüllten Note: Lücke zwischen zwei Fähnchen/Balken – außer das
+        // Erkennungsmodell sieht ihn sicher und der „gefüllte“ ist innen hell (Akkord aus halben Noten,
+        // s. u.)
         if !h.filled {
             if let Some(si) = h.stem {
-                if stems[si].heads.iter().any(|&j| heads[j].filled) {
+                if stems[si].heads.iter().any(|&j| heads[j].filled) && !(h.conf >= 0.85 && hollow_chord(bin, &clean, &heads, &stems[si], il)) {
                     keep[i] = false;
+                }
+            }
+        }
+    }
+    // Akkord mit hohen und „gefüllten“ Köpfen, die innen hell sind: alle hohl
+    for si in 0..stems.len() {
+        let hs = stems[si].heads.clone();
+        if hs.iter().any(|&j| !heads[j].filled && keep[j] && heads[j].conf >= 0.85) && hollow_chord(bin, &clean, &heads, &stems[si], il) {
+            for j in hs {
+                if heads[j].conf < 1.0 && heads[j].forced.is_none() {
+                    heads[j].filled = false;
                 }
             }
         }
@@ -1368,10 +1390,11 @@ pub fn detect_with(
             h.dot_maybe = true;
         }
     }
-    // Vorzeichen links neben Köpfen
+    // Vorzeichen links neben Köpfen (ein hohes Zeichen kann zu zwei Köpfen gehören: ♯♯ eng untereinander)
     for i in 0..heads.len() {
         let h = heads[i].clone();
-        if let Some((acc, bb, conf)) = accidental_left_of(&clean, &blab, &bcomps, h.x, h.y, il) {
+        let Some((acc, bb, conf)) = accidental_left_of(&clean, &blab, &bcomps, h.x, h.y, il) else { continue };
+        {
             heads[i].acc = Some(acc);
             let shape = match acc {
                 Acc::Sharp => "SHARP",
@@ -1725,10 +1748,16 @@ pub fn detect_with(
                         "double_sharp" => Acc::DoubleSharp,
                         _ => Acc::DoubleFlat,
                     };
+                    // zwei Köpfe übereinander (zwei Stimmen): der auf Höhe des Zeichens (beim ♭ des Bauchs)
+                    let by = if matches!(acc, Acc::Flat | Acc::DoubleFlat) { y0 + 0.72 * h } else { cy };
+                    let fit = |hd: &Head| (hd.x - cx) + 1.5 * (hd.y - by).abs();
+                    // (zwei Zeichen untereinander für zwei Köpfe: zuerst einer ohne Vorzeichen)
+                    let near = |hd: &Head| hd.staff == k && hd.x - cx > 0.5 * il && hd.x - cx < 3.2 * il && (hd.y - cy).abs() < 1.0 * il;
+                    let free = heads.iter().any(|hd| near(hd) && hd.acc.is_none());
                     if let Some(hd) = heads
                         .iter_mut()
-                        .filter(|hd| hd.staff == k && hd.x - cx > 0.5 * il && hd.x - cx < 3.2 * il && (hd.y - cy).abs() < 1.0 * il)
-                        .min_by(|a, b| (a.x - cx).total_cmp(&(b.x - cx)))
+                        .filter(|hd| near(hd) && (!free || hd.acc.is_none()))
+                        .min_by(|a, b| fit(a).total_cmp(&fit(b)))
                     {
                         if hd.acc.is_none() {
                             hd.acc = Some(acc);
@@ -1815,7 +1844,7 @@ pub fn detect_with(
         if let Some(hd) = heads
             .iter_mut()
             .filter(|hd| hd.staff == k && hd.acc.is_none() && hd.x - d.x > 0.4 * sil && hd.x - d.x < 3.0 * sil && (hd.y - d.y).abs() < 1.2 * sil)
-            .min_by(|a, b| (a.x - d.x).total_cmp(&(b.x - d.x)))
+            .min_by(|a, b| acc_fit(d, a).total_cmp(&acc_fit(d, b)))
         {
             hd.acc = Some(acc);
             overlay.push(sym("alter", shape, "accidentals", bx, by, d.w, d.h, d.prob as f64, k));
@@ -1836,7 +1865,7 @@ pub fn detect_with(
         if let Some(hd) = heads
             .iter_mut()
             .filter(|hd| hd.staff == k && hd.conf < 1.0 && hd.forced.is_none() && hd.acc.is_some_and(|a| a != acc) && hd.x - d.x > 0.4 * sil && hd.x - d.x < 3.0 * sil && (hd.y - d.y).abs() < 1.0 * sil)
-            .min_by(|a, b| (a.x - d.x).total_cmp(&(b.x - d.x)))
+            .min_by(|a, b| acc_fit(d, a).total_cmp(&acc_fit(d, b)))
         {
             hd.acc = Some(acc);
         }
@@ -1852,21 +1881,12 @@ pub fn detect_with(
         }
         // Vorzeichen der Bezifferung (alte Choralbücher): ♮/♯/♭ genau über oder unter einer Note,
         // nicht links davon – gehört nicht zur Tonhöhe, ist aber kein Fehler
-        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
         // (klein, schmal und hoch; das Zeichenmodell kennt die kleine Schrift kaum, daher genügt
         // eine schwache Vermutung oder die Form)
         let acc_guess = g.filter(|g| g.prob >= 0.12 && matches!(g.class, "sharp" | "flat" | "natural")).map(|g| g.class);
-        let acc_shape = classify_acc(&clean, x, y, x + w, y + h, il).map(|a| match a {
-            Acc::Sharp | Acc::DoubleSharp => "sharp",
-            Acc::Flat | Acc::DoubleFlat => "flat",
-            Acc::Natural => "natural",
-        });
-        if let Some(cls) = acc_guess.or(acc_shape) {
-            let small = h >= 1.0 * il && h <= 2.5 * il && w >= 0.3 * il && w <= 1.4 * il;
-            if small && heads.iter().any(|hd| (hd.x - cx).abs() < 0.9 * il && (hd.y - cy).abs() > 0.9 * il && (hd.y - cy).abs() < 3.5 * il) {
-                overlay.push(sym("figure", &format!("FIGURE_{}", cls.to_uppercase()), "accidentals", x, y, w, h, 0.6, k));
-                continue;
-            }
+        if let Some(cls) = figure_like(&clean, &heads, (x, y, w, h), k, acc_guess, il) {
+            overlay.push(sym("figure", &format!("FIGURE_{}", cls.to_uppercase()), "accidentals", x, y, w, h, 0.6, k));
+            continue;
         }
         if std::env::var("OMR_UNKNOWN").is_ok() {
             eprintln!("Unbekannt {x:.0},{y:.0} {w:.0}x{h:.0} Zeile {k} Vermutung {:?}", g.map(|g| (g.class, g.prob)));
@@ -2035,6 +2055,10 @@ pub fn detect_with(
             if dot_like(x, y, w, h, k, &mut heads) {
                 continue;
             }
+            // Striche einer Doppelganzen (‖▭‖), deren Kopf schon erkannt ist
+            if heads.iter().any(|hd| hd.breve && hd.staff == k && (hd.x - cx).abs() < 1.3 * il && (hd.y - cy).abs() < 1.2 * il) {
+                continue;
+            }
             // dünner senkrechter Rest neben einem Kopf: Hals der zweiten Stimme (die Note ist erkannt)
             if w <= 0.45 * il && h >= 1.2 * il && heads.iter().any(|hd| hd.staff == k && ((hd.x - 0.6 * il - x).abs() < 0.5 * il || (hd.x + 0.6 * il - x).abs() < 0.5 * il) && hd.y >= y - 1.0 * il && hd.y <= y + h + 1.0 * il) {
                 continue;
@@ -2049,6 +2073,10 @@ pub fn detect_with(
             }
             if let Some((kind, shape, cat, p)) = explain_blob(&dets, &staves[k], (x, y, w, h), il) {
                 overlay.push(sym(kind, &shape, cat, x, y, w, h, p, k));
+                continue;
+            }
+            if let Some(cls) = figure_like(&clean, &heads, (x, y, w, h), k, None, il) {
+                overlay.push(sym("figure", &format!("FIGURE_{}", cls.to_uppercase()), "accidentals", x, y, w, h, 0.6, k));
                 continue;
             }
             if std::env::var("OMR_UNKNOWN").is_ok() {
@@ -2172,6 +2200,39 @@ fn find_brackets(comps: &[Comp], lab: &[u32], lw: usize, staves: &[Staff], il: f
         }
     }
     out
+}
+
+/// Vorzeichen der Bezifferung (alte Choralbücher): kleines ♮/♯/♭ über oder unter einer Note, nicht
+/// links davon – gehört nicht zur Tonhöhe, ist aber kein Fehler. `guess`: schwache Vermutung eines
+/// Modells (die kleine Schrift kennt es kaum), sonst entscheidet die Form.
+fn figure_like(clean: &Binary, heads: &[Head], (x, y, w, h): (f64, f64, f64, f64), k: usize, guess: Option<&'static str>, il: f64) -> Option<&'static str> {
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let small = h >= 1.0 * il && h <= 2.5 * il && w >= 0.3 * il && w <= 1.4 * il;
+    if !small || !heads.iter().any(|hd| hd.staff == k && (hd.x - cx).abs() < 1.3 * il && (hd.y - cy).abs() > 0.9 * il && (hd.y - cy).abs() < 3.5 * il) {
+        return None;
+    }
+    guess.or_else(|| {
+        classify_acc(clean, x, y, x + w, y + h, il).map(|a| match a {
+            Acc::Sharp | Acc::DoubleSharp => "sharp",
+            Acc::Flat | Acc::DoubleFlat => "flat",
+            Acc::Natural => "natural",
+        })
+    })
+}
+
+/// Sind die gefüllten Köpfe am Hals innen eher hell (Schwärzung innen unter 0,6)? Dann ist es ein
+/// Akkord aus hohlen Köpfen, den das Erkennungsmodell teils als gefüllt gelesen hat.
+fn hollow_chord(bin: &Binary, clean: &Binary, heads: &[Head], st: &Stem, il: f64) -> bool {
+    let filled: Vec<&Head> = st.heads.iter().map(|&j| &heads[j]).filter(|h| h.filled).collect();
+    !filled.is_empty() && filled.iter().all(|h| ring_score(bin, clean, h.x, h.y, il).1 < 0.6)
+}
+
+/// Wie gut passt ein Kopf rechts neben einem Vorzeichen des Erkennungsmodells? Kleiner ist besser:
+/// Abstand nach rechts und Höhe (beim ♭ sitzt der Kopf auf Höhe des Bauchs, unter der Kastenmitte),
+/// damit bei zwei Stimmen übereinander der richtige Kopf das Zeichen bekommt.
+fn acc_fit(d: &crate::detect::Det, hd: &Head) -> f64 {
+    let y = if matches!(d.class, "flat" | "double_flat") { d.y + 0.22 * d.h } else { d.y };
+    (hd.x - d.x) + 1.5 * (hd.y - y).abs()
 }
 
 /// Tonhöhe nach dem Erkennungsmodell: liegt dessen Kopf um eine Stufe neben dem gefundenen (alte
@@ -2888,6 +2949,15 @@ fn explain_blob(dets: &[crate::detect::Det], st: &Staff, (x, y, w, h): (f64, f64
     }
     if w <= 0.5 * il && h >= 0.5 * il && h <= 1.9 * il && y >= top - 1.9 * il && y + h <= top + 0.9 * il && y + h >= top - 0.45 * il {
         return Some(("line-end", "LINE_END_TICK".into(), "barlines", 0.7));
+    }
+    // Rest der Systemklammer links vor den Notenlinien
+    if cx < st.left + 0.3 * il && w <= 0.8 * il {
+        return Some(("bracket", "BRACKET".into(), "barlines", 0.7));
+    }
+    // Stück eines Balkens, Taktstrichs oder einer Doppelganzen, die das Modell sieht und die schon erkannt sind
+    if let Some(d) = dets.iter().filter(|d| d.prob >= 0.6 && matches!(d.class, "beam" | "barline" | "head_breve") && d.contains(cx, cy, 0.15 * il)).max_by(|a, b| a.prob.total_cmp(&b.prob)) {
+        let cat = if d.class == "barline" { "barlines" } else { "stems" };
+        return Some(("part", d.class.to_uppercase(), cat, d.prob as f64));
     }
     let d = dets
         .iter()
