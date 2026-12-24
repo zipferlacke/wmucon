@@ -120,6 +120,8 @@ pub struct NoteView {
     pub bad: bool,
     /// vom Nutzer festgelegt
     pub fixed: bool,
+    /// Vorschlagsnote (klein, zählt nicht im Takt)
+    pub grace: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -135,6 +137,8 @@ pub struct StaffView {
     pub group: Option<(usize, usize, &'static str)>,
     /// Schlüsselwechsel mitten in der Zeile: (x, Schlüssel)
     pub clef_changes: Vec<(f64, &'static str)>,
+    /// Tonartwechsel in der Zeile (x, neue Tonart)
+    pub key_changes: Vec<(f64, i32)>,
 }
 
 /// „Bitte prüfen“: unvollständiger/überfüllter Takt, unbekanntes Zeichen oder automatisch ergänzt.

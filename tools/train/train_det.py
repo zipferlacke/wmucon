@@ -97,6 +97,87 @@ def targets(boxes, w):
     return heat, size, off, mask
 
 
+ID = {c: i for i, c in enumerate(classes)}
+
+
+def add_graces(crop, boxes):
+    """Vorschlagsnoten einzeichnen (in echten Daten selten): kleiner Kopf mit Hals und Fähnchen, oft
+    durchgestrichen, oder zwei bis drei mit Balken – links vor vorhandenen Noten, wo Platz ist."""
+    heads = [b for b in boxes if classes[b[0]] in ("head_filled", "head_half") and 34 < (b[2] + b[4]) / 2 < 94]
+    if not heads:
+        return crop, boxes
+    boxes = list(boxes)
+    ink = int(np.percentile(crop, 1))
+    for h in random.sample(heads, min(len(heads), random.randint(1, 4))):
+        hx, hy = (h[1] + h[3]) / 2, (h[2] + h[4]) / 2
+        n = random.choice([1, 1, 1, 1, 2, 2, 3])
+        s = random.uniform(0.55, 0.75)
+        hw, hh, step = 10.8 * s, 8.4 * s, random.uniform(8.5, 11.5)
+        x1 = hx - random.uniform(12, 20)
+        xs = [x1 - (n - 1 - i) * step for i in range(n)]
+        # Kopfhöhen auf Linie oder Zwischenraum (Raster 4 px um die Mittellinie)
+        y0 = 64 + 4 * round((hy - 64) / 4) + 4 * random.randint(-3, 3)
+        ys = [y0 + 4 * random.randint(-1, 1) for _ in xs]
+        up = random.random() < 0.85
+        ln = random.uniform(16, 22)
+        tip = min(ys) - ln if up else max(ys) + ln
+        a, b = (tip - 2, max(ys) + hh) if up else (min(ys) - hh, tip + 2)
+        l, r = xs[0] - hw / 2 - 3, xs[-1] + hw / 2 + (7 if n == 1 and up else 2)
+        if l < 2 or r > crop.shape[1] - 2 or a < 2 or b > H - 2:
+            continue
+        # Platz? Keine anderen Zeichen und (außer den Notenlinien) kaum Tinte
+        if any(q[1] < r and q[3] > l and q[2] < b and q[4] > a for q in boxes):
+            continue
+        area = crop[int(a):int(b), int(l):int(r)]
+        rows = [y for y in range(area.shape[0]) if min(abs(int(a) + y + 0.5 - (64 + 8 * j)) for j in range(-2, 3)) > 1.6]
+        if not rows or (area[rows] < 128).mean() > 0.03:
+            continue
+        S = 8
+        c0, c1 = max(0, int(l) - 4), min(crop.shape[1], int(r) + 5)
+        m = np.zeros((H * S, (c1 - c0) * S), np.uint8)
+        P = lambda x, y: (int(round((x - c0) * S)), int(round(y * S)))
+        th = random.uniform(0.8, 1.3)
+        new = []
+        side = hw / 2 - th / 2
+        for x, y in zip(xs, ys):
+            cv2.ellipse(m, (P(x, y), (hw * S * 1.03, hh * S * 0.86), -random.uniform(18, 28)), 255, -1)
+            for yl in [v for v in range(40, 0, -8) if v >= y - 2] + [v for v in range(88, 128, 8) if v <= y + 2]:  # Hilfslinien
+                cv2.line(m, P(x - hw * 0.75, yl), P(x + hw * 0.75, yl), 255, max(1, int(0.8 * S)))
+            new.append([ID["head_filled"], x - hw / 2, y - hh / 2, x + hw / 2, y + hh / 2])
+            sx = x + side if up else x - side
+            cv2.line(m, P(sx, y), P(sx, tip), 255, max(1, int(th * S)))
+            new.append([ID["stem"], sx, min(tip, y), sx, max(tip, y)])
+        d = 1 if up else -1
+        sx = xs[0] + side if up else xs[0] - side
+        if n == 1:
+            nf = random.choice([1, 1, 1, 2])
+            for f in range(nf):
+                t = tip + d * f * 4
+                pts = np.array([P(sx, t), P(sx + 1.5, t + d * 4), P(sx + 5.2, t + d * 8), P(sx + 4.2, t + d * 13), P(sx + 4.4, t + d * 8.5), P(sx, t + d * 5)])
+                cv2.fillPoly(m, [pts], 255)
+            new.append([ID["flag8" if nf == 1 else "flag16"], sx, min(tip, tip + d * 13), sx + 5.2, max(tip, tip + d * 13)])
+            if random.random() < 0.5:
+                my = tip + d * random.uniform(5, 8)
+                cv2.line(m, P(sx - 4, my + 4), P(sx + 6, my - 4), 255, max(1, int(0.8 * S)))
+        else:
+            ex = xs[-1] + side if up else xs[-1] - side
+            nb = random.choice([1, 2, 2])
+            for f in range(nb):
+                y = tip + d * (1.2 + f * 3.6)
+                cv2.line(m, P(sx, y), P(ex, y), 255, int(2.3 * S))
+                new.append([ID["beam"], sx, y - 1.2, ex, y + 1.2])
+            for q in new:
+                if q[0] == ID["stem"]:
+                    q[0] = ID[f"stem_b{nb}"]
+        # beim Verkleinern gemittelt, leicht weichgezeichnet wie der Scan
+        k = cv2.resize(m, (c1 - c0, H), interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+        k = cv2.GaussianBlur(k, (0, 0), random.uniform(0.35, 0.7))
+        crop = crop.copy()
+        crop[:, c0:c1] = np.minimum(crop[:, c0:c1], (255 - k * (255 - ink)).astype(np.uint8))
+        boxes += new
+    return crop, boxes
+
+
 class Strips(torch.utils.data.Dataset):
     def __init__(self, rows, train):
         self.rows, self.train = rows, train
@@ -114,6 +195,8 @@ class Strips(torch.utils.data.Dataset):
         part = img[:, x0 : x0 + TILE]
         crop[:, : part.shape[1]] = part
         boxes = [(k, a - x0, b, c - x0, d) for k, a, b, c, d in r["boxes"] if 0 <= (a + c) / 2 - x0 < part.shape[1]]
+        if self.train and random.random() < 0.35:
+            crop, boxes = add_graces(crop, boxes)
         x = crop.astype(np.float32) / 255.0
         if self.train:
             # Helligkeit/Kontrast leicht verändern

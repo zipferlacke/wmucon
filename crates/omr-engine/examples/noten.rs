@@ -1,4 +1,4 @@
-//! Erkannte Noten vieler Bilder als JSON-Zeilen (für den Vergleich mit echten Scans, tools/train/olimpic.py):
+//! Erkannte Noten vieler Bilder als JSON-Zeilen (für tools/train/echte_scans.py):
 //!   cargo run --release --example noten -- bild1 bild2 …
 use omr_engine::{input::load, page::analyze_page, session};
 

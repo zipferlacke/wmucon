@@ -26,14 +26,20 @@
           <li>New: triplets are recognised and exported as triplets.</li>
           <li>New: when the clef changes in the middle of a line, the notes after it are read correctly and the new clef is shown.</li>
           <li>New: recognising a page is much faster. After adding or removing a staff the texts are not read again.</li>
+          <li>New: grace notes are recognised as such, shown small and no longer count towards the measure.</li>
+          <li>New: key changes in the middle of a line are recognised, shown and exported.</li>
           <li>Bug fix: notes printed above each other are placed at the same time instead of one after the other; a second voice starts at the right place in the measure.</li>
+          <li>Bug fix: single eighths and sixteenths with flags are less often read as quarters on scans.</li>
           <li>Bug fix: key signatures, accidentals and barlines are recognised correctly more often on scans, and pale or broken staff lines are found.</li>
           <li>Bug fix: staves that belong together but have separately printed barlines count as one system again.</li>
           <li xml:lang="de">Neu: Scans und Fotos von gedruckten Noten werden viel zuverlässiger erkannt. Die Modelle wurden mit echten Scans alter Drucke nachtrainiert; dort stimmen jetzt etwa doppelt so viele Notenwerte und mehr als doppelt so viele Einsätze wie bisher.</li>
           <li xml:lang="de">Neu: Triolen werden erkannt und als solche ausgegeben.</li>
           <li xml:lang="de">Neu: Wechselt der Schlüssel mitten in der Zeile, werden die Noten danach richtig gelesen und der neue Schlüssel wird angezeigt.</li>
           <li xml:lang="de">Neu: Die Erkennung einer Seite ist deutlich schneller. Nach dem Ergänzen oder Entfernen einer Notenzeile werden die Texte nicht noch einmal gelesen.</li>
+          <li xml:lang="de">Neu: Vorschlagsnoten werden als solche erkannt, klein dargestellt und zählen nicht mehr im Takt.</li>
+          <li xml:lang="de">Neu: Tonartwechsel mitten in der Zeile werden erkannt, angezeigt und ausgegeben.</li>
           <li xml:lang="de">Bugfix: Töne, die untereinander stehen, werden gleichzeitig gesetzt statt nacheinander; eine zweite Stimme beginnt an der richtigen Stelle im Takt.</li>
+          <li xml:lang="de">Bugfix: Einzelne Achtel und Sechzehntel mit Fähnchen werden auf Scans seltener als Viertel gelesen.</li>
           <li xml:lang="de">Bugfix: Tonarten, Vorzeichen und Taktstriche werden auf Scans öfter richtig erkannt, und blasse oder unterbrochene Notenlinien werden gefunden.</li>
           <li xml:lang="de">Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System.</li>
         </ul>

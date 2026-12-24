@@ -232,11 +232,20 @@ def label(cands, meas, x0, x1, stat):
     got = [(n, c) for _, r in m.values() for n, c in r if c]
     total = sum(map(len, cols))
     stat["noten"] += total
-    if len(got) < 0.75 * total or len(got) < total - 3:
+    # Vorschlagsnoten übersieht das Modell oft: sie zählen hier nicht, ihre Stelle bleibt ohne Gewicht
+    ng = sum(1 for c in cols for n in c if n["grace"])
+    if sum(1 for n, _ in got if not n["grace"]) < max(0.75 * (total - ng), total - ng - 3):
         return None
     lost = [n for i, c in enumerate(cols) for n in c if not any(n is g for g, _ in got)]
-    out, xs = [], []
+    out, xs, holes = [], [], []
     for n in lost:
+        if n["grace"]:
+            stat["vorschlag fehlt"] += 1
+            after = [c[2] for z, c in got if z["on"] > n["on"]]
+            if not after:
+                return None
+            holes.append((min(after) - 34, min(after) - 5.5))
+            continue
         # verpasster Kopf eines Akkords: Ort aus den Nachbarn der Spalte
         mates = [c for i, c0 in enumerate(cols) if any(n is z for z in c0) and i in m for z, c in m[i][1] if c and "pos" in z]
         if "pos" in n and mates and abs(n["pos"]) <= 14:
@@ -262,6 +271,7 @@ def label(cands, meas, x0, x1, stat):
         stat["klasse geändert"] += c[0] != cls
         stat["köpfe/pausen"] += 1
         stat["unsicher"] += c[1] < 0.3
+        stat["vorschlag"] += n["grace"]
         out.append([cls, *c[2:]])
         xs.append(c[2])
         if n.get("acc"):
@@ -338,9 +348,9 @@ def label(cands, meas, x0, x1, stat):
     # Antworten je Kopf fürs Notenmodell (notes_crops.py): x, y, Kopf, Hals, Fähnchen/Balken, Punkte
     notes = [[round(c[2], 1), round(c[3], 1), HEADS.index(HEAD.get(n["type"], "head_filled")) + 1,
               {"up": 1, "down": 2}.get(n["stem"], 0) if n["type"] not in ("whole", "breve") else 0,
-              min(TAIL.get(n["type"], 0), 3), min(n["dots"], 2)] for n, c in got if "pos" in n and (n["stem"] or n["type"] in ("whole", "breve"))]
+              min(TAIL.get(n["type"], 0), 3), min(n["dots"], 2)] for n, c in got if "pos" in n and not n["grace"] and (n["stem"] or n["type"] in ("whole", "breve"))]
     notes += [[round(o[1], 1), round(o[2], 1), 0, 0, 0, 0] for o in out if o[0].startswith(("rest", "flat", "sharp", "natural", "dot", "dyn", "flag"))]
-    return out, notes
+    return out, notes, holes
 
 
 def main():
@@ -368,7 +378,7 @@ def main():
                 if img is None:
                     continue
                 cands = candidates(models, img)
-                boxes, ok, notes = [], [], []
+                boxes, ok, notes, holes = [], [], [], []
                 for i, j in pr:
                     if j not in ms or i >= len(C):
                         continue
@@ -381,6 +391,7 @@ def main():
                     ok.append((x0, x1))
                     boxes += lab[0]
                     notes += lab[1]
+                    holes += lab[2]
                 if not ok:
                     continue
                 # Lücken ohne gesicherten Takt
@@ -391,6 +402,7 @@ def main():
                     at = max(at, b)
                 if img.shape[1] - at > 6:
                     skip.append([round(at, 1), img.shape[1]])
+                skip += [[round(a, 1), round(b, 1)] for a, b in holes]
                 shutil.copy(st / s["img"], ziel / "streifen" / s["img"])
                 rows += 1
                 b = [[ID[c], round(x - w / 2, 1), round(y - h / 2, 1), round(x + w / 2, 1), round(y + h / 2, 1)] for c, x, y, w, h in boxes]

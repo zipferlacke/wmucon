@@ -32,7 +32,8 @@ export function valueName(n) {
   const name = t(`${n.rest ? 'rest' : 'value'}.${n.base}`);
   const dotted = n.dots === 1 ? t('value.dotted') : n.dots === 2 ? t('value.doubleDotted') : '';
   const s = `${dotted}${name}`;
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  const full = s.charAt(0).toUpperCase() + s.slice(1);
+  return n.grace ? `${t('value.grace')} (${full})` : full;
 }
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -124,6 +125,18 @@ export function resultContent(page) {
       glyph(ch, x - 0.9 * g.il, g.bottom - line * g.half, 0.75 * g.il, 'r-clef');
     }
     const off = { treble: 0, bass: -2, alto: -1 }[inf.clef] ?? 0;
+    // Tonartwechsel in der Zeile: Auflösungszeichen für die alte, dann die neue Tonart
+    let oldKey = inf.key;
+    for (const [x, key] of inf.keyChanges ?? []) {
+      const g = geo(k, x);
+      const clefAt = (inf.clefChanges ?? []).filter((c) => c[0] < x + 2 * g.il).pop()?.[1] ?? inf.clef;
+      const o = { treble: 0, bass: -2, alto: -1 }[clefAt] ?? 0;
+      const places = (n) => (n > 0 ? [8, 5, 9, 6, 3, 7, 4] : [4, 7, 3, 6, 2, 5, 1]).slice(0, Math.abs(n));
+      const keep = oldKey * key > 0 ? Math.min(Math.abs(oldKey), Math.abs(key)) : 0;
+      const signs = [...places(oldKey).slice(keep).map((s) => [G.natural, s]), ...places(key).map((s) => [key > 0 ? G.sharp : G.flat, s])];
+      signs.forEach(([ch, s], i) => glyph(ch, x + g.il * (0.6 + i * 0.9), g.bottom - (s + o) * g.half, g.il));
+      oldKey = key;
+    }
     const order = inf.key > 0 ? [8, 5, 9, 6, 3, 7, 4] : [4, 7, 3, 6, 2, 5, 1];
     for (let i = 0; i < Math.abs(inf.key); i++) {
       glyph(inf.key > 0 ? G.sharp : G.flat, cx + il * (3.2 + i * 1.0), g0.bottom - (order[i] + off) * g0.half, il);
@@ -183,6 +196,7 @@ export function resultContent(page) {
   {
     const byVoice = new Map();
     notes.forEach((n, i) => {
+      if (n.grace) return;
       const key = `${n.staff}:${n.measure}:${n.voice}`;
       if (!byVoice.has(key)) byVoice.set(key, []);
       byVoice.get(key).push(i);
@@ -258,7 +272,8 @@ export function resultContent(page) {
   // Noten und Pausen
   out.push('<g class="r-notes">');
   notes.forEach((n, i) => {
-    const { bottom, half, il } = geo(n.staff, n.x);
+    const { bottom, half, il: full } = geo(n.staff, n.x);
+    const il = n.grace ? full * 0.62 : full; // Vorschlagsnoten klein
     const cls = n.bad ? 'is-bad' : '';
     out.push(`<g class="r-note ${cls}" data-n="${i}">`);
     if (n.rest) {

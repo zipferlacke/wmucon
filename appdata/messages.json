@@ -14,7 +14,10 @@
                 "Neu: Triolen werden erkannt und als solche ausgegeben.",
                 "Neu: Wechselt der Schlüssel mitten in der Zeile, werden die Noten danach richtig gelesen und der neue Schlüssel wird angezeigt.",
                 "Neu: Die Erkennung einer Seite ist deutlich schneller. Nach dem Ergänzen oder Entfernen einer Notenzeile werden die Texte nicht noch einmal gelesen.",
+                "Neu: Vorschlagsnoten werden als solche erkannt, klein dargestellt und zählen nicht mehr im Takt.",
+                "Neu: Tonartwechsel mitten in der Zeile werden erkannt, angezeigt und ausgegeben.",
                 "Bugfix: Töne, die untereinander stehen, werden gleichzeitig gesetzt statt nacheinander; eine zweite Stimme beginnt an der richtigen Stelle im Takt.",
+                "Bugfix: Einzelne Achtel und Sechzehntel mit Fähnchen werden auf Scans seltener als Viertel gelesen.",
                 "Bugfix: Tonarten, Vorzeichen und Taktstriche werden auf Scans öfter richtig erkannt, und blasse oder unterbrochene Notenlinien werden gefunden.",
                 "Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System."
             ]

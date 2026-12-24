@@ -68,7 +68,7 @@ def truth(xml):
 
 
 def found(r):
-    notes = [n for n in (r["notes"] or []) if not n["rest"]]
+    notes = [n for n in (r["notes"] or []) if not n["rest"] and not n.get("grace")]
     sysof = {m["index"]: m["systemId"] for m in r["measures"] or []}
     staves = defaultdict(set)
     for n in r["notes"] or []:

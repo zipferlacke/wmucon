@@ -113,6 +113,9 @@ python3 echte_koepfe.py echt echt_koepfe.npz               # dasselbe fürs Note
 OMR_LR=8e-4 python3 train_notes.py echt_koepfe.npz,ausschnitte.npz notes.onnx 5 start.pt
 ```
 
+Vorschlagsnoten sind in den Scans selten; `train_det.py` zeichnet deshalb beim Laden selbst welche ein
+(`add_graces`). Solche aus der Lösung, die das Modell nicht vorschlägt, bekommen kein Gewicht.
+
 Ein neues Modell ohne neuen Bau ausprobieren: `OMR_DET_FILE=det.onnx OMR_NOTES_FILE=notes.onnx`.
 
 ## Mac (Apple Silicon) und Asahi Linux
