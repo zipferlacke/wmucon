@@ -19,7 +19,7 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.0.17" date="2026-12-24">
+    <release version="1.0.0" date="2026-12-24">
       <description>
         <ul>
           <li>New: scans and photos of printed music are recognised much more reliably. The models were trained further with real scans of old prints; about twice as many note values and more than twice as many note positions are now right there.</li>
