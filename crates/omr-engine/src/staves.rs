@@ -29,6 +29,9 @@ pub struct Params {
 impl Params {
     pub const NORMAL: Params =
         Params { min_run: 2.0, row_fill: 0.5, spacing_tol: 0.22, min_slices: 3, allow_four: false };
+    /// Unterbrochene oder leicht gebogene Linien (alte Drucke, Fotos).
+    pub const BROKEN: Params =
+        Params { min_run: 1.2, row_fill: 0.35, spacing_tol: 0.22, min_slices: 3, allow_four: false };
     /// Für „Hier ist ein Notensystem“: deutlich toleranter.
     pub const RELAXED: Params =
         Params { min_run: 1.2, row_fill: 0.3, spacing_tol: 0.35, min_slices: 2, allow_four: true };
@@ -71,12 +74,16 @@ pub fn detect(bin: &Binary, scale: &Scale, p: &Params) -> Vec<Staff> {
         }
     }
 
-    let chains = link(hits, il);
+    let chains = join(link(hits, il), il, p.min_slices);
     let mut staves: Vec<Staff> = chains
         .into_iter()
         .filter(|c| c.len() >= p.min_slices)
         .map(|c| build_staff(&c, &mask, bin.width, il))
         .collect();
+    for s in staves.iter_mut() {
+        fix_shift(s, bin, il as f64);
+    }
+    extend_to_margin(&mut staves, bin, il as f64);
 
     // Überlappende Doppel (z. B. aus „4 Linien“-Varianten) entfernen
     staves.sort_by(|a, b| a.top.total_cmp(&b.top));
@@ -224,6 +231,142 @@ fn link(mut hits: Vec<SliceHit>, il: f32) -> Vec<Vec<SliceHit>> {
         }
     }
     chains
+}
+
+/// Ausgleichsgerade der Mittellinie: (Steigung, Höhe bei x = 0). Kurze Stücke gelten als waagrecht.
+fn fit(c: &[SliceHit]) -> (f32, f32) {
+    let n = c.len() as f32;
+    let (mx, my) = (c.iter().map(|h| h.x).sum::<f32>() / n, c.iter().map(|h| h.ys[2]).sum::<f32>() / n);
+    let sxx: f32 = c.iter().map(|h| (h.x - mx).powi(2)).sum();
+    let sxy: f32 = c.iter().map(|h| (h.x - mx) * (h.ys[2] - my)).sum();
+    let k = if c.len() >= 5 && sxx > 0.0 { sxy / sxx } else { 0.0 };
+    (k, my - k * mx)
+}
+
+/// Bruchstücke derselben Notenzeile (blasse, unterbrochene Linien) auch über größere Lücken
+/// verbinden, wenn das eine in der Verlängerung des anderen liegt.
+fn join(mut chains: Vec<Vec<SliceHit>>, il: f32, min: usize) -> Vec<Vec<SliceHit>> {
+    chains.sort_by_key(|c| (c[0].slice, c.len()));
+    let mut out: Vec<Vec<SliceHit>> = Vec::new();
+    for c in chains {
+        let (k, b) = fit(&c);
+        let best = out
+            .iter_mut()
+            .filter_map(|o| {
+                let (last, first) = (o.last().unwrap(), &c[0]);
+                if first.slice <= last.slice || o.len() + c.len() < min {
+                    return None;
+                }
+                let mx = (last.x + first.x) / 2.0;
+                let (ko, bo) = fit(o);
+                let d = (ko * mx + bo - k * mx - b).abs().min((last.ys[2] - first.ys[2]).abs());
+                (d < il * 0.8).then_some((d, o))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match best {
+            Some((_, o)) => o.extend(c),
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// Sitzt die Zeile um eine oder zwei Linien daneben (ein langer Bogen oder eine Klammer genau im
+/// Linienabstand zählte als Linie)? Dann die fünf Linien nehmen, die über die ganze Breite da sind.
+fn fix_shift(s: &mut Staff, bin: &Binary, il: f64) {
+    let at = |l: &[[f64; 2]], x: f64| -> f64 {
+        let i = l.iter().position(|q| q[0] > x).unwrap_or(l.len() - 1).max(1);
+        let (a, b) = (l[i - 1], l[i]);
+        if b[0] - a[0] < 1.0 { a[1] } else { a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]) }
+    };
+    // Tinte je Linie −2 … 6 (0 … 4 = bisherige Linien)
+    let mut sup = [0.0f64; 9];
+    let (mut n, mut x) = (0.0, s.left + il);
+    while x < s.right - il {
+        let (t, b) = (at(&s.lines[0], x), at(&s.lines[4], x));
+        let d = (b - t) / 4.0;
+        for (i, v) in sup.iter_mut().enumerate() {
+            let y = (t + (i as f64 - 2.0) * d).round() as i64;
+            let ink = |yy: i64| yy >= 0 && (yy as u32) < bin.height && bin.get(x as u32, yy as u32);
+            // dünner Strich: Tinte auf der Linie, darüber und darunter hell
+            let r = (0.18 * il).ceil() as i64;
+            let on = (-r..=r).any(|k| ink(y + k));
+            let thin = !(ink(y - (0.45 * il) as i64) && ink(y + (0.45 * il) as i64));
+            *v += (on && thin) as u8 as f64;
+        }
+        n += 1.0;
+        x += 2.0;
+    }
+    if n < 20.0 {
+        return;
+    }
+    let sum = |o: usize| sup[o..o + 5].iter().sum::<f64>() / n;
+    let best = (0..5).max_by(|&a, &b| sum(a).total_cmp(&sum(b))).unwrap_or(2);
+    if best == 2 || sum(best) < sum(2) + 0.2 {
+        return;
+    }
+    let o = best as f64 - 2.0;
+    let (top, bot) = (s.lines[0].clone(), s.lines[4].clone());
+    for l in s.lines.iter_mut() {
+        for (j, q) in l.iter_mut().enumerate() {
+            q[1] += o * (bot[j][1] - top[j][1]) / 4.0;
+        }
+    }
+    s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
+    s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
+}
+
+/// Zeilen, die kürzer sind als die anderen, bis zum gemeinsamen Rand verlängern, wenn dort in ihrer
+/// Verlängerung noch Linienreste liegen.
+fn extend_to_margin(staves: &mut [Staff], bin: &Binary, il: f64) {
+    let widest = staves.iter().map(|s| s.right - s.left).fold(0.0, f64::max);
+    let median = |mut v: Vec<f64>| -> f64 {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let wide: Vec<&Staff> = staves.iter().filter(|s| s.right - s.left > 0.8 * widest).collect();
+    if wide.len() < 3 {
+        return;
+    }
+    let (ml, mr) = (median(wide.iter().map(|s| s.left).collect()), median(wide.iter().map(|s| s.right).collect()));
+    for s in staves.iter_mut() {
+        for right in [false, true] {
+            let (edge, goal) = if right { (s.right, mr) } else { (s.left, ml) };
+            if (goal - edge) * if right { 1.0 } else { -1.0 } < 2.0 * il {
+                continue;
+            }
+            // Steigung über die ganze Zeile fortsetzen
+            let l = &s.lines[2];
+            let (a, z) = (l[0], l[l.len() - 1]);
+            let k = if z[0] - a[0] > 20.0 * il { (z[1] - a[1]) / (z[0] - a[0]) } else { 0.0 };
+            let (x0, x1) = (edge.min(goal), edge.max(goal));
+            let (mut hit, mut n) = (0, 0);
+            for line in &s.lines {
+                let e = if right { line[line.len() - 1] } else { line[0] };
+                let mut x = x0;
+                while x < x1 {
+                    let y = e[1] + k * (x - edge);
+                    n += 1;
+                    hit += (-2..=2).any(|d| {
+                        let yy = y.round() as i64 + d;
+                        yy >= 0 && (yy as u32) < bin.height && bin.get((x as u32).min(bin.width - 1), yy as u32)
+                    }) as usize;
+                    x += 3.0;
+                }
+            }
+            if n == 0 || (hit as f64) < 0.45 * n as f64 {
+                continue;
+            }
+            for line in s.lines.iter_mut() {
+                let e = if right { line[line.len() - 1] } else { line[0] };
+                let q = [goal, e[1] + k * (goal - edge)];
+                if right { line.push(q) } else { line.insert(0, q) }
+            }
+            if right { s.right = goal } else { s.left = goal }
+            s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
+            s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
+        }
+    }
 }
 
 fn build_staff(chain: &[SliceHit], mask: &[bool], width: u32, il: f32) -> Staff {

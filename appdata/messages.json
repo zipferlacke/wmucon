@@ -7,6 +7,19 @@
 
     "changelog":[
         {
+            "date":"2026-12-24",
+            "version":"0.0.17",
+            "changes":[
+                "Neu: Scans und Fotos von gedruckten Noten werden viel zuverlässiger erkannt. Die Modelle wurden mit echten Scans alter Drucke nachtrainiert; dort stimmen jetzt etwa doppelt so viele Notenwerte und mehr als doppelt so viele Einsätze wie bisher.",
+                "Neu: Triolen werden erkannt und als solche ausgegeben.",
+                "Neu: Wechselt der Schlüssel mitten in der Zeile, werden die Noten danach richtig gelesen und der neue Schlüssel wird angezeigt.",
+                "Neu: Die Erkennung einer Seite ist deutlich schneller. Nach dem Ergänzen oder Entfernen einer Notenzeile werden die Texte nicht noch einmal gelesen.",
+                "Bugfix: Töne, die untereinander stehen, werden gleichzeitig gesetzt statt nacheinander; eine zweite Stimme beginnt an der richtigen Stelle im Takt.",
+                "Bugfix: Tonarten, Vorzeichen und Taktstriche werden auf Scans öfter richtig erkannt, und blasse oder unterbrochene Notenlinien werden gefunden.",
+                "Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System."
+            ]
+        },
+        {
             "date":"2026-12-21",
             "version":"0.0.16",
             "changes":[

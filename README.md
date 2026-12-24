@@ -117,3 +117,6 @@ tools/gen_score.py   Testseiten-Generator mit Lösung
 ```
 
 Lizenz: AGPL-3.0-or-later.
+
+Die eigenen Modelle sind unter anderem mit gescannten Drucken aus dem Datensatz
+[OLiMPiC](https://github.com/ufal/olimpic-icdar24) (Mayer, Straka, Hajič jr., Pecina; CC BY-SA 4.0) nachtrainiert.

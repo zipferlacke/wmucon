@@ -1,6 +1,7 @@
 //! Bildaufbereitung: Hintergrund ausgleichen, binarisieren, Schräglage korrigieren.
 
 use image::{GrayImage, Luma};
+use rayon::prelude::*;
 
 /// Binärbild: `true` = schwarz (Vordergrund).
 #[derive(Clone)]
@@ -62,16 +63,24 @@ pub fn flatten_background(img: &GrayImage) -> GrayImage {
     let bg = image::imageops::resize(&bg, w, h, image::imageops::FilterType::Triangle);
 
     let mut out = GrayImage::new(w, h);
-    for ((o, p), b) in out.pixels_mut().zip(img.pixels()).zip(bg.pixels()) {
-        let v = p.0[0] as f32 / b.0[0].max(1) as f32 * 255.0;
-        o.0[0] = v.clamp(0.0, 255.0) as u8;
-    }
+    let wu = (w as usize).max(1);
+    out.par_chunks_mut(wu).zip(img.as_raw().par_chunks(wu)).zip(bg.as_raw().par_chunks(wu)).for_each(|((o, p), b)| {
+        for ((o, &p), &b) in o.iter_mut().zip(p).zip(b) {
+            let v = p as f32 / b.max(1) as f32 * 255.0;
+            *o = v.clamp(0.0, 255.0) as u8;
+        }
+    });
     out
 }
 
 /// Sauvola-Binarisierung (lokaler Schwellwert, robust bei ungleichmäßiger Belichtung).
 /// `window` ≈ 2–3 Linienabstände, `k` 0.2–0.5 (größer = weniger Schwarz).
 pub fn sauvola(img: &GrayImage, window: u32, k: f32) -> Binary {
+    sauvola_cut(img, window, k, 200.0)
+}
+
+/// Wie [`sauvola`]; ab Helligkeit `cut` ist nichts schwarz (blasse Scans brauchen mehr als 200).
+pub fn sauvola_cut(img: &GrayImage, window: u32, k: f32, cut: f64) -> Binary {
     let (w, h) = img.dimensions();
     let (wu, hu) = (w as usize, h as usize);
     // Integralbilder für Summe und Quadratsumme
@@ -91,7 +100,7 @@ pub fn sauvola(img: &GrayImage, window: u32, k: f32) -> Binary {
     }
     let r = (window / 2).max(1) as usize;
     let mut data = vec![false; wu * hu];
-    for y in 0..hu {
+    data.par_chunks_mut(wu.max(1)).enumerate().for_each(|(y, row)| {
         let y0 = y.saturating_sub(r);
         let y1 = (y + r + 1).min(hu);
         for x in 0..wu {
@@ -106,9 +115,9 @@ pub fn sauvola(img: &GrayImage, window: u32, k: f32) -> Binary {
             let t = mean * (1.0 + k as f64 * (var.sqrt() / 128.0 - 1.0));
             let v = img.as_raw()[y * wu + x] as f64;
             // sehr helle Bereiche nie schwarz (verhindert Rauschen auf leerem Papier)
-            data[y * wu + x] = v < t && v < 200.0;
+            row[x] = v < t && v < cut;
         }
-    }
+    });
     Binary { width: w, height: h, data }
 }
 
@@ -117,22 +126,27 @@ pub fn sauvola(img: &GrayImage, window: u32, k: f32) -> Binary {
 pub fn estimate_skew(bin: &Binary, max_deg: f32) -> f32 {
     // Verkleinert arbeiten: jede n-te Spalte reicht
     let step = (bin.width / 600).max(1);
-    let score = |deg: f32| -> f64 {
-        let t = deg.to_radians().tan();
-        let mut proj = vec![0u32; bin.height as usize + 1];
-        let cx = bin.width as f32 / 2.0;
-        let mut x = 0;
-        while x < bin.width {
-            let off = (x as f32 - cx) * t;
-            for y in 0..bin.height {
-                if bin.get(x, y) {
-                    let yy = (y as f32 - off).round();
-                    if yy >= 0.0 && (yy as usize) < proj.len() {
-                        proj[yy as usize] += 1;
-                    }
-                }
+    // Tintenpunkte der Stichproben-Spalten einmal sammeln (statt je Winkel das ganze Bild zu lesen)
+    let cx = bin.width as f32 / 2.0;
+    let mut pts: Vec<(f32, f32)> = Vec::new();
+    let mut x = 0;
+    while x < bin.width {
+        for y in 0..bin.height {
+            if bin.get(x, y) {
+                pts.push((x as f32 - cx, y as f32));
             }
-            x += step;
+        }
+        x += step;
+    }
+    let mut proj = vec![0u32; bin.height as usize + 1];
+    let mut score = |deg: f32| -> f64 {
+        let t = deg.to_radians().tan();
+        proj.iter_mut().for_each(|v| *v = 0);
+        for &(dx, y) in &pts {
+            let yy = (y - dx * t).round();
+            if yy >= 0.0 && (yy as usize) < proj.len() {
+                proj[yy as usize] += 1;
+            }
         }
         proj.iter().map(|&v| (v as f64) * (v as f64)).sum()
     };
@@ -167,7 +181,8 @@ pub fn rotate(img: &GrayImage, deg: f32) -> GrayImage {
     let (s, c) = deg.to_radians().sin_cos();
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
     let mut out = GrayImage::from_pixel(w, h, Luma([255]));
-    for y in 0..h {
+    out.par_chunks_mut(w.max(1) as usize).enumerate().for_each(|(y, row)| {
+        let y = y as u32;
         for x in 0..w {
             // Rückwärtsabbildung: Zielpunkt → Quelle
             let dx = x as f32 - cx;
@@ -184,8 +199,8 @@ pub fn rotate(img: &GrayImage, deg: f32) -> GrayImage {
                 + p(x0 + 1, y0) * fx * (1.0 - fy)
                 + p(x0, y0 + 1) * (1.0 - fx) * fy
                 + p(x0 + 1, y0 + 1) * fx * fy;
-            out.put_pixel(x, y, Luma([v.round() as u8]));
+            row[x as usize] = v.round() as u8;
         }
-    }
+    });
     out
 }

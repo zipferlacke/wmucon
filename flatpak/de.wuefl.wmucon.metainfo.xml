@@ -19,6 +19,26 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.0.17" date="2026-12-24">
+      <description>
+        <ul>
+          <li>New: scans and photos of printed music are recognised much more reliably. The models were trained further with real scans of old prints; about twice as many note values and more than twice as many note positions are now right there.</li>
+          <li>New: triplets are recognised and exported as triplets.</li>
+          <li>New: when the clef changes in the middle of a line, the notes after it are read correctly and the new clef is shown.</li>
+          <li>New: recognising a page is much faster. After adding or removing a staff the texts are not read again.</li>
+          <li>Bug fix: notes printed above each other are placed at the same time instead of one after the other; a second voice starts at the right place in the measure.</li>
+          <li>Bug fix: key signatures, accidentals and barlines are recognised correctly more often on scans, and pale or broken staff lines are found.</li>
+          <li>Bug fix: staves that belong together but have separately printed barlines count as one system again.</li>
+          <li xml:lang="de">Neu: Scans und Fotos von gedruckten Noten werden viel zuverlässiger erkannt. Die Modelle wurden mit echten Scans alter Drucke nachtrainiert; dort stimmen jetzt etwa doppelt so viele Notenwerte und mehr als doppelt so viele Einsätze wie bisher.</li>
+          <li xml:lang="de">Neu: Triolen werden erkannt und als solche ausgegeben.</li>
+          <li xml:lang="de">Neu: Wechselt der Schlüssel mitten in der Zeile, werden die Noten danach richtig gelesen und der neue Schlüssel wird angezeigt.</li>
+          <li xml:lang="de">Neu: Die Erkennung einer Seite ist deutlich schneller. Nach dem Ergänzen oder Entfernen einer Notenzeile werden die Texte nicht noch einmal gelesen.</li>
+          <li xml:lang="de">Bugfix: Töne, die untereinander stehen, werden gleichzeitig gesetzt statt nacheinander; eine zweite Stimme beginnt an der richtigen Stelle im Takt.</li>
+          <li xml:lang="de">Bugfix: Tonarten, Vorzeichen und Taktstriche werden auf Scans öfter richtig erkannt, und blasse oder unterbrochene Notenlinien werden gefunden.</li>
+          <li xml:lang="de">Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.16" date="2026-12-21">
       <description>
         <ul>

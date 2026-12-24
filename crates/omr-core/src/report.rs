@@ -133,6 +133,8 @@ pub struct StaffView {
     pub time: Option<(u32, u32)>,
     /// Klammer/Akkolade um mehrere Zeilen: erste Zeile der Gruppe und Art (`brace`, `bracket`)
     pub group: Option<(usize, usize, &'static str)>,
+    /// Schlüsselwechsel mitten in der Zeile: (x, Schlüssel)
+    pub clef_changes: Vec<(f64, &'static str)>,
 }
 
 /// „Bitte prüfen“: unvollständiger/überfüllter Takt, unbekanntes Zeichen oder automatisch ergänzt.

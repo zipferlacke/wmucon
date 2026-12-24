@@ -30,7 +30,9 @@ fn model() -> Option<&'static (Model, Vec<String>)> {
             if std::env::var("OMR_NO_DET").is_ok() {
                 return None;
             }
-            let m = Model::load(include_bytes!("../models/det.onnx").to_vec()).ok()?;
+            // OMR_DET_FILE: anderes Modell ausprobieren (Entwicklung)
+            let data = std::env::var("OMR_DET_FILE").ok().and_then(|f| std::fs::read(f).ok());
+            let m = Model::load(data.unwrap_or_else(|| include_bytes!("../models/det.onnx").to_vec())).ok()?;
             Some((m, classes(include_str!("../models/det.json"))))
         })
         .as_ref()
@@ -162,18 +164,28 @@ pub fn detect_region(img: &GrayImage, staves: &[Staff], (x, y, w, h): (f64, f64,
         .collect()
 }
 
-/// Zeichen im Stück x0..x1 der Notenzeile k.
-pub fn detect_range(img: &GrayImage, staves: &[Staff], k: usize, x0: f64, x1: f64) -> Vec<Det> {
-    let Some((m, names)) = model() else { return vec![] };
+/// Streifen einer Notenzeile, wie ihn das Modell sieht: `H` hoch, `PX` Pixel je Linienabstand, die
+/// mittlere Notenlinie waagrecht auf `MID`.
+pub struct Strip {
+    pub w: usize,
+    pub x0: f64,
+    /// Seitenpixel je Streifenpixel
+    pub k_px: f64,
+    /// Höhe der Mittellinie auf der Seite je Spalte
+    pub mids: Vec<f64>,
+    pub px: Vec<u8>,
+}
+
+pub fn strip(img: &GrayImage, staves: &[Staff], k: usize, x0: f64, x1: f64) -> Option<Strip> {
     let s = &staves[k];
     let il = (s.bottom - s.top) / 4.0;
     if il < 2.0 {
-        return vec![];
+        return None;
     }
     let x0 = x0.max(0.0);
     let x1 = x1.min(img.width() as f64);
     if x1 - x0 < il {
-        return vec![];
+        return None;
     }
     let w = (((x1 - x0) * PX / il) as usize / 16 * 16).max(16);
     let k_px = il / PX; // Seitenpixel je Streifenpixel
@@ -208,16 +220,24 @@ pub fn detect_range(img: &GrayImage, staves: &[Staff], k: usize, x0: f64, x1: f6
     let lo0 = sorted[sorted.len() * 2 / 100];
     let hi = sorted[(sorted.len() * 98 / 100).min(sorted.len() - 1)];
     let lo = if hi - lo0 < 25.0 { lo0.min(hi - 25.0) } else { lo0 };
+    let px = strip.iter().map(|&g| ((g - lo) * 255.0 / (hi - lo).max(1.0)).clamp(0.0, 255.0).round() as u8).collect();
+    Some(Strip { w, x0, k_px, mids, px })
+}
+
+/// Zeichen im Stück x0..x1 der Notenzeile k.
+pub fn detect_range(img: &GrayImage, staves: &[Staff], k: usize, x0: f64, x1: f64) -> Vec<Det> {
+    let Some((m, names)) = model() else { return vec![] };
+    let Some(Strip { w, x0, k_px, mids, px }) = strip(img, staves, k, x0, x1) else { return vec![] };
+    let il = k_px * PX;
     let mut input = NdTensor::<f32, 4>::zeros([1, 1, H, w]);
     for v in 0..H {
         for u in 0..w {
-            let g = ((strip[v * w + u] - lo) * 255.0 / (hi - lo).max(1.0)).clamp(0.0, 255.0);
-            input[[0, 0, v, u]] = g.round() / 255.0;
+            input[[0, 0, v, u]] = px[v * w + u] as f32 / 255.0;
         }
     }
     let ids = ["heat", "size", "off"].map(|n| m.node_id(n));
     let (Ok(inp), [Ok(h_id), Ok(s_id), Ok(o_id)]) = (m.node_id("strip"), ids) else { return vec![] };
-    let Ok(res) = m.run(vec![(inp, input.view().into())], &[h_id, s_id, o_id], None) else { return vec![] };
+    let Ok(res) = m.run(vec![(inp, input.view().into())], &[h_id, s_id, o_id], crate::memo::one_thread()) else { return vec![] };
     let (Ok(heat), Ok(size), Ok(off)) = (
         NdTensor::<f32, 4>::try_from(res[0].clone()),
         NdTensor::<f32, 4>::try_from(res[1].clone()),

@@ -118,6 +118,11 @@ export function resultContent(page) {
     let cx = st.left + il * 0.6;
     const clef = { treble: [G.clefG, 2], bass: [G.clefF, 6], alto: [G.clefC, 4] }[inf.clef] ?? [G.clefG, 2];
     glyph(clef[0], cx, g0.bottom - clef[1] * g0.half, il, 'r-clef');
+    for (const [x, c] of inf.clefChanges ?? []) {
+      const [ch, line] = { treble: [G.clefG, 2], bass: [G.clefF, 6], alto: [G.clefC, 4] }[c];
+      const g = geo(k, x);
+      glyph(ch, x - 0.9 * g.il, g.bottom - line * g.half, 0.75 * g.il, 'r-clef');
+    }
     const off = { treble: 0, bass: -2, alto: -1 }[inf.clef] ?? 0;
     const order = inf.key > 0 ? [8, 5, 9, 6, 3, 7, 4] : [4, 7, 3, 6, 2, 5, 1];
     for (let i = 0; i < Math.abs(inf.key); i++) {

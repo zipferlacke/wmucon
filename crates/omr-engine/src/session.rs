@@ -18,6 +18,8 @@ pub struct PageState {
     pub width: u32,
     pub height: u32,
     pub scale: Option<Scale>,
+    /// Empfindlichkeit der Schwarz-Weiß-Umwandlung (blasse Scans)
+    pub level: usize,
     pub staves: Vec<Staff>,
     /// Hinweise aus der Seitenanalyse (Drehung, Auflösung …)
     pub notes: Vec<String>,
@@ -46,12 +48,23 @@ pub type StepProgress<'a> = &'a dyn Fn(&'static str, f64, f64);
 pub fn recognize_page_progress(a: &PageAnalysis, ocr: Option<&Ocr>, lang: TextLang, progress: StepProgress) -> PageState {
     // Texterkennung braucht grob ein Drittel der Zeit einer Seite
     let w_ocr = if ocr.is_some() { 0.35 } else { 0.0 };
-    let texts = ocr
-        .map(|o| {
+    let read = || {
+        ocr.map(|o| {
             progress("ocr", 0.0, 0.0);
             o.read_lang_progress(&a.image, &a.staves, lang, &|f| progress("ocr", w_ocr * f, f))
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+    };
+    // Während die Texte gelesen werden, schauen sich die eigenen Modelle auf den übrigen Kernen schon
+    // die Noten an; ihre Antworten liegen danach im Zwischenspeicher (gleiches Ergebnis, nur früher)
+    let texts = if cfg!(target_arch = "wasm32") || ocr.is_none() || rayon::current_num_threads() < 3 {
+        read()
+    } else {
+        std::thread::scope(|s| {
+            s.spawn(|| crate::recognize::recognize(a));
+            read()
+        })
+    };
     progress("symbols", w_ocr, 0.0);
     let st = recognize_page_corr(a, ocr, lang, Vec::new(), Some(texts));
     progress("done", 1.0, 1.0);
@@ -92,6 +105,7 @@ fn recognize_page_corr(
         width: a.image.width(),
         height: a.image.height(),
         scale: a.scale,
+        level: a.level,
         staves: a.staves.clone(),
         notes: a.notes.clone(),
         texts,
@@ -103,9 +117,8 @@ fn recognize_page_corr(
     }
 }
 
-/// Zweiter Durchgang: In Takten, die nicht voll sind, liegt oft ein Zeichen, das nicht erkannt
-/// wurde. Dort der Reihe nach passende Deutungen (Pause/Note der fehlenden Länge) ausprobieren und
-/// nur übernehmen, wenn der Takt danach stimmt und kein anderer schlechter wird.
+/// Zweiter Durchgang: Notenköpfe, die das Erkennungsmodell sieht, die aber fehlen, ausprobieren und nur
+/// übernehmen, wo dadurch kein Takt schlechter wird.
 fn second_pass(
     a: &PageAnalysis,
     texts: &[TextBox],
@@ -121,54 +134,8 @@ fn second_pass(
         let c = crate::music::measure_checks(&r.music, &a.staves, time, il);
         (c.len(), c)
     };
-    let mut tries = 0;
     let Some(r0) = rec.as_ref() else { return (rec, corrections, auto) };
-    let (mut nbad, checks) = bad(r0);
-    let mut unknown: Vec<Symbol> = r0.symbols.overlay.iter().filter(|s| s.kind == "unknown").cloned().collect();
-    for chk in checks.iter().filter(|c| c.kind == "gap") {
-        let Some(missing) = chk.missing else { continue };
-        let cand: Vec<Symbol> = unknown
-            .iter()
-            .filter(|u| u.staff == Some(chk.staff as i64 + 1) && u.x < chk.x + chk.w + 0.7 * il && u.x + u.w > chk.x - 0.7 * il)
-            .take(2)
-            .cloned()
-            .collect();
-        for u in cand {
-            let region = Region { x: u.x - 0.2 * il, y: u.y - 0.2 * il, w: u.w + 0.4 * il, h: u.h + 0.4 * il };
-            // Stellen, die der Nutzer schon bearbeitet hat, nicht anfassen
-            if corrections.iter().any(|(r, _)| r.x < region.x + region.w && r.x + r.w > region.x && r.y < region.y + region.h && r.y + r.h > region.y) {
-                continue;
-            }
-            let rest = match missing {
-                m if (m - 4.0).abs() < 0.01 => Some(Hint::RestWhole),
-                m if (m - 2.0).abs() < 0.01 => Some(Hint::RestHalf),
-                m if (m - 1.0).abs() < 0.01 => Some(Hint::RestQuarter),
-                m if (m - 0.5).abs() < 0.01 => Some(Hint::RestEighth),
-                m if (m - 0.25).abs() < 0.01 => Some(Hint::RestSixteenth),
-                _ => None,
-            };
-            let note = if missing >= 2.0 { Hint::Hollow } else { Hint::Head };
-            for hint in rest.into_iter().chain([note]) {
-                if tries >= 8 {
-                    break;
-                }
-                tries += 1;
-                let mut c2 = corrections.clone();
-                c2.push((region, hint));
-                let Some(r2) = recognize_corrected(a, texts, &c2) else { continue };
-                let (n2, _) = bad(&r2);
-                if n2 < nbad {
-                    nbad = n2;
-                    corrections = c2;
-                    auto.push(region);
-                    unknown.retain(|x| !(x.x == u.x && x.y == u.y));
-                    rec = Some(r2);
-                    break;
-                }
-            }
-        }
-    }
-
+    let (nbad, _) = bad(r0);
     // Köpfe, die das Erkennungsmodell sieht, die aber fehlen: alle zusammen als Korrektur
     // ausprobieren, in Takten, die dadurch schlechter werden, wieder weglassen (nur bei der ersten
     // Erkennung – bei Nutzerkorrekturen stecken die übernommenen schon in den Korrekturen)
@@ -313,7 +280,7 @@ fn recheck_inner(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr
     };
     staves.sort_by(|a, b| a.top.total_cmp(&b.top));
     // Seite mit neuen Notenlinien komplett neu erkennen; Texte neu lesen (Rollen hängen von den Zeilen ab)
-    let a = rebuild(img, scale, staves);
+    let a = rebuild(img, scale, staves, st.level);
     // Symbolkorrektur: Notenzeilen gleich → Texte nicht neu lesen
     let known = (hint.is_symbol() || ocr.is_none()).then(|| st.texts.clone());
     let mut new_state = recognize_page_corr(&a, ocr, lang, corrections, known);
@@ -625,7 +592,7 @@ pub fn recheck_many(st: &PageState, img: GrayImage, items: &[(Region, Hint)], oc
     }
     let mut corrections = st.corrections.clone();
     corrections.extend(items.iter().copied());
-    let a = rebuild(img, st.scale, st.staves.clone());
+    let a = rebuild(img, st.scale, st.staves.clone(), st.level);
     let mut new_state = recognize_page_corr(&a, ocr, lang, corrections, Some(st.texts.clone()));
     new_state.notes = st.notes.clone();
     let touched = |r: &Region| items.iter().any(|(q, _)| r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);

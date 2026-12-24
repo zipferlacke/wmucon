@@ -11,6 +11,7 @@
 //! Balkengruppen) und übernehmen die Antworten, wenn das Modell sich sicher ist.
 
 use image::GrayImage;
+use rayon::prelude::*;
 use rten::Model;
 use rten_tensor::prelude::*;
 use rten_tensor::{NdTensor, Tensor};
@@ -31,7 +32,7 @@ fn model() -> Option<&'static Model> {
             if std::env::var("OMR_NO_NOTES").is_ok() {
                 return None;
             }
-            Model::load(include_bytes!("../models/notes.onnx").to_vec()).ok()
+            Model::load(std::env::var("OMR_NOTES_FILE").ok().and_then(|f| std::fs::read(f).ok()).unwrap_or_else(|| include_bytes!("../models/notes.onnx").to_vec())).ok()
         })
         .as_ref()
 }
@@ -108,15 +109,16 @@ static MEMO: crate::memo::Memo<(u64, u64, u64, u64), NoteGuess> = crate::memo::M
 fn classify_raw(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
     crate::memo::timed("notenmodell", || {
     let Some(m) = model() else { return vec![] };
-    let mut out = Vec::with_capacity(heads.len());
     let dump = std::env::var("OMR_NOTES_DUMP").ok();
-    for chunk in heads.chunks(128) {
+    // Pakete gleichzeitig (eins je Prozessorkern)
+    let packs: Vec<Vec<NoteGuess>> = heads.par_chunks(32).enumerate().map(|(pi, chunk)| {
+        let mut out = Vec::with_capacity(chunk.len());
         let mut input = NdTensor::<f32, 4>::zeros([chunk.len(), 1, H, W]);
         for (i, &(cx, cy, il)) in chunk.iter().enumerate() {
             let c = crop_window(img, cx + OFF_X * il, cy, il, W, H, PX);
             if let Some(dir) = &dump {
                 let im = GrayImage::from_fn(W as u32, H as u32, |x, y| image::Luma([(c[y as usize * W + x as usize] * 255.0) as u8]));
-                let _ = im.save(format!("{dir}/{:05}_{:.0}_{:.0}.png", out.len() + i, cx, cy));
+                let _ = im.save(format!("{dir}/{:05}_{:.0}_{:.0}.png", pi * 32 + i, cx, cy));
             }
             for v in 0..H {
                 for u in 0..W {
@@ -124,7 +126,7 @@ fn classify_raw(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
                 }
             }
         }
-        let Ok(res) = m.run_one(input.view().into(), None) else { return vec![] };
+        let Ok(res) = m.run_one(input.view().into(), crate::memo::one_thread()) else { return vec![] };
         let Ok(logits): Result<Tensor<f32>, _> = res.try_into() else { return vec![] };
         let l = logits.to_vec();
         let n: usize = SIZES.iter().sum();
@@ -146,8 +148,13 @@ fn classify_raw(img: &GrayImage, heads: &[(f64, f64, f64)]) -> Vec<NoteGuess> {
             g.dots.copy_from_slice(&parts[3]);
             out.push(g);
         }
+        out
+    }).collect();
+    // ein Paket ohne Antwort: lieber gar keine (die Regeln übernehmen)
+    if packs.iter().any(|p| p.is_empty()) {
+        return vec![];
     }
-    out
+    packs.concat()
     })
 }
 

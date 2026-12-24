@@ -118,8 +118,16 @@ class Strips(torch.utils.data.Dataset):
         if self.train:
             # Helligkeit/Kontrast leicht verändern
             x = np.clip((x - 0.5) * random.uniform(0.8, 1.2) + 0.5 + random.uniform(-0.08, 0.08), 0, 1)
+            if random.random() < 0.3:  # etwas unscharf bzw. verrauscht wie bei Scans und Fotos
+                x = cv2.GaussianBlur(x, (0, 0), random.uniform(0.3, 0.9))
+            if random.random() < 0.3:
+                x = np.clip(x + np.random.normal(0, random.uniform(0.01, 0.06), x.shape).astype(np.float32), 0, 1)
         heat, size, off, mask = targets(boxes, TILE)
-        return torch.from_numpy(x[None]), torch.from_numpy(heat), torch.from_numpy(size), torch.from_numpy(off), torch.from_numpy(mask)
+        # `skip` (echte_streifen.py): x-Bereiche ohne gesicherte Beschriftung zählen nicht
+        valid = np.ones((1, 1, TILE // STRIDE), np.float32)
+        for a, b in r.get("skip", []):
+            valid[..., max(0, int((a - x0) // STRIDE)) : max(0, math.ceil((b - x0) / STRIDE))] = 0
+        return torch.from_numpy(x[None]), torch.from_numpy(heat), torch.from_numpy(size), torch.from_numpy(off), torch.from_numpy(mask * valid[0]), torch.from_numpy(valid)
 
 
 def cbr(i, o, s=1):
@@ -160,11 +168,11 @@ class Det(nn.Module):
         return self.heat(u), self.size(u), self.off(u)
 
 
-def focal(logit, gt):
+def focal(logit, gt, valid):
     """CenterNet-Fokusverlust (Mitten positiv, Umgebung je nach Nähe weniger bestraft)."""
     p = torch.sigmoid(logit).clamp(1e-4, 1 - 1e-4)
-    pos = gt.eq(1).float()
-    neg = 1 - pos
+    pos = gt.eq(1).float() * valid
+    neg = (1 - gt.eq(1).float()) * valid
     pl = torch.log(p) * (1 - p) ** 2 * pos
     nl = torch.log(1 - p) * p**2 * (1 - gt) ** 4 * neg
     n = pos.sum().clamp(min=1)
@@ -214,12 +222,12 @@ if ckpt is not None and "epoch" in ckpt:
 for ep in range(first, epochs):
     model.train()
     t0, tot, nb = time.time(), 0.0, 0
-    for x, heat, size, off, mask in dl:
-        x, heat, size, off, mask = (t.to(dev) for t in (x, heat, size, off, mask))
+    for x, heat, size, off, mask, valid in dl:
+        x, heat, size, off, mask, valid = (t.to(dev) for t in (x, heat, size, off, mask, valid))
         ph, ps, po = model(x)
         m = mask[:, None]
         n = mask.sum().clamp(min=1)
-        loss = focal(ph, heat) + 0.1 * (F.l1_loss(ps * m, size * m, reduction="sum") / n) + (F.l1_loss(torch.sigmoid(po) * m, off * m, reduction="sum") / n)
+        loss = focal(ph, heat, valid) + 0.1 * (F.l1_loss(ps * m, size * m, reduction="sum") / n) + (F.l1_loss(torch.sigmoid(po) * m, off * m, reduction="sum") / n)
         opt.zero_grad()
         loss.backward()
         opt.step()

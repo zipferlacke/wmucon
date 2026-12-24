@@ -2,7 +2,7 @@
 //! und einzelne Bereiche mit Nutzerhinweis erneut prüfen.
 
 use crate::input::PageSource;
-use crate::preprocess::{estimate_skew, flatten_background, rotate, sauvola, Binary};
+use crate::preprocess::{estimate_skew, flatten_background, rotate, sauvola, sauvola_cut, Binary};
 use crate::scale::{measure, Scale};
 use crate::staves::{detect, Params};
 use crate::Result;
@@ -30,12 +30,16 @@ pub struct PageAnalysis {
     pub skew: f32,
     /// Was automatisch gemacht wurde (für die Oberfläche)
     pub notes: Vec<String>,
+    /// Empfindlichkeit der Schwarz-Weiß-Umwandlung (Stufe aus `LEVELS`)
+    pub level: usize,
 }
 
 /// Analysiert eine Seite. Ist die Auflösung ungünstig, wird automatisch neu gerendert/skaliert.
+use crate::memo::timed;
+
 pub fn analyze_page(src: &PageSource) -> Result<PageAnalysis> {
     crate::memo::timed("notenlinien", || {
-    let first = analyze_image(src.render(BASE_DPI, 1.0)?);
+    let (first, faint) = analyze_levels(timed("  rendern", || src.render(BASE_DPI, 1.0))?, true);
     let il = first.scale.map(|s| s.interline);
 
     let factor = match il {
@@ -48,7 +52,7 @@ pub fn analyze_page(src: &PageSource) -> Result<PageAnalysis> {
     let Some(f) = factor else { return Ok(first) };
 
     let second = if src.is_pdf() {
-        analyze_image(src.render((BASE_DPI * f).clamp(150.0, 600.0), 1.0)?)
+        analyze_levels(timed("  rendern", || src.render((BASE_DPI * f).clamp(150.0, 600.0), 1.0))?, faint).0
     } else {
         // Bilder nicht über ~9000 px Kantenlänge aufblasen
         let (w, h) = first.image.dimensions();
@@ -56,7 +60,7 @@ pub fn analyze_page(src: &PageSource) -> Result<PageAnalysis> {
         if (f - 1.0).abs() < 0.15 {
             return Ok(first);
         }
-        analyze_image(src.render(BASE_DPI, f)?)
+        analyze_levels(timed("  rendern", || src.render(BASE_DPI, f))?, faint).0
     };
 
     // Bei Gleichstand gewinnt die günstigere Auflösung (für spätere Schritte wie Notenköpfe wichtig)
@@ -81,24 +85,71 @@ pub fn analyze_page(src: &PageSource) -> Result<PageAnalysis> {
 
 /// Ein Durchlauf auf einem fertigen Graustufenbild.
 pub fn analyze_image(gray: GrayImage) -> PageAnalysis {
-    let mut notes = Vec::new();
-    let flat = flatten_background(&gray);
-    let win = (flat.width().min(flat.height()) / 40).clamp(15, 101);
-    let bin0 = sauvola(&flat, win, 0.34);
+    analyze_levels(gray, true).0
+}
 
-    let skew = estimate_skew(&bin0, 5.0);
+/// Empfindlichkeit der Schwarz-Weiß-Umwandlung (k, hellster Tintenwert): normal, dann für blasse
+/// Scans und Fotos, auf denen dünne Linien und Hälse sonst verschwinden.
+const LEVELS: [(f32, f64); 3] = [(0.34, 200.0), (0.1, 240.0), (0.06, 245.0)];
+
+/// Wie viel Notenzeile gefunden wurde (Summe der Breiten in Seitenbreiten).
+fn coverage(staves: &[Staff], width: u32) -> f64 {
+    staves.iter().map(|s| (s.right - s.left).max(0.0)).sum::<f64>() / width.max(1) as f64
+}
+
+/// `all`: auch die empfindlicheren Stufen probieren und die nehmen, die deutlich mehr Notenzeile
+/// zeigt. Liefert auch, ob eine davon gewonnen hat.
+fn analyze_levels(gray: GrayImage, all: bool) -> (PageAnalysis, bool) {
+    let flat = timed("  hintergrund", || flatten_background(&gray));
+    let mut best = analyze_flat(&flat, 0);
+    let mut faint = false;
+    if all {
+        let c0 = coverage(&best.staves, best.image.width());
+        let next = analyze_flat(&flat, 1);
+        if coverage(&next.staves, next.image.width()) > c0 * 1.08 + 0.05 {
+            let last = analyze_flat(&flat, 2);
+            let better = coverage(&last.staves, last.image.width()) > coverage(&next.staves, next.image.width()) * 1.05;
+            best = if better { last } else { next };
+            faint = true;
+        }
+    }
+    (best, faint)
+}
+
+fn analyze_flat(flat: &GrayImage, level: usize) -> PageAnalysis {
+    let win = (flat.width().min(flat.height()) / 40).clamp(15, 101);
+    let a = analyze_win(flat, level, win);
+    // Ausschnitt mit wenigen Zeilen: das Fenster war kleiner als ein Notenkopf (gefüllte Köpfe und
+    // Balken werden dann innen hell) → nach dem Linienabstand richten
+    match a.scale {
+        Some(s) if (win as f32) < 2.0 * s.interline => analyze_win(flat, level, window_for(s.interline)),
+        _ => a,
+    }
+}
+
+/// Fenster der Schwarz-Weiß-Umwandlung zum Linienabstand.
+fn window_for(il: f32) -> u32 {
+    ((2.6 * il) as u32).clamp(15, 151)
+}
+
+fn analyze_win(flat: &GrayImage, level: usize, win: u32) -> PageAnalysis {
+    let (k, cut) = LEVELS[level];
+    let mut notes = Vec::new();
+    let bin0 = timed("  sauvola", || sauvola_cut(flat, win, k, cut));
+
+    let skew = timed("  schräglage", || estimate_skew(&bin0, 5.0));
     let (image, bin) = if skew.abs() >= 0.1 {
         notes.push(t2("Schräglage von {}° korrigiert.", "Corrected a tilt of {}°.", &[&format!("{skew:.1}")]));
-        let img = rotate(&flat, skew);
-        let b = sauvola(&img, win, 0.34);
+        let img = timed("  drehen", || rotate(flat, skew));
+        let b = timed("  sauvola", || sauvola_cut(&img, win, k, cut));
         (img, b)
     } else {
-        (flat, bin0)
+        (flat.clone(), bin0)
     };
 
-    let scale = measure(&bin);
-    let staves = scale.map(|s| detect(&bin, &s, &Params::NORMAL)).unwrap_or_default();
-    PageAnalysis { image, binary: bin, scale, staves, skew, notes }
+    let scale = timed("  maßstab", || measure(&bin));
+    let staves = timed("  linien", || scale.map(|s| detect(&bin, &s, &Params::BROKEN)).unwrap_or_default());
+    PageAnalysis { image, binary: bin, scale, staves, skew, notes, level }
 }
 
 /// Ausschnitt in Seitenkoordinaten.
@@ -266,8 +317,10 @@ pub fn recheck_region(image: &GrayImage, region: Region, hint: Hint, page_scale:
 
 /// Analyse aus einem gespeicherten, bereits aufbereiteten Seitenbild wiederherstellen
 /// (für „Bereich prüfen“: Notenlinien kommen vom Nutzer-Stand, Bild wird neu binarisiert).
-pub fn rebuild(image: GrayImage, scale: Option<Scale>, staves: Vec<Staff>) -> PageAnalysis {
+pub fn rebuild(image: GrayImage, scale: Option<Scale>, staves: Vec<Staff>, level: usize) -> PageAnalysis {
     let win = (image.width().min(image.height()) / 40).clamp(15, 101);
-    let binary = sauvola(&image, win, 0.34);
-    PageAnalysis { image, binary, scale, staves, skew: 0.0, notes: vec![] }
+    let win = scale.filter(|s| (win as f32) < 2.0 * s.interline).map_or(win, |s| window_for(s.interline));
+    let (k, cut) = LEVELS[level.min(LEVELS.len() - 1)];
+    let binary = sauvola_cut(&image, win, k, cut);
+    PageAnalysis { image, binary, scale, staves, skew: 0.0, notes: vec![], level }
 }
