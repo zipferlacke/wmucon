@@ -7,7 +7,7 @@
 //! Linienabstände hoch (128 px), die Mittellinie bei y = 64 – entlang der erkannten Linien,
 //! also auch bei leicht schiefen oder gebogenen Zeilen gerade.
 
-use crate::raster::line_y;
+use crate::raster::{interline, line_y};
 use image::GrayImage;
 use omr_core::omr::Staff;
 use rten::Model;
@@ -137,7 +137,7 @@ fn detect_page_raw(img: &GrayImage, staves: &[Staff]) -> Vec<Det> {
 /// Notenzeile, deren Mittellinie an der Stelle x am nächsten bei y liegt (nur Zeilen, die dort
 /// verlaufen; sonst alle).
 fn nearest_staff(staves: &[Staff], x: f64, y: f64) -> Option<usize> {
-    let span: Vec<usize> = (0..staves.len()).filter(|&i| x >= staves[i].left - 4.0 * (staves[i].bottom - staves[i].top) / 4.0 && x <= staves[i].right + 2.0 * (staves[i].bottom - staves[i].top) / 4.0).collect();
+    let span: Vec<usize> = (0..staves.len()).filter(|&i| x >= staves[i].left - 4.0 * interline(&staves[i]) && x <= staves[i].right + 2.0 * interline(&staves[i])).collect();
     let pool: Vec<usize> = if span.is_empty() { (0..staves.len()).collect() } else { span };
     pool.into_iter().min_by(|&a, &b| (line_y(&staves[a], 2, x) - y).abs().total_cmp(&(line_y(&staves[b], 2, x) - y).abs()))
 }
@@ -145,7 +145,7 @@ fn nearest_staff(staves: &[Staff], x: f64, y: f64) -> Option<usize> {
 /// Zeichen einer Notenzeile.
 pub fn detect_staff(img: &GrayImage, staves: &[Staff], k: usize) -> Vec<Det> {
     let s = &staves[k];
-    let il = (s.bottom - s.top) / 4.0;
+    let il = interline(s);
     // Ausschnitt: etwas vor dem Zeilenanfang (Klammern, Schlüssel) bis knapp hinter das Ende
     detect_range(img, staves, k, s.left - 3.0 * il, s.right + 1.0 * il)
 }
@@ -156,7 +156,7 @@ pub fn detect_staff(img: &GrayImage, staves: &[Staff], k: usize) -> Vec<Det> {
 pub fn detect_region(img: &GrayImage, staves: &[Staff], (x, y, w, h): (f64, f64, f64, f64)) -> Vec<Det> {
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let Some(k) = nearest_staff(staves, cx, cy) else { return vec![] };
-    let il = (staves[k].bottom - staves[k].top) / 4.0;
+    let il = interline(&staves[k]);
     let pad = 0.3 * il;
     detect_range(img, staves, k, x - 4.0 * il, x + w + 4.0 * il)
         .into_iter()
@@ -178,7 +178,7 @@ pub struct Strip {
 
 pub fn strip(img: &GrayImage, staves: &[Staff], k: usize, x0: f64, x1: f64) -> Option<Strip> {
     let s = &staves[k];
-    let il = (s.bottom - s.top) / 4.0;
+    let il = interline(s);
     if il < 2.0 {
         return None;
     }

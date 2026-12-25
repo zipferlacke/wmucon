@@ -7,7 +7,7 @@
 
     "changelog":[
         {
-            "date":"2026-12-24",
+            "date":"2026-12-25",
             "version":"1.0.0",
             "changes":[
                 "Neu: Scans und Fotos von gedruckten Noten werden viel zuverlässiger erkannt. Die Modelle wurden mit echten Scans alter Drucke nachtrainiert; dort stimmen jetzt etwa doppelt so viele Notenwerte und mehr als doppelt so viele Einsätze wie bisher.",
@@ -29,7 +29,15 @@
                 "Bugfix: Ein Vorzeichen gilt nur noch bis zum nächsten Taktstrich, auch bei Mensurstrichen, und geht nicht mehr auf die Nachbarnote über.",
                 "Bugfix: Atemzeichen stehen hinter der Note, nach der geatmet wird.",
                 "Bugfix: Unterbrochene Taktstriche in alten Drucken werden erkannt.",
-                "Bugfix: Seiten mit angeschnittenen Notenzeilen am Rand führen nicht mehr zum Abbruch der Erkennung."
+                "Bugfix: Seiten mit angeschnittenen Notenzeilen am Rand führen nicht mehr zum Abbruch der Erkennung.",
+                "Neu: Gedruckte Taktangaben (3/4, 6/8, C …) werden gelesen, auch mitten im Stück. Takte werden danach geprüft und bei Bedarf neu gelesen, und Taktwechsel stehen im Ergebnis.",
+                "Neu: Eine Note mit zwei Hälsen gilt für beide Stimmen.",
+                "Neu: Singen im Chorsatz zwei Stimmen zuerst gemeinsam und teilen sich erst im Takt, stehen die gemeinsamen Noten in beiden Stimmen.",
+                "Bugfix: Töne auf schiefen oder gewellten Notenzeilen werden auf der richtigen Höhe gelesen.",
+                "Bugfix: Töne auf Hilfslinien werden genauer gezählt, und fehlende Töne in Akkorden werden öfter gefunden.",
+                "Bugfix: Vorzeichen der Tonart werden nicht mehr der ersten Note zugeordnet, und einzelne falsch gelesene Tonarten richten sich nach den übrigen Zeilen.",
+                "Bugfix: Eine über den Taktstrich gebundene Note behält ihr Vorzeichen.",
+                "Bugfix: Texte und Verzierungen werden seltener als Oktavzeichen oder als 8 am Schlüssel gelesen."
             ]
         },
         {

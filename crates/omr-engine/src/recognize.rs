@@ -1,6 +1,6 @@
 //! Komplette Erkennung einer bereits analysierten Seite (Notenlinien bekannt).
 
-use crate::music::{assemble, attach_lyrics, attach_navigation, attach_text_dynamics, clean_lyrics, PageMusic};
+use crate::music::{assemble, attach_lyrics, attach_navigation, attach_text_dynamics, clean_lyrics, share_unisons, PageMusic};
 use crate::ocr::{mask_text, TextBox};
 use crate::page::PageAnalysis;
 use crate::symbols::{detect_with, PageSymbols};
@@ -30,6 +30,7 @@ pub fn recognize_corrected(a: &PageAnalysis, texts: &[TextBox], corr: &[(crate::
     attach_text_dynamics(&mut music, texts, &a.staves, scale.interline as f64);
     attach_navigation(&mut music, texts, &a.staves, scale.interline as f64);
     clean_lyrics(&mut music);
+    share_unisons(&mut music);
     Some(Recognition { symbols, music })
 }
 

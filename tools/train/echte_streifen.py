@@ -220,7 +220,9 @@ def label(cands, meas, x0, x1, stat):
     keep.sort(key=lambda c: c[2])
     groups = []
     for c in keep:
-        if groups and c[2] - groups[-1][0][2] < 9:
+        # Sekunde im Akkord: der zweite Kopf sitzt auf der anderen Seite des Halses, also eine Kopfbreite daneben
+        near = groups and c[0] in HEADS and c[2] - groups[-1][0][2] < 14.5 and any(g[0] in HEADS and 2.0 < abs(g[3] - c[3]) < 6.5 and c[2] - g[2] > 7 for g in groups[-1])
+        if groups and c[2] - groups[-1][0][2] < 9 or near:
             groups[-1].append(c)
         else:
             groups.append([c])
@@ -260,6 +262,11 @@ def label(cands, meas, x0, x1, stat):
         mates = [c for i, c0 in enumerate(cols) if any(n is z for z in c0) and i in m for z, c in m[i][1] if c and "pos" in z]
         if "pos" in n and mates and abs(n["pos"]) <= 14:
             x = float(np.median([c[2] for c in mates]))
+            if any("pos" in z and abs(z["pos"] - n["pos"]) == 1 and c in mates for z, c in got):
+                # Sekunde: sitzt links oder rechts vom Hals, die Stelle ist nicht sicher
+                holes.append((x - 17, x + 17))
+                stat["sekunde offen"] += 1
+                continue
             y = MID - 4 * n["pos"] + float(np.median([c[3] - (MID - 4 * z["pos"]) for z, c in got if "pos" in z and c in mates]))
             got.append((n, ["head_filled", 0.0, x, y, 10.8, 8.4]))
             stat["ergänzt"] += 1

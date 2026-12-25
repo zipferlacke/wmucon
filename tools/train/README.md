@@ -129,6 +129,19 @@ selten; `add_octaves` zeichnet sie beim Laden ein. Seiten mit Tenorschlüssel ko
 **Größeres Netz:** `DET_GROSS=1` (4,4 statt 1,9 Mio. Gewichte). Es beginnt mit den Gewichten des kleinen; die
 zusätzlichen Schichten starten bei null, das Ergebnis ist am Anfang also dasselbe.
 
+**Taktangaben:** Das Erkennungsmodell findet nur die Stelle; welche Zahl dort steht, liest `ziffern.onnx` (15 000
+Gewichte). Geübt wird mit gerenderten Taktangaben in fünf Notenschriften und mit den Fundstellen echter Scans:
+
+```bash
+npm install verovio; mkdir svg; node ziffern_svg.cjs
+python3 ziffern_ausschnitte.py olimpic-1.0-scanned/samples echt      # → syn.npz, echt.npz
+python3 train_ziffern.py syn.npz echt.npz ziffern.onnx 7
+```
+
+**Maßstab:** Auf schiefen Seiten zählt der wahre Linienabstand (`raster::interline`), nicht der Höhenunterschied
+zwischen oberster und unterster Linie. Streifen, die vor dem 25.12.2026 entstanden sind, passen nicht mehr dazu und
+müssen neu geholt werden. Vorzeichen zählen beim Training dreifach, Köpfe von Sekunden und Terzen doppelt.
+
 Ein neues Modell ohne neuen Bau ausprobieren: `OMR_DET_FILE=det.onnx OMR_NOTES_FILE=notes.onnx`.
 
 ## Mac (Apple Silicon) und Asahi Linux

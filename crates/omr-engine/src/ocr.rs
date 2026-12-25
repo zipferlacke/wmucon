@@ -246,7 +246,7 @@ impl Ocr {
         // Titel = größte Schrift über der ersten Notenzeile (auch linksbündig); übrige Kopftexte
         // (Komponist, Dichter, Instrumentnamen) sind freie Texte, keine Spielanweisungen
         if let Some(first_top) = staves.iter().map(|s| s.top).reduce(f64::min) {
-            let il = (staves[0].bottom - staves[0].top) / 4.0;
+            let il = crate::raster::interline(&staves[0]);
             let head: Vec<usize> = (0..out.len()).filter(|&i| out[i].y + out[i].h < first_top - 1.5 * il && out[i].role != "Nav").collect();
             if let Some(&big) = head.iter().max_by(|&&a, &&b| out[a].h.total_cmp(&out[b].h)) {
                 if out[big].h > 1.1 * il && !out.iter().any(|t| t.role == "Title" && t.h > out[big].h) {
@@ -583,7 +583,7 @@ pub fn dynamic_of(t: &str) -> Option<&'static str> {
 }
 
 fn role_of(text: Option<&str>, x: f64, y: f64, w: f64, h: f64, page_w: f64, staves: &[Staff]) -> &'static str {
-    let il = staves.first().map(|s| (s.bottom - s.top) / 4.0).unwrap_or(20.0);
+    let il = staves.first().map(|s| crate::raster::interline(s)).unwrap_or(20.0);
     let first_top = staves.iter().map(|s| s.top).fold(f64::MAX, f64::min);
     // Sprungtexte (D.C., Fine …) und Volta-Zahlen gehören zu den Takten, nicht zum Liedtext
     if let Some(t) = text {

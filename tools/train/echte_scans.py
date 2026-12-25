@@ -73,6 +73,13 @@ def found(r):
     staves = defaultdict(set)
     for n in r["notes"] or []:
         staves[sysof.get(n["measure"], 0)].add(n["staff"])
+    # Zeilen je System aus den Schlüsseln: eine leere Zeile (nur Pausen oder nichts gelesen) zählt mit
+    first, sizes = 0, [len(k[0]) for k in r.get("keys") or []]
+    ids = sorted(set(sysof.values()))
+    if len(sizes) == len(ids):
+        for s, n in zip(ids, sizes):
+            staves[s] = set(range(first, first + n))
+            first += n
     rank = {(s, k): i for s, ks in staves.items() for i, k in enumerate(range(min(ks), max(ks) + 1))}
     nm = max(sysof, default=-1) + 1
     out = [[] for _ in range(nm)]

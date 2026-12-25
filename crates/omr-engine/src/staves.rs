@@ -307,6 +307,9 @@ pub fn fix_shift(s: &mut Staff, bin: &Binary, il: f64) -> bool {
     }
     let sum = |o: usize| sup[o..o + 5].iter().sum::<f64>() / n;
     let best = (0..5).max_by(|&a, &b| sum(a).total_cmp(&sum(b))).unwrap_or(2);
+    if std::env::var("OMR_TRACK").is_ok() {
+        eprintln!("Lage {:.0}: {:?} beste {best}", s.top, sup.iter().map(|v| (v / n * 100.0).round() as i32).collect::<Vec<_>>());
+    }
     if best == 2 || sum(best) < sum(2) + 0.2 {
         return false;
     }
@@ -332,6 +335,8 @@ pub fn extend_to_margin(staves: &mut [Staff], bin: &Binary, il: f64) {
     };
     let wide: Vec<&Staff> = staves.iter().filter(|s| s.right - s.left > 0.8 * widest).collect();
     if wide.len() < 3 {
+        // Ausschnitt mit einem System: die Zeile dicht daneben zeigt, wo der Rand ist
+        extend_to_neighbour(staves, il);
         return;
     }
     let (ml, mr) = (median(wide.iter().map(|s| s.left).collect()), median(wide.iter().map(|s| s.right).collect()));
@@ -369,6 +374,111 @@ pub fn extend_to_margin(staves: &mut [Staff], bin: &Binary, il: f64) {
                 if right { line.push(q) } else { line.insert(0, q) }
             }
             if right { s.right = goal } else { s.left = goal }
+            s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
+            s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
+        }
+    }
+}
+
+/// Alle fünf Linien zusammen über die ganze Breite nachführen (schiefe, gebogene Zeilen; verlängerte Enden):
+/// Je Fenster die Höhe, bei der am meisten Linie liegt, mit kleinen Schritten von Fenster zu Fenster.
+pub fn track(s: &mut Staff, ridge: &Binary, il: f64) {
+    const R: usize = 18;
+    let step = 0.07 * il;
+    let win = 1.5 * il;
+    let n = ((s.right - s.left) / win) as usize;
+    if n < 4 {
+        return;
+    }
+    let y_at = |line: usize, x: f64| crate::raster::line_y(s, line, x);
+    let on = |x: f64, y: f64| {
+        (-1..=1).any(|d| {
+            let yy = y.round() as i64 + d;
+            x >= 0.0 && (x as u32) < ridge.width && yy >= 0 && (yy as u32) < ridge.height && ridge.get(x as u32, yy as u32)
+        })
+    };
+    let k = 2 * R + 1;
+    let mut cost = vec![0f64; k];
+    for (i, c) in cost.iter_mut().enumerate() {
+        *c = 0.004 * (i as f64 - R as f64).abs();
+    }
+    let mut back: Vec<Vec<usize>> = Vec::with_capacity(n);
+    for w in 0..n {
+        let x0 = s.left + w as f64 * win;
+        let score: Vec<f64> = (0..k)
+            .map(|i| {
+                let o = (i as f64 - R as f64) * step;
+                let (mut h, mut m) = (0, 0);
+                let mut x = x0;
+                while x < x0 + win {
+                    for l in 0..5 {
+                        m += 1;
+                        h += on(x, y_at(l, x) + o) as i32;
+                    }
+                    x += 2.0;
+                }
+                h as f64 / m.max(1) as f64
+            })
+            .collect();
+        let mut next = vec![f64::MAX; k];
+        let mut from = vec![0usize; k];
+        for i in 0..k {
+            for j in i.saturating_sub(3)..=(i + 3).min(k - 1) {
+                let c = cost[j] + 0.03 * (i as f64 - j as f64).abs();
+                if c < next[i] {
+                    next[i] = c;
+                    from[i] = j;
+                }
+            }
+            next[i] -= score[i];
+        }
+        cost = next;
+        back.push(from);
+    }
+    let mut i = (0..k).min_by(|&a, &b| cost[a].total_cmp(&cost[b])).unwrap();
+    let mut off = vec![0f64; n];
+    for w in (0..n).rev() {
+        off[w] = (i as f64 - R as f64) * step;
+        i = back[w][i];
+    }
+    if std::env::var("OMR_TRACK").is_ok() {
+        eprintln!("Zeile {:.0}: nachgeführt {:.1} … {:.1} … {:.1} (größte {:.1})", s.top, off[0], off[n / 2], off[n - 1], off.iter().fold(0.0f64, |a, b| a.max(b.abs())));
+    }
+    if off.iter().all(|o| o.abs() < 1.5 * step) {
+        return;
+    }
+    let smooth: Vec<f64> = (0..n).map(|w| { let (a, b) = (w.saturating_sub(1), (w + 1).min(n - 1)); off[a..=b].iter().sum::<f64>() / (b - a + 1) as f64 }).collect();
+    let xs: Vec<(f64, f64)> = std::iter::once((s.left, smooth[0])).chain(smooth.iter().enumerate().map(|(w, o)| (s.left + (w as f64 + 0.5) * win, *o))).chain(std::iter::once((s.right, smooth[n - 1]))).collect();
+    let lines: Vec<Vec<[f64; 2]>> = (0..s.lines.len()).map(|l| xs.iter().map(|&(x, o)| [x, y_at(l, x) + o]).collect()).collect();
+    s.lines = lines;
+    s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
+    s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
+}
+
+/// Zwei Zeilen dicht untereinander beginnen und enden gemeinsam: die kürzere verlängern.
+fn extend_to_neighbour(staves: &mut [Staff], il: f64) {
+    for k in 1..staves.len() {
+        if staves[k].top - staves[k - 1].bottom > 9.0 * il {
+            continue;
+        }
+        for (a, b) in [(k - 1, k), (k, k - 1)] {
+            let (l, r) = (staves[b].left, staves[b].right);
+            let s = &mut staves[a];
+            for (right, edge, goal) in [(false, s.left, l), (true, s.right, r)] {
+                let far = if right { goal - edge } else { edge - goal };
+                if far < 1.0 * il || far > 12.0 * il {
+                    continue;
+                }
+                let m = &s.lines[2];
+                let (p, q) = (m[0], m[m.len() - 1]);
+                let g = if q[0] - p[0] > 20.0 * il { (q[1] - p[1]) / (q[0] - p[0]) } else { 0.0 };
+                for line in s.lines.iter_mut() {
+                    let e = if right { line[line.len() - 1] } else { line[0] };
+                    let n = [goal, e[1] + g * (goal - edge)];
+                    if right { line.push(n) } else { line.insert(0, n) }
+                }
+                if right { s.right = goal } else { s.left = goal }
+            }
             s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
             s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
         }

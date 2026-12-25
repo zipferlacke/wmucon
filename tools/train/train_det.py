@@ -350,6 +350,23 @@ class Strips(torch.utils.data.Dataset):
             rand = np.full((1, H // STRIDE, 1), 0.25, np.float32)
             rand[:, 5:27] = 1
             valid = valid * rand
+        # Vorzeichen (♯/♮ sehen sich ähnlich) und Köpfe, die im Akkord aneinanderstoßen, zählen mehr
+        gew = np.ones((1, H // STRIDE, TILE // STRIDE), np.float32)
+        heads = [q for q in boxes if classes[q[0]] in ("head_filled", "head_half", "head_whole")]
+        for q in boxes:
+            c = classes[q[0]]
+            g = 1.0
+            if c in ("sharp", "flat", "natural", "double_sharp", "double_flat"):
+                g = 3.0
+            elif c.startswith("head_"):
+                cx, cy = (q[1] + q[3]) / 2, (q[2] + q[4]) / 2
+                if any(o is not q and abs((o[1] + o[3]) / 2 - cx) < 10 and abs((o[2] + o[4]) / 2 - cy) < 10 for o in heads):
+                    g = 2.0
+            if g > 1:
+                a0, b0, a1, b1 = int(q[1] // STRIDE), int(q[2] // STRIDE), math.ceil(q[3] / STRIDE), math.ceil(q[4] / STRIDE)
+                z = gew[:, max(0, b0) : b1, max(0, a0) : a1]
+                np.maximum(z, g, out=z)
+        valid = valid * gew
         valid = np.ascontiguousarray(np.broadcast_to(valid, heat.shape)).astype(np.float32)
         return torch.from_numpy(x[None]), torch.from_numpy(heat), torch.from_numpy(size), torch.from_numpy(off), torch.from_numpy(mask * valid.max(0)), torch.from_numpy(valid)
 

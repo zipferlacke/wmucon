@@ -155,6 +155,9 @@ fn add_faint(image: &GrayImage, scale: &Scale, mut staves: Vec<Staff>) -> Vec<St
             }
         }
     }
+    for s in staves.iter_mut() {
+        crate::staves::track(s, &bin, il as f64);
+    }
     for (y, _) in rows.iter().enumerate().filter(|(_, free)| !**free) {
         bin.data[y * w..(y + 1) * w].fill(false);
     }
@@ -164,7 +167,7 @@ fn add_faint(image: &GrayImage, scale: &Scale, mut staves: Vec<Staff>) -> Vec<St
     let (left, right) = (staves.iter().map(|s| s.left).fold(f64::MAX, f64::min), staves.iter().map(|s| s.right).fold(f64::MIN, f64::max));
     let mut found = false;
     for mut s in detect(&bin, scale, &Params::BROKEN) {
-        let gap = (s.bottom - s.top) / 4.0;
+        let gap = crate::raster::interline(&s);
         if s.right - s.left >= 0.7 * usual && s.left > left - 3.0 * il as f64 && s.right < right + 3.0 * il as f64 && (gap / il as f64 - 1.0).abs() < 0.25 && free(s.top, s.bottom, &staves) {
             // Enden wie bei der nächsten Nachbarzeile
             if let Some(o) = staves.iter().min_by(|a, b| (a.top - s.top).abs().total_cmp(&(b.top - s.top).abs())) {

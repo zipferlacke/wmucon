@@ -297,7 +297,8 @@ fn recheck_inner(st: &PageState, img: GrayImage, region: Region, hint: Hint, ocr
 
 /// Bericht für die Oberfläche aus dem aktuellen Seitenzustand bauen.
 pub fn make_report(pages: &[PageState]) -> Report {
-    let music: Vec<PageMusic> = pages.iter().map(|p| p.music.clone()).collect();
+    let mut music: Vec<PageMusic> = pages.iter().map(|p| p.music.clone()).collect();
+    crate::music::carry_meters(&mut music);
     let time = infer_time(&music);
 
     let book = OmrBook {
@@ -376,11 +377,11 @@ pub fn make_report(pages: &[PageState]) -> Report {
 
     // Takt-Ampel: passt die Taktlänge zur (erkannten) Taktart?
     let (mut agree, mut partial, mut differ) = (0, 0, 0);
-    for (page, state) in report.pages.iter_mut().zip(pages) {
-        let measures: Vec<_> = state.music.systems.iter().flat_map(|s| s.measures.iter()).collect();
+    for ((page, state), music) in report.pages.iter_mut().zip(pages).zip(&music) {
+        let measures: Vec<_> = music.systems.iter().flat_map(|s| s.measures.iter().map(|m| (m, m.meter.or(s.meter).or(time)))).collect();
         if measures.len() == page.measures.len() {
             let mut number = 0;
-            for (mb, m) in page.measures.iter_mut().zip(measures) {
+            for (mb, (m, time)) in page.measures.iter_mut().zip(measures) {
                 number += 1;
                 let (status, share) = measure_status(m, time);
                 mb.status = status;
@@ -397,11 +398,11 @@ pub fn make_report(pages: &[PageState]) -> Report {
         page.warnings.splice(0..0, state.notes.iter().cloned());
         // „Bitte prüfen“: Lücken/überfüllte Takte, unbekannte Zeichen, automatisch ergänzte Stellen
         let il = state.scale.map(|s| s.interline as f64).unwrap_or(20.0);
-        let mut checks = crate::music::measure_checks(&state.music, &state.staves, time, il);
+        let mut checks = crate::music::measure_checks(music, &state.staves, time, il);
         // Takt (Index, Fläche) einer Stelle in Zeile k
         let area_of = |k: usize, x: f64| -> (Option<usize>, Option<[f64; 4]>) {
             let mut mi = 0;
-            for sys in &state.music.systems {
+            for sys in &music.systems {
                 for m in &sys.measures {
                     if sys.staves.contains(&k) && x >= m.left - 0.3 * il && x < m.right + 0.3 * il {
                         let st = &state.staves[k];
@@ -444,7 +445,7 @@ pub fn make_report(pages: &[PageState]) -> Report {
             })
         });
         checks.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
-        let (notes, info) = crate::music::note_views(&state.music, &state.staves, &state.symbols, &checks, il);
+        let (notes, info) = crate::music::note_views(music, &state.staves, &state.symbols, &checks, il);
         page.notes = notes;
         page.staff_info = info;
         for i in page.staff_info.iter_mut() {
@@ -452,7 +453,7 @@ pub fn make_report(pages: &[PageState]) -> Report {
         }
         // Dynamik und Sprungtexte (für die Ergebnisansicht)
         page.directions.clear();
-        for sys in &state.music.systems {
+        for sys in &music.systems {
             for m in &sys.measures {
                 for &(j, x, name) in &m.dynamics {
                     if let Some(&k) = sys.staves.get(j) {
@@ -532,7 +533,7 @@ pub struct RegionNote {
 pub fn region_notes(st: &PageState, img: &image::GrayImage, r: Region) -> Vec<RegionNote> {
     let mut out: Vec<RegionNote> = Vec::new();
     for (k, s) in st.staves.iter().enumerate() {
-        let il = (s.bottom - s.top) / 4.0;
+        let il = crate::raster::interline(s);
         // Notenzeile samt Hilfslinien muss das Rechteck berühren
         if s.bottom + 3.0 * il < r.y || s.top - 3.0 * il > r.y + r.h || s.right < r.x || s.left > r.x + r.w {
             continue;
