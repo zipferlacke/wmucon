@@ -19,7 +19,17 @@
                 "Bugfix: Töne, die untereinander stehen, werden gleichzeitig gesetzt statt nacheinander; eine zweite Stimme beginnt an der richtigen Stelle im Takt.",
                 "Bugfix: Einzelne Achtel und Sechzehntel mit Fähnchen werden auf Scans seltener als Viertel gelesen.",
                 "Bugfix: Tonarten, Vorzeichen und Taktstriche werden auf Scans öfter richtig erkannt, und blasse oder unterbrochene Notenlinien werden gefunden.",
-                "Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System."
+                "Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System.",
+                "Neu: Oktavzeichen (8 oder 8va mit gestrichelter Linie) werden gelesen, angezeigt und ausgegeben; die Töne darunter klingen in der richtigen Lage.",
+                "Neu: Der Violinschlüssel mit kleiner 8 (Tenorstimme) sowie Tenor-, Sopran- und weitere Schlüssel werden erkannt.",
+                "Neu: Geht ein Takt nicht auf, wird er mit allen Zeilen zusammen neu gelesen, sodass untereinanderstehende Töne gleichzeitig beginnen.",
+                "Neu: Das Ergebnis ist auf breiten Bildschirmen von Anfang an rechts geöffnet.",
+                "Bugfix: Blasse Notenzeilen und blasse Zeilenanfänge auf Scans werden gefunden, zusammengehörige Zeilen werden zuverlässiger verbunden.",
+                "Bugfix: Töne weit über oder unter der Notenzeile werden auf der richtigen Höhe gelesen.",
+                "Bugfix: Ein Vorzeichen gilt nur noch bis zum nächsten Taktstrich, auch bei Mensurstrichen, und geht nicht mehr auf die Nachbarnote über.",
+                "Bugfix: Atemzeichen stehen hinter der Note, nach der geatmet wird.",
+                "Bugfix: Unterbrochene Taktstriche in alten Drucken werden erkannt.",
+                "Bugfix: Seiten mit angeschnittenen Notenzeilen am Rand führen nicht mehr zum Abbruch der Erkennung."
             ]
         },
         {

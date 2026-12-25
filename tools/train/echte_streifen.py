@@ -11,6 +11,7 @@ Gewicht (`skip`: x-Bereiche, die im Training nicht zählen). Nur Scans benutzen,
 Training erlaubt (OLiMPiC: CC BY-SA), und nie Stücke aus der Prüfmenge.
 """
 import json
+import os
 import re
 import shutil
 import sys
@@ -25,7 +26,7 @@ import torch
 from echte_scans import found, truth
 
 ROOT = Path(__file__).resolve().parent
-CLASSES = json.loads((ROOT / "../../crates/omr-engine/models/det.json").read_text())["classes"]
+CLASSES = json.loads(Path(os.environ["DET_KLASSEN"]).read_text())["classes"] if os.environ.get("DET_KLASSEN") else json.loads((ROOT / "../../crates/omr-engine/models/det.json").read_text())["classes"]
 ID = {c: i for i, c in enumerate(CLASSES)}
 HEADS = ("head_filled", "head_half", "head_whole", "head_breve")
 RESTS = ("rest_whole", "rest_half", "rest_quarter", "rest_8", "rest_16", "rest_32")
@@ -44,8 +45,9 @@ def net(paths):
     ms = []
     for p in paths:
         ck = torch.load(p, map_location="cpu")
-        m = ns["Det"](len(CLASSES))
-        m.load_state_dict(ck.get("model", ck))
+        sd = ck.get("model", ck)
+        m = ns["Det"](sd["heat.1.weight"].shape[0], "m16.0.a.0.weight" in sd)
+        m.load_state_dict(sd)
         ms.append(m.eval())
     return ms
 
@@ -73,7 +75,7 @@ def columns(xml):
     """Je Takt und Zeile: Spalten [Zeitpunkt, Noten/Pausen] mit Höhe im System, wie gedruckt."""
     out, base = [], 0
     for part in ET.parse(xml).getroot().findall("part"):
-        nst, div, clef = 1, 1.0, {}
+        nst, div, clef, shift = 1, 1.0, {}, {}
         for mi, m in enumerate(part.findall("measure")):
             while len(out) <= mi:
                 out.append({})
@@ -86,6 +88,12 @@ def columns(xml):
                         sign, line = c.findtext("sign"), int(c.findtext("line") or 2)
                         ref = {"G": 4 * 7 + 4, "F": 3 * 7 + 3, "C": 4 * 7}.get(sign, 32) + 7 * int(c.findtext("clef-octave-change") or 0)
                         clef.setdefault(int(c.get("number") or 1), []).append((mi, t, ref - 2 * (line - 3)))  # Ton der Mittellinie
+                elif e.tag == "direction" and e.find("direction-type/octave-shift") is not None:
+                    o = e.find("direction-type/octave-shift")
+                    st = int(e.findtext("staff") or 1)
+                    n = 14 if o.get("size") == "15" else 7
+                    # „8va“ (type=down): gedruckt eine Oktave tiefer als klingend
+                    shift.setdefault(st, []).append(((mi, t), {"down": -n, "up": n}.get(o.get("type"), 0)))
                 elif e.tag == "backup":
                     t -= float(e.findtext("duration")) / div
                 elif e.tag == "forward":
@@ -121,8 +129,10 @@ def columns(xml):
             for k, ns in mm.items():
                 if base <= k < base + nst:
                     cl = sorted(clef.get(k - base + 1, [(0, 0, 34)]), key=lambda c: c[:2])
+                    sh = sorted(shift.get(k - base + 1, []), key=lambda c: (c[0], c[1] != 0))
                     for n in ns:
                         if "dia" in n and "pos" not in n:
+                            n["dia"] += ([c[1] for c in sh if c[0] <= n["mt"]] or [0])[-1]
                             n["pos"] = n["dia"] - ([c[2] for c in cl if c[:2] <= n["mt"]] or [cl[0][2]])[-1]
         base += nst
     return out
@@ -353,6 +363,53 @@ def label(cands, meas, x0, x1, stat):
     return out, notes, holes
 
 
+def headers(xml):
+    """Schlüssel und Tonart je Zeile am Anfang des Systems."""
+    out = []
+    for part in ET.parse(xml).getroot().findall("part"):
+        m = part.find("measure")
+        nst = max([int(a.findtext("staves") or 1) for a in m.findall("attributes")] or [1])
+        clef, key = {}, 0
+        a = m.find("attributes")
+        if a is not None:
+            key = int(a.findtext("key/fifths") or 0)
+            for c in a.findall("clef"):
+                clef.setdefault(int(c.get("number") or 1), c.findtext("sign"))
+        out += [(clef.get(i + 1), key) for i in range(nst)]
+    return out
+
+
+def label_header(cands, x1, clef, key, stat):
+    """Zeichen vor dem ersten Takt: Schlüssel und Tonart müssen zur Lösung passen, sonst None."""
+    inside = [c for c in cands if c[2] < x1 and abs(c[3] - MID) < 40]
+    want = {"G": "clef_g", "F": "clef_f", "C": "clef_c"}.get(clef)
+    cl = [c for c in inside if c[0].startswith("clef_") and c[0] != "clef_8" and c[1] > 0.1]
+    if not want or not cl:
+        return None
+    c = max(cl, key=lambda c: c[1] + (0.3 if c[0] == want else 0))
+    if any(abs(o[2] - c[2]) > 12 and o[1] > 0.4 for o in cl):
+        return None
+    out = [[want, *c[2:]]]
+    acc = sorted((a for a in inside if a[0] in ("sharp", "flat", "natural") and a[2] > c[2] + 6), key=lambda a: -a[1])
+    keep = []
+    for a in acc:
+        if a[1] > 0.12 and not any(abs(a[2] - b[2]) < 3.5 for b in keep):
+            keep.append(a)
+    keep = keep[: abs(key)] if len(keep) >= abs(key) and all(a[1] < 0.4 for a in keep[abs(key) :]) else keep
+    if len(keep) != abs(key):
+        return None
+    off = {"clef_g": 0, "clef_f": -2, "clef_c": -1}[want]
+    order = [4, 7, 3, 6, 2, 5, 1] if key < 0 else [8, 5, 9, 6, 3, 7, 4]
+    for a, st in zip(sorted(keep, key=lambda a: a[2]), order):
+        y = a[3] + (0.22 * a[5] if key < 0 else 0)
+        if abs(y - (MID + 16 - 4 * (st + off))) > 5:
+            return None
+        out.append(["flat" if key < 0 else "sharp", *a[2:]])
+    out += [[a[0], *a[2:]] for a in inside if a[0].startswith("time_") and a[1] > 0.35 and a[2] > c[2] + 6]
+    stat["kopf gut"] += 1
+    return out
+
+
 def main():
     torch.set_num_threads(1)
     src, st, ziel, models = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), net(sys.argv[4].split(","))
@@ -369,6 +426,9 @@ def main():
                 continue
             best = max(range(max(1, nf - np_ + 1)), key=lambda o: sum(sum((Counter(n[:2] for n in a) & Counter((n[0] - o, n[1]) for n in b)).values()) for a, b in [(sum(T, []), sum(F, []))]))
             pr = pairs(T, [[(n[0] - best, *n[1:]) for n in m] for m in F])
+            text = Path(xml).read_text()
+            oct_, tri_ = "octave-shift" in text, "<time-modification>" in text
+            H = headers(xml)
             C, ms = columns(xml), {m["index"]: m for m in r["measures"]}
             for k in range(np_):
                 if best + k >= len(r["streifen"]):
@@ -392,6 +452,13 @@ def main():
                     boxes += lab[0]
                     notes += lab[1]
                     holes += lab[2]
+                if ms:
+                    x0 = (min(m["x"] for m in ms.values()) - s["x0"]) / s["k"]
+                    hd = label_header(cands, x0, *H[k], stat) if k < len(H) and pr and min(pr)[0] == 0 else None
+                    stat["köpfe"] += 1
+                    if hd:
+                        ok.append((0.0, x0))
+                        boxes += hd
                 if not ok:
                     continue
                 # Lücken ohne gesicherten Takt
@@ -406,7 +473,7 @@ def main():
                 shutil.copy(st / s["img"], ziel / "streifen" / s["img"])
                 rows += 1
                 b = [[ID[c], round(x - w / 2, 1), round(y - h / 2, 1), round(x + w / 2, 1), round(y + h / 2, 1)] for c, x, y, w, h in boxes]
-                f.write(json.dumps({"img": s["img"], "group": 100, "boxes": b, "skip": skip, "notes": notes}) + "\n")
+                f.write(json.dumps({"img": s["img"], "group": 100, "unsicher": [ID[c] for c, there in (("ottava", oct_), ("tuplet", tri_)) if there and c in ID], "boxes": b, "skip": skip, "notes": notes}) + "\n")
     print(rows, "Streifen", dict(stat))
 
 

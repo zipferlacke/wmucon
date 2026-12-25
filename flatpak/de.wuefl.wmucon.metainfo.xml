@@ -32,6 +32,16 @@
           <li>Bug fix: single eighths and sixteenths with flags are less often read as quarters on scans.</li>
           <li>Bug fix: key signatures, accidentals and barlines are recognised correctly more often on scans, and pale or broken staff lines are found.</li>
           <li>Bug fix: staves that belong together but have separately printed barlines count as one system again.</li>
+          <li>New: octave signs (8 or 8va with a dashed line) are read, shown and exported; the notes below them sound at the right pitch.</li>
+          <li>New: the treble clef with a small 8 (tenor part) as well as tenor, soprano and other clefs are recognised.</li>
+          <li>New: when a measure does not add up, it is read again with all its staves together, so that notes printed above each other start at the same time.</li>
+          <li>New: on wide screens the result is open on the right from the start.</li>
+          <li>Bug fix: pale staves and pale line beginnings on scans are found, and staves that belong together are joined more reliably.</li>
+          <li>Bug fix: notes far above or below the staff are read at the right pitch.</li>
+          <li>Bug fix: an accidental only applies up to the next barline, also with barlines printed between the staves, and no longer carries over to the neighbouring note.</li>
+          <li>Bug fix: breath marks are placed after the note they follow.</li>
+          <li>Bug fix: broken barlines in old prints are recognised.</li>
+          <li>Bug fix: pages with staves cut off at the edge no longer stop the recognition.</li>
           <li xml:lang="de">Neu: Scans und Fotos von gedruckten Noten werden viel zuverlässiger erkannt. Die Modelle wurden mit echten Scans alter Drucke nachtrainiert; dort stimmen jetzt etwa doppelt so viele Notenwerte und mehr als doppelt so viele Einsätze wie bisher.</li>
           <li xml:lang="de">Neu: Triolen werden erkannt und als solche ausgegeben.</li>
           <li xml:lang="de">Neu: Wechselt der Schlüssel mitten in der Zeile, werden die Noten danach richtig gelesen und der neue Schlüssel wird angezeigt.</li>
@@ -42,6 +52,16 @@
           <li xml:lang="de">Bugfix: Einzelne Achtel und Sechzehntel mit Fähnchen werden auf Scans seltener als Viertel gelesen.</li>
           <li xml:lang="de">Bugfix: Tonarten, Vorzeichen und Taktstriche werden auf Scans öfter richtig erkannt, und blasse oder unterbrochene Notenlinien werden gefunden.</li>
           <li xml:lang="de">Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System.</li>
+          <li xml:lang="de">Neu: Oktavzeichen (8 oder 8va mit gestrichelter Linie) werden gelesen, angezeigt und ausgegeben; die Töne darunter klingen in der richtigen Lage.</li>
+          <li xml:lang="de">Neu: Der Violinschlüssel mit kleiner 8 (Tenorstimme) sowie Tenor-, Sopran- und weitere Schlüssel werden erkannt.</li>
+          <li xml:lang="de">Neu: Geht ein Takt nicht auf, wird er mit allen Zeilen zusammen neu gelesen, sodass untereinanderstehende Töne gleichzeitig beginnen.</li>
+          <li xml:lang="de">Neu: Das Ergebnis ist auf breiten Bildschirmen von Anfang an rechts geöffnet.</li>
+          <li xml:lang="de">Bugfix: Blasse Notenzeilen und blasse Zeilenanfänge auf Scans werden gefunden, zusammengehörige Zeilen werden zuverlässiger verbunden.</li>
+          <li xml:lang="de">Bugfix: Töne weit über oder unter der Notenzeile werden auf der richtigen Höhe gelesen.</li>
+          <li xml:lang="de">Bugfix: Ein Vorzeichen gilt nur noch bis zum nächsten Taktstrich, auch bei Mensurstrichen, und geht nicht mehr auf die Nachbarnote über.</li>
+          <li xml:lang="de">Bugfix: Atemzeichen stehen hinter der Note, nach der geatmet wird.</li>
+          <li xml:lang="de">Bugfix: Unterbrochene Taktstriche in alten Drucken werden erkannt.</li>
+          <li xml:lang="de">Bugfix: Seiten mit angeschnittenen Notenzeilen am Rand führen nicht mehr zum Abbruch der Erkennung.</li>
         </ul>
       </description>
     </release>

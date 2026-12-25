@@ -16,6 +16,24 @@ export const G = {
   trill: '', turn: '', inverted_mordent: '', mordent: '', breath: '', tremolo: '',
 };
 
+// Schlüssel: Zeichen, Stufe der Schlüssellinie, kleine 8 (−1 darunter, 1 darüber)
+const CLEFS = {
+  treble: [G.clefG, 2, 0], bass: [G.clefF, 6, 0], alto: [G.clefC, 4, 0], tenor: [G.clefC, 6, 0], soprano: [G.clefC, 0, 0],
+  treble8: [G.clefG, 2, -1], treble8up: [G.clefG, 2, 1], bass8: [G.clefF, 6, -1],
+};
+
+/** Stufen der Tonart-Vorzeichen (über der untersten Linie) je Schlüssel – wie Clef::key_places. */
+function keyPlaces(clef, key) {
+  const flats = key < 0;
+  const list = flats ? [4, 7, 3, 6, 2, 5, 1] : [8, 5, 9, 6, 3, 7, 4];
+  const own = {
+    bass: list.map((s) => s - 2), bass8: list.map((s) => s - 2), alto: list.map((s) => s - 1),
+    tenor: flats ? list.map((s) => s + 1) : [2, 6, 3, 7, 4, 8, 5],
+    soprano: flats ? [6, 2, 5, 1, 4, 0, 3] : [3, 7, 4, 8, 5, 2, 6],
+  }[clef];
+  return (own ?? list).slice(0, Math.abs(key));
+}
+
 const NOTE_OF = { breve: G.noteBreve, whole: G.noteWhole, half: G.noteHalf, quarter: G.noteQuarter, eighth: G.note8, '16th': G.note16, '32nd': G.note32 };
 const REST_OF = { breve: G.restBreve, whole: G.restWhole, half: G.restHalf, quarter: G.restQuarter, eighth: G.rest8, '16th': G.rest16, '32nd': G.rest32 };
 const HEAD_OF = { breve: G.headBreve, whole: G.headWhole, half: G.headHalf };
@@ -104,6 +122,10 @@ export function resultContent(page) {
     const half = (bottom - lineY(0)) / 8;
     return { bottom, half, il: 2 * half }; // Linienabstand je Zeile (Zeilen können verschieden groß sein)
   };
+  // kleine 8 unter (−1) bzw. über (1) dem Schlüssel
+  const eight = (oct, x, g, size) => {
+    if (oct) out.push(`<text class="r-words" x="${(x - size * 0.4).toFixed(1)}" y="${(oct < 0 ? g.bottom + size * 3.1 : g.bottom - 8 * g.half - size * 1.7).toFixed(1)}" font-size="${(size * 1.5).toFixed(1)}">8</text>`);
+  };
   const info = (k) => (page.staffInfo ?? [])[k] ?? { clef: 'treble', key: 0 };
 
   // Notenlinien, Klammern, Schlüssel, Tonart, Taktart
@@ -117,29 +139,34 @@ export function resultContent(page) {
     const g0 = geo(k, st.left);
     const il = g0.il;
     let cx = st.left + il * 0.6;
-    const clef = { treble: [G.clefG, 2], bass: [G.clefF, 6], alto: [G.clefC, 4] }[inf.clef] ?? [G.clefG, 2];
+    const clef = CLEFS[inf.clef] ?? CLEFS.treble;
     glyph(clef[0], cx, g0.bottom - clef[1] * g0.half, il, 'r-clef');
+    eight(clef[2], cx + il * 1.2, g0, il);
     for (const [x, c] of inf.clefChanges ?? []) {
-      const [ch, line] = { treble: [G.clefG, 2], bass: [G.clefF, 6], alto: [G.clefC, 4] }[c];
+      const [ch, line, oct] = CLEFS[c] ?? CLEFS.treble;
       const g = geo(k, x);
       glyph(ch, x - 0.9 * g.il, g.bottom - line * g.half, 0.75 * g.il, 'r-clef');
+      eight(oct, x, g, 0.8 * g.il);
     }
-    const off = { treble: 0, bass: -2, alto: -1 }[inf.clef] ?? 0;
     // Tonartwechsel in der Zeile: Auflösungszeichen für die alte, dann die neue Tonart
     let oldKey = inf.key;
     for (const [x, key] of inf.keyChanges ?? []) {
       const g = geo(k, x);
       const clefAt = (inf.clefChanges ?? []).filter((c) => c[0] < x + 2 * g.il).pop()?.[1] ?? inf.clef;
-      const o = { treble: 0, bass: -2, alto: -1 }[clefAt] ?? 0;
-      const places = (n) => (n > 0 ? [8, 5, 9, 6, 3, 7, 4] : [4, 7, 3, 6, 2, 5, 1]).slice(0, Math.abs(n));
+      const places = (n) => keyPlaces(clefAt, n);
       const keep = oldKey * key > 0 ? Math.min(Math.abs(oldKey), Math.abs(key)) : 0;
       const signs = [...places(oldKey).slice(keep).map((s) => [G.natural, s]), ...places(key).map((s) => [key > 0 ? G.sharp : G.flat, s])];
-      signs.forEach(([ch, s], i) => glyph(ch, x + g.il * (0.6 + i * 0.9), g.bottom - (s + o) * g.half, g.il));
+      signs.forEach(([ch, s], i) => glyph(ch, x + g.il * (0.6 + i * 0.9), g.bottom - s * g.half, g.il));
       oldKey = key;
     }
-    const order = inf.key > 0 ? [8, 5, 9, 6, 3, 7, 4] : [4, 7, 3, 6, 2, 5, 1];
+    // Oktavzeichen mit gestrichelter Linie
+    for (const [x0, x1, shift, y] of inf.ottavas ?? []) {
+      out.push(`<text class="r-words" x="${(x0 + 0.6 * il).toFixed(1)}" y="${(y + 0.5 * il).toFixed(1)}" font-size="${(il * 1.5).toFixed(1)}">8${shift > 0 ? 'va' : 'vb'}</text>`);
+      out.push(`<line class="r-line" stroke-dasharray="${(il * 0.6).toFixed(1)}" x1="${(x0 + 3.2 * il).toFixed(1)}" y1="${y.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y.toFixed(1)}"/>`);
+    }
+    const order = keyPlaces(inf.clef, inf.key);
     for (let i = 0; i < Math.abs(inf.key); i++) {
-      glyph(inf.key > 0 ? G.sharp : G.flat, cx + il * (3.2 + i * 1.0), g0.bottom - (order[i] + off) * g0.half, il);
+      glyph(inf.key > 0 ? G.sharp : G.flat, cx + il * (3.2 + i * 1.0), g0.bottom - order[i] * g0.half, il);
     }
     cx += il * (3.4 + Math.abs(inf.key) * 1.0);
     // Taktart wie im Export: Zeichen (C/¢) oder Zahlen – nur im ersten System der Seite
@@ -331,6 +358,11 @@ export function resultContent(page) {
       (n.notations ?? []).forEach((a, j) => {
         const ch = G[a];
         if (!ch) return;
+        if (a === 'breath') {
+          // Atemzeichen: über der Zeile, hinter der Note
+          if (n.voice !== 2) glyph(ch, n.x + il * 1.7, bottom - 8 * half + il * 0.3, il, 'r-art');
+          return;
+        }
         // Fermate über bzw. unter dem System, sonst dicht an den Kopf – gegenüber vom Hals
         const outside = a === 'fermata';
         const above = outside ? n.voice !== 2 : !up;

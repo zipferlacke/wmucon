@@ -292,7 +292,7 @@ mod tests {
     fn klassen_aus_json() {
         let c = super::classes(r#"{"classes": ["sharp", "flat", "stem"], "stride": 4}"#);
         assert_eq!(c, vec!["sharp", "flat", "stem"]);
-        assert_eq!(super::classes(include_str!("../models/det.json")).len(), 58);
+        assert_eq!(super::classes(include_str!("../models/det.json")).len(), 61);
     }
 }
 

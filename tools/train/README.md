@@ -116,6 +116,19 @@ OMR_LR=8e-4 python3 train_notes.py echt_koepfe.npz,ausschnitte.npz notes.onnx 5 
 Vorschlagsnoten sind in den Scans selten; `train_det.py` zeichnet deshalb beim Laden selbst welche ein
 (`add_graces`). Solche aus der Lösung, die das Modell nicht vorschlägt, bekommen kein Gewicht.
 
+**Streichquartette** (OSSQ-OMR, Lösungen CC0, Scans von IMSLP): `quartett.py` ordnet die erkannten Systeme
+einer Seite den Systemen der Lösung zu; danach geht es mit `echte_streifen.py` weiter wie oben. Ein Teil der
+Werke bleibt zum Messen übrig und kommt nie ins Training.
+
+**Zeilenanfänge:** Schlüssel, Tonart und Taktart werden auf echten Scans aus der Lösung mit beschriftet. Was sich
+dort nicht sicher sagen lässt, steht je Streifen als Klassenliste in `unsicher` und zählt beim Training nicht.
+
+**Oktavzeichen, 8 am Schlüssel, Triolenziffern** (Klassen `ottava`, `clef_8`, `tuplet`) sind in den Datensätzen
+selten; `add_octaves` zeichnet sie beim Laden ein. Seiten mit Tenorschlüssel kommen aus PDMX (CC BY 4.0).
+
+**Größeres Netz:** `DET_GROSS=1` (4,4 statt 1,9 Mio. Gewichte). Es beginnt mit den Gewichten des kleinen; die
+zusätzlichen Schichten starten bei null, das Ergebnis ist am Anfang also dasselbe.
+
 Ein neues Modell ohne neuen Bau ausprobieren: `OMR_DET_FILE=det.onnx OMR_NOTES_FILE=notes.onnx`.
 
 ## Mac (Apple Silicon) und Asahi Linux

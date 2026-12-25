@@ -12,9 +12,10 @@ pub struct Binary {
 }
 
 impl Binary {
+    /// außerhalb des Bildes (angeschnittene Notenzeilen): weiß
     #[inline]
     pub fn get(&self, x: u32, y: u32) -> bool {
-        self.data[(y * self.width + x) as usize]
+        x < self.width && self.data.get((y as usize) * self.width as usize + x as usize).copied().unwrap_or(false)
     }
 
     pub fn crop(&self, x0: u32, y0: u32, w: u32, h: u32) -> Binary {
@@ -25,6 +26,67 @@ impl Binary {
         }
         Binary { width: w, height: h, data }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Filter {
+    Triangle,
+    Lanczos3,
+}
+
+/// Größe ändern wie `image::imageops::resize`, aber zeilenweise auf allen Kernen und für Graustufen
+/// zugeschnitten – ein Vielfaches schneller, Ergebnis bis auf Rundung gleich.
+pub fn resize(img: &GrayImage, w: u32, h: u32, filter: Filter) -> GrayImage {
+    let (sw, sh) = img.dimensions();
+    if (sw, sh) == (w, h) || w == 0 || h == 0 || sw == 0 || sh == 0 {
+        return img.clone();
+    }
+    let sinc = |x: f32| if x == 0.0 { 1.0 } else { (std::f32::consts::PI * x).sin() / (std::f32::consts::PI * x) };
+    let (support, f): (f32, Box<dyn Fn(f32) -> f32>) = match filter {
+        Filter::Triangle => (1.0, Box::new(|x: f32| (1.0 - x.abs()).max(0.0))),
+        Filter::Lanczos3 => (3.0, Box::new(move |x: f32| if x.abs() < 3.0 { sinc(x) * sinc(x / 3.0) } else { 0.0 })),
+    };
+    // je Zielpunkt: erste Quelle und Gewichte
+    let weights = |from: u32, to: u32| -> Vec<(usize, Vec<f32>)> {
+        let ratio = from as f32 / to as f32;
+        let scale = ratio.max(1.0);
+        let reach = support * scale;
+        (0..to)
+            .map(|o| {
+                let c = (o as f32 + 0.5) * ratio;
+                let l = ((c - reach).floor() as i64).clamp(0, from as i64 - 1) as usize;
+                let r = ((c + reach).ceil() as i64).clamp(l as i64 + 1, from as i64) as usize;
+                let mut ws: Vec<f32> = (l..r).map(|i| f((i as f32 - (c - 0.5)) / scale)).collect();
+                let sum: f32 = ws.iter().sum();
+                ws.iter_mut().for_each(|v| *v /= sum);
+                (l, ws)
+            })
+            .collect()
+    };
+    let (wx, wy) = (weights(sw, w), weights(sh, h));
+    let src = img.as_raw();
+    let (swu, wu) = (sw as usize, w as usize);
+    let mut mid = vec![0f32; wu * sh as usize];
+    mid.par_chunks_mut(wu).enumerate().for_each(|(y, row)| {
+        let line = &src[y * swu..(y + 1) * swu];
+        for (o, (l, ws)) in row.iter_mut().zip(&wx) {
+            *o = ws.iter().zip(&line[*l..]).map(|(k, &p)| k * p as f32).sum();
+        }
+    });
+    let mut out = GrayImage::new(w, h);
+    out.par_chunks_mut(wu).enumerate().for_each(|(y, row)| {
+        let (l, ws) = &wy[y];
+        let mut acc = vec![0f32; wu];
+        for (i, k) in ws.iter().enumerate() {
+            for (a, m) in acc.iter_mut().zip(&mid[(l + i) * wu..(l + i + 1) * wu]) {
+                *a += k * m;
+            }
+        }
+        for (o, a) in row.iter_mut().zip(&acc) {
+            *o = a.round().clamp(0.0, 255.0) as u8;
+        }
+    });
+    out
 }
 
 /// Hintergrund ausgleichen: teilt durch eine grobe Schätzung der Papierhelligkeit.
@@ -60,7 +122,7 @@ pub fn flatten_background(img: &GrayImage) -> GrayImage {
         }
     }
     let bg = image::imageops::blur(&bg, 1.5);
-    let bg = image::imageops::resize(&bg, w, h, image::imageops::FilterType::Triangle);
+    let bg = resize(&bg, w, h, Filter::Triangle);
 
     let mut out = GrayImage::new(w, h);
     let wu = (w as usize).max(1);
@@ -83,39 +145,64 @@ pub fn sauvola(img: &GrayImage, window: u32, k: f32) -> Binary {
 pub fn sauvola_cut(img: &GrayImage, window: u32, k: f32, cut: f64) -> Binary {
     let (w, h) = img.dimensions();
     let (wu, hu) = (w as usize, h as usize);
-    // Integralbilder für Summe und Quadratsumme
-    let mut sum = vec![0f64; (wu + 1) * (hu + 1)];
-    let mut sq = vec![0f64; (wu + 1) * (hu + 1)];
-    for y in 0..hu {
-        let mut rs = 0f64;
-        let mut rq = 0f64;
-        for x in 0..wu {
-            let v = img.as_raw()[y * wu + x] as f64;
-            rs += v;
-            rq += v * v;
-            let i = (y + 1) * (wu + 1) + x + 1;
-            sum[i] = sum[i - (wu + 1)] + rs;
-            sq[i] = sq[i - (wu + 1)] + rq;
-        }
-    }
     let r = (window / 2).max(1) as usize;
     let mut data = vec![false; wu * hu];
-    data.par_chunks_mut(wu.max(1)).enumerate().for_each(|(y, row)| {
-        let y0 = y.saturating_sub(r);
-        let y1 = (y + r + 1).min(hu);
-        for x in 0..wu {
-            let x0 = x.saturating_sub(r);
-            let x1 = (x + r + 1).min(wu);
-            let n = ((y1 - y0) * (x1 - x0)) as f64;
-            let a = |yy: usize, xx: usize| yy * (wu + 1) + xx;
-            let s = sum[a(y1, x1)] - sum[a(y0, x1)] - sum[a(y1, x0)] + sum[a(y0, x0)];
-            let q = sq[a(y1, x1)] - sq[a(y0, x1)] - sq[a(y1, x0)] + sq[a(y0, x0)];
-            let mean = s / n;
-            let var = (q / n - mean * mean).max(0.0);
-            let t = mean * (1.0 + k as f64 * (var.sqrt() / 128.0 - 1.0));
-            let v = img.as_raw()[y * wu + x] as f64;
-            // sehr helle Bereiche nie schwarz (verhindert Rauschen auf leerem Papier)
-            row[x] = v < t && v < cut;
+    let px = img.as_raw();
+    // Zeilenblöcke gleichzeitig; je Block laufen Spaltensummen (ganzzahlig, also exakt) mit
+    const ROWS: usize = 96;
+    data.par_chunks_mut((wu * ROWS).max(1)).enumerate().for_each(|(bi, block)| {
+        let first = bi * ROWS;
+        let mut cs = vec![0u32; wu];
+        let mut cq = vec![0u32; wu];
+        let add = |y: usize, plus: bool, cs: &mut [u32], cq: &mut [u32]| {
+            for ((s, q), &p) in cs.iter_mut().zip(cq.iter_mut()).zip(&px[y * wu..(y + 1) * wu]) {
+                let v = p as u32;
+                if plus {
+                    *s += v;
+                    *q += v * v;
+                } else {
+                    *s -= v;
+                    *q -= v * v;
+                }
+            }
+        };
+        let (mut top, mut bot) = (first.saturating_sub(r), first.saturating_sub(r));
+        for (yi, row) in block.chunks_mut(wu.max(1)).enumerate() {
+            let y = first + yi;
+            let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(hu));
+            while bot < y1 {
+                add(bot, true, &mut cs, &mut cq);
+                bot += 1;
+            }
+            while top < y0 {
+                add(top, false, &mut cs, &mut cq);
+                top += 1;
+            }
+            let (mut s, mut q) = (0u64, 0u64);
+            let (mut l, mut rr) = (0usize, 0usize);
+            for x in 0..wu {
+                let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(wu));
+                while rr < x1 {
+                    s += cs[rr] as u64;
+                    q += cq[rr] as u64;
+                    rr += 1;
+                }
+                while l < x0 {
+                    s -= cs[l] as u64;
+                    q -= cq[l] as u64;
+                    l += 1;
+                }
+                let v = px[y * wu + x] as f64;
+                // sehr helle Bereiche nie schwarz (verhindert Rauschen auf leerem Papier)
+                if v >= cut {
+                    continue;
+                }
+                let n = ((y1 - y0) * (x1 - x0)) as f64;
+                let mean = s as f64 / n;
+                let var = (q as f64 / n - mean * mean).max(0.0);
+                let t = mean * (1.0 + k as f64 * (var.sqrt() / 128.0 - 1.0));
+                row[x] = v < t;
+            }
         }
     });
     Binary { width: w, height: h, data }
@@ -203,4 +290,21 @@ pub fn rotate(img: &GrayImage, deg: f32) -> GrayImage {
         }
     });
     out
+}
+
+#[cfg(test)]
+mod tests_resize {
+    use super::*;
+
+    #[test]
+    fn wie_die_bibliothek() {
+        let img = GrayImage::from_fn(61, 43, |x, y| Luma([((x * 37 + y * 91 + x * y) % 256) as u8]));
+        for (w, h) in [(150, 101), (31, 20), (61, 90)] {
+            for (f, g) in [(Filter::Triangle, image::imageops::FilterType::Triangle), (Filter::Lanczos3, image::imageops::FilterType::Lanczos3)] {
+                let (a, b) = (resize(&img, w, h, f), image::imageops::resize(&img, w, h, g));
+                let worst = a.as_raw().iter().zip(b.as_raw()).map(|(p, q)| p.abs_diff(*q)).max().unwrap();
+                assert!(worst <= 2, "{w}x{h}: {worst}");
+            }
+        }
+    }
 }

@@ -17,7 +17,8 @@ const KIND = {
   unknown: ['Unbekanntes Zeichen', 'Unknown symbol'],
   'line-end': ['Zeilenstrich (Ende einer Liedzeile)', 'Line-end tick'], figure: ['Bezifferung', 'Figured bass'], bracket: ['Systemklammer', 'System bracket'], part: ['Teil eines erkannten Zeichens', 'Part of a recognised symbol'],
   sharp: ['Kreuz', 'Sharp'], flat: ['Be', 'Flat'], natural: ['Auflösungszeichen', 'Natural'],
-  clef_g: ['Violinschlüssel', 'Treble clef'], clef_f: ['Bassschlüssel', 'Bass clef'], clef_c: ['C-Schlüssel', 'C clef'],
+  clef_g: ['Violinschlüssel', 'Treble clef'], clef_f: ['Bassschlüssel', 'Bass clef'], clef_c: ['C-Schlüssel', 'C clef'], OTTAVA: ['Oktavzeichen', 'Octave sign'], ottava: ['Oktavzeichen', 'Octave sign'],
+  clef_8: ['Kleine 8 am Schlüssel', 'Small 8 at the clef'], tuplet: ['Triolenziffer', 'Tuplet number'],
 };
 
 const SHAPE = {

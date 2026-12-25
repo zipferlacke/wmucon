@@ -11,6 +11,8 @@ pub struct Pitch {
     /// Diatonischer Index: Oktave·7 + Stufe (C=0 … H=6)
     pub diatonic: i32,
     pub alter: i32,
+    /// Vorzeichen steht direkt an dieser Note (sonst: Tonart oder früheres Vorzeichen im Takt)
+    pub own: bool,
 }
 
 impl Pitch {
@@ -53,6 +55,8 @@ pub struct Event {
     pub gap: f64,
     /// Vorschlagsnote (kleiner Kopf): klingt vor der nächsten Note, zählt nicht im Takt
     pub grace: bool,
+    /// Teil einer Gruppe mit Triolenziffer
+    pub tri: bool,
 }
 
 impl Event {
@@ -137,6 +141,8 @@ pub struct SystemMusic {
     pub clefs: Vec<Clef>,
     /// Schlüsselwechsel mitten in der Zeile, je Notenzeile (x, neuer Schlüssel)
     pub clef_changes: Vec<Vec<(f64, Clef)>>,
+    /// Oktavzeichen je Zeile: x0, x1, Versatz in Stufen, Höhe auf der Seite
+    pub ottavas: Vec<Vec<(f64, f64, i32, f64)>>,
     /// Tonartwechsel in der Zeile (alle Stimmen): x des Taktstrichs, neue Tonart
     pub key_changes: Vec<(f64, i32)>,
     pub keys: Vec<i32>,
@@ -168,22 +174,44 @@ fn clef_name(c: Clef) -> &'static str {
         Clef::Treble => "treble",
         Clef::Bass => "bass",
         Clef::Alto => "alto",
+        Clef::Tenor => "tenor",
+        Clef::Soprano => "soprano",
+        Clef::Treble8 => "treble8",
+        Clef::TrebleUp => "treble8up",
+        Clef::Bass8 => "bass8",
     }
 }
 
-/// Schlüssel für MusicXML: (Zeichen, Linie).
-fn clef_sign(c: Clef) -> (&'static str, u8) {
-    match c {
+/// Schlüssel als MusicXML-Element.
+fn clef_xml(c: Clef) -> String {
+    let (sign, line) = match c.base() {
         Clef::Treble => ("G", 2),
         Clef::Bass => ("F", 4),
-        Clef::Alto => ("C", 3),
-    }
+        Clef::Tenor => ("C", 4),
+        Clef::Soprano => ("C", 1),
+        _ => ("C", 3),
+    };
+    let oct = if c.octave() == 0 { String::new() } else { format!("<clef-octave-change>{}</clef-octave-change>", c.octave()) };
+    format!("<clef><sign>{sign}</sign><line>{line}</line>{oct}</clef>")
+}
+
+fn ottavas_of(sym: &PageSymbols, k: usize) -> Vec<(f64, f64, i32, f64)> {
+    sym.ottavas.iter().filter(|o| o.staff == k).map(|o| (o.x0, o.x1, o.shift, o.y)).collect()
+}
+
+fn shift_in(v: &[(f64, f64, i32, f64)], x: f64) -> i32 {
+    v.iter().find(|o| x >= o.0 && x <= o.1).map_or(0, |o| o.2)
 }
 
 impl SystemMusic {
     /// Tonart der Zeile j an der Stelle x
     pub fn key_at(&self, j: usize, x: f64) -> i32 {
         self.key_changes.iter().rev().find(|c| c.0 <= x).map_or(self.keys[j], |c| c.1)
+    }
+
+    /// Oktavzeichen über der Note: Versatz in Stufen (0, ±7)
+    pub fn shift_at(&self, j: usize, x: f64) -> i32 {
+        self.ottavas.get(j).map_or(0, |v| shift_in(v, x))
     }
 
     /// Schlüssel der Notenzeile `j` an der Stelle `x`.
@@ -194,11 +222,14 @@ impl SystemMusic {
 }
 
 pub fn bottom_line(clef: Clef) -> i32 {
-    match clef {
+    let base = match clef.base() {
         Clef::Treble => 4 * 7 + 2,
         Clef::Bass => 2 * 7 + 4,
-        Clef::Alto => 3 * 7 + 3,
-    }
+        Clef::Tenor => 3 * 7 + 1,
+        Clef::Soprano => 4 * 7,
+        _ => 3 * 7 + 3,
+    };
+    base + 7 * clef.octave()
 }
 
 /// Vorzeichen der Tonart für eine Stufe (0=C … 6=H).
@@ -237,7 +268,7 @@ pub fn note_views(
     il: f64,
 ) -> (Vec<omr_core::report::NoteView>, Vec<omr_core::report::StaffView>) {
     use omr_core::report::{NoteView, StaffView};
-    let mut info = vec![StaffView { clef: "treble", key: 0, time_symbol: None, time: None, group: None, clef_changes: vec![], key_changes: vec![] }; staves.len()];
+    let mut info = vec![StaffView { clef: "treble", key: 0, time_symbol: None, time: None, group: None, clef_changes: vec![], key_changes: vec![], ottavas: vec![] }; staves.len()];
     let mut out = Vec::new();
     let mut mi = 0;
     for sys in &page.systems {
@@ -248,6 +279,7 @@ pub fn note_views(
                     clef_changes: sys.clef_changes.get(j).map(|v| v.iter().map(|c| (c.0, clef_name(c.1))).collect()).unwrap_or_default(),
                     key: sys.keys[j],
                     key_changes: sys.key_changes.clone(),
+                    ottavas: sys.ottavas.get(j).cloned().unwrap_or_default(),
                     time_symbol: sys.time_symbol,
                     time: None,
                     group: sys
@@ -289,7 +321,7 @@ pub fn note_views(
                 let mut seq: Vec<(usize, &Event)> = ev.iter().enumerate().chain(gr.iter().enumerate().map(|(i, g)| (GRACE_ID + i, g))).collect();
                 seq.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
                 for (ei, e) in seq {
-                    let bl = bottom_line(sys.clef_at(j, e.x));
+                    let bl = bottom_line(sys.clef_at(j, e.x)) + sys.shift_at(j, e.x);
                     let bottom = crate::raster::line_y(st, 4, e.x);
                     let half = (bottom - crate::raster::line_y(st, 0, e.x)) / 8.0;
                     let (base, dots) = base_of(e.written());
@@ -442,6 +474,25 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
         }
     }
     regroup_by_pattern(&mut systems_idx, staves);
+    // Die kleine 8 am Violinschlüssel ist leicht übersehen: Steht sie bei derselben Stimme in mindestens
+    // der Hälfte der gleich aufgebauten Systeme, gilt sie in allen
+    let mut clef_of: Vec<Clef> = sym.headers.iter().map(|h| h.clef).collect();
+    let mut key_of: Vec<i32> = sym.headers.iter().map(|h| h.key).collect();
+    for sys in &systems_idx {
+        for (j, &k) in sys.iter().enumerate() {
+            let same: Vec<Clef> = systems_idx.iter().filter(|s| s.len() == sys.len()).map(|s| sym.headers[s[j]].clef).filter(|c| c.base() == Clef::Treble).collect();
+            let eight = same.iter().filter(|&&c| c == Clef::Treble8).count();
+            // dieselbe Zeile steht anderswo im Bassschlüssel: Klavier, keine Tenorstimme
+            let bass = systems_idx.iter().any(|s| s.len() == sys.len() && sym.headers[s[j]].clef.base() == Clef::Bass)
+                // geschweifte Klammer: Tasteninstrument
+                || sym.brackets.iter().any(|b| b.2 == "brace" && b.0 <= k && b.1 >= k && b.1 == b.0 + 1);
+            if clef_of[k].base() == Clef::Treble && eight > 0 {
+                clef_of[k] = if !bass && eight * 2 >= same.len() { Clef::Treble8 } else { Clef::Treble };
+            }
+        }
+    }
+
+    vote_headers(sym, &systems_idx, &mut clef_of, &mut key_of);
 
     let mut systems = Vec::new();
     for idx in systems_idx {
@@ -473,8 +524,8 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
         bounds.extend(xs);
         bounds.push(right);
 
-        let clefs: Vec<Clef> = idx.iter().map(|&k| sym.headers[k].clef).collect();
-        let keys: Vec<i32> = idx.iter().map(|&k| sym.headers[k].key).collect();
+        let clefs: Vec<Clef> = idx.iter().map(|&k| clef_of[k]).collect();
+        let keys: Vec<i32> = idx.iter().map(|&k| key_of[k]).collect();
         // Tonartwechsel gelten für alle Stimmen; je Taktstrich die Lesart der meisten Zeilen
         let mut key_changes: Vec<(f64, i32)> = Vec::new();
         for &b in &bounds[1..bounds.len() - 1] {
@@ -528,14 +579,111 @@ pub fn assemble(sym: &PageSymbols, staves: &[Staff], il: f64) -> PageMusic {
         let time_symbol = idx.iter().find_map(|&k| sym.headers[k].time_symbol);
         let groups = system_groups(sym, staves, &idx, il);
         let clef_changes = idx.iter().map(|&k| sym.headers[k].changes.iter().map(|c| (c.x(), c.clef)).collect()).collect();
-        systems.push(SystemMusic { key_changes, clef_changes, staves: idx, groups, time_symbol, clefs, keys, measures });
+        let ottavas = idx.iter().map(|&k| ottavas_of(sym, k)).collect();
+        systems.push(SystemMusic { key_changes, clef_changes, ottavas, staves: idx, groups, time_symbol, clefs, keys, measures });
     }
     let mut page = PageMusic { systems, verses_mapped: false };
+    mark_triplets(&mut page, sym, staves, il);
     split_unbarred(&mut page, il);
     repair_rhythm(&mut page, il);
     attach_arcs(&mut page, sym, il);
     attach_marks(&mut page, &sym.marks, il);
     page
+}
+
+/// Schlüssel und Tonart über die ganze Seite vergleichen: Ein einzelner unsicherer Zeilenanfang folgt
+/// den gleichen Zeilen der anderen Systeme und den übrigen Zeilen seines Systems.
+fn vote_headers(sym: &PageSymbols, systems: &[Vec<usize>], clefs: &mut [Clef], keys: &mut [i32]) {
+    let read: Vec<Clef> = clefs.to_vec();
+    for (s, sys) in systems.iter().enumerate() {
+        for (j, &k) in sys.iter().enumerate() {
+            if sym.headers[k].clef_prob >= 0.7 {
+                continue;
+            }
+            let others: Vec<usize> = systems.iter().enumerate().filter(|(t, o)| *t != s && o.len() == sys.len()).map(|(_, o)| o[j]).filter(|&o| sym.headers[o].clef_prob >= 0.6).collect();
+            for &o in &others {
+                let n = others.iter().filter(|&&p| read[p].base() == read[o].base()).count();
+                if n >= 2 && n * 3 >= others.len() * 2 {
+                    if read[k].base() != read[o].base() {
+                        clefs[k] = read[o];
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    let read: Vec<i32> = keys.to_vec();
+    // innerhalb des Systems: eine Zeile weicht ab, alle anderen sind einig – außer sie weicht auf der
+    // Seite immer so ab (transponierendes Instrument)
+    for (s, sys) in systems.iter().enumerate().filter(|(_, x)| x.len() >= 3) {
+        for (j, &k) in sys.iter().enumerate() {
+            let rest: Vec<i32> = sys.iter().filter(|&&o| o != k).map(|&o| read[o]).collect();
+            if rest.iter().any(|r| *r != rest[0]) || rest[0] == read[k] {
+                continue;
+            }
+            let always = systems.iter().enumerate().filter(|(t, o)| *t != s && o.len() == sys.len()).any(|(_, o)| read[o[j]] - read[o[(j + 1) % o.len()]] == read[k] - rest[0]);
+            if !always {
+                keys[k] = rest[0];
+            }
+        }
+    }
+    // zwischen zwei Systemen mit gleicher Tonart hat das mittlere weniger Zeichen: übersehen
+    let one = |s: &Vec<usize>, keys: &[i32]| s.iter().all(|&k| keys[k] == keys[s[0]]).then(|| keys[s[0]]);
+    for w in 1..systems.len().saturating_sub(1) {
+        if let (Some(a), Some(m), Some(b)) = (one(&systems[w - 1], keys), one(&systems[w], keys), one(&systems[w + 1], keys)) {
+            if a == b && m != a && m * a >= 0 && m.abs() < a.abs() && (a - m).abs() <= 3 {
+                systems[w].iter().for_each(|&k| keys[k] = a);
+            }
+        }
+    }
+}
+
+/// Triolenziffern (Erkennungsmodell) der Dreiergruppe zuordnen, über deren Mitte sie stehen.
+fn mark_triplets(page: &mut PageMusic, sym: &PageSymbols, staves: &[Staff], il: f64) {
+    for &(tx, ty) in &sym.tuplets {
+        // beste Gruppe: (Güte, System, Takt, Zeile, Ereignisse)
+        let mut best: Option<(f64, usize, usize, usize, Vec<usize>)> = None;
+        for (si, sys) in page.systems.iter().enumerate() {
+            for (mi, m) in sys.measures.iter().enumerate().filter(|(_, m)| tx > m.left && tx < m.right) {
+                for (j, ev) in m.staves.iter().enumerate() {
+                    let st = &staves[sys.staves[j]];
+                    let mid = (crate::raster::line_y(st, 0, tx) + crate::raster::line_y(st, 4, tx)) / 2.0;
+                    let dy = (ty - mid).abs() / il;
+                    if dy > 11.0 {
+                        continue;
+                    }
+                    let mut o: Vec<usize> = (0..ev.len()).collect();
+                    o.sort_by(|&a, &b| ev[a].x.total_cmp(&ev[b].x));
+                    o.dedup_by(|a, b| (ev[*a].x - ev[*b].x).abs() < 0.5 * il);
+                    for n in [3usize, 2] {
+                        for g in o.windows(n) {
+                            let (a, z) = (ev[g[0]].x, ev[g[n - 1]].x);
+                            let sum: f64 = g.iter().map(|&i| ev[i].dur).sum();
+                            // drei gleiche Teile: Summe 3·2^k
+                            let unit = sum / 3.0;
+                            if ![0.125, 0.25, 0.5, 1.0].contains(&unit) || (n == 2 && (ev[g[0]].dur - ev[g[1]].dur).abs() < 1e-6) || !g.iter().any(|&i| matches!(ev[i].kind, EventKind::Note { .. })) {
+                                continue;
+                            }
+                            let off = (tx - (a + z) / 2.0).abs() / il;
+                            if off > 1.6 {
+                                continue;
+                            }
+                            let score = off + 0.25 * dy + if n == 2 { 0.4 } else { 0.0 };
+                            if best.as_ref().is_none_or(|b| score < b.0) {
+                                best = Some((score, si, mi, j, g.to_vec()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((_, si, mi, j, g)) = best {
+            let ev = &mut page.systems[si].measures[mi].staves[j];
+            for i in g {
+                ev[i].tri = true;
+            }
+        }
+    }
 }
 
 /// Zeichen des Klassifikators an Noten (Artikulation …) bzw. Takte (Dynamik, Segno/Coda) hängen.
@@ -572,6 +720,20 @@ fn attach_marks(page: &mut PageMusic, marks: &[crate::symbols::Mark], il: f64) {
             }
             continue;
         }
+        // Atemzeichen: gehört hinter die Note davor (auch die letzte des vorigen Takts), nicht an die nächste
+        if mk.kind == "breath" {
+            for m in sys.measures[..=mi].iter_mut().rev().take(2) {
+                let last = m.staves[j].iter_mut().filter(|e| matches!(e.kind, EventKind::Note { .. }) && e.x < mk.x + 0.1 * il).max_by(|a, b| a.x.total_cmp(&b.x).then(b.voice.cmp(&a.voice)));
+                if let Some(e) = last {
+                    if !e.notations.contains(&mk.kind) {
+                        e.notations.push(mk.kind);
+                    }
+                    break;
+                }
+            }
+            continue;
+        }
+        let m = &mut sys.measures[mi];
         // nächste Note: über der Zeile → obere Stimme, darunter → untere
         let want = if mk.above { 1 } else { m.staves[j].iter().map(|e| e.voice).max().unwrap_or(1) };
         let best = m.staves[j]
@@ -727,6 +889,7 @@ pub fn split_unbarred(page: &mut PageMusic, il: f64) {
     };
     for sys in page.systems.iter_mut() {
         let mut out: Vec<MeasureMusic> = Vec::new();
+        let before = sys.measures.len();
         for m in std::mem::take(&mut sys.measures) {
             let total = m.durations().into_iter().fold(0.0, f64::max);
             if total < 1.9 * len {
@@ -832,6 +995,29 @@ pub fn split_unbarred(page: &mut PageMusic, il: f64) {
                     words: if first { m.words.clone() } else { vec![] },
                     dynamics: m.dynamics.iter().filter(|d| d.1 >= l && d.1 < r).cloned().collect(),
                 });
+            }
+        }
+        // Vorzeichen gelten nur bis zum Taktende – auch bis zu dem, das hier erst dazugekommen ist
+        if out.len() != before {
+            for (j, _) in sys.keys.iter().enumerate() {
+                for m in out.iter_mut() {
+                    let key = sys.key_changes.iter().rev().find(|c| c.0 <= m.left + il).map_or(sys.keys[j], |c| c.1);
+                    let (Some(ev), gr) = (m.staves.get_mut(j), m.graces.get_mut(j)) else { continue };
+                    let mut all: Vec<&mut Event> = ev.iter_mut().chain(gr.into_iter().flatten()).collect();
+                    all.sort_by(|a, b| a.x.total_cmp(&b.x));
+                    let mut acc: HashMap<i32, i32> = HashMap::new();
+                    for e in all {
+                        if let EventKind::Note { pitches, .. } = &mut e.kind {
+                            for p in pitches.iter_mut() {
+                                if p.own {
+                                    acc.insert(p.diatonic, p.alter);
+                                } else {
+                                    p.alter = acc.get(&p.diatonic).copied().unwrap_or_else(|| key_alter(key, p.diatonic.rem_euclid(7)));
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         sys.measures = out;
@@ -988,6 +1174,248 @@ fn find_triplets(ev: &[(f64, f64, bool)], target: f64, refs: &[(f64, f64)], il: 
 }
 
 pub fn repair_rhythm(page: &mut PageMusic, il: f64) {
+    let read = page.clone();
+    repair_streams(page, il);
+    solve_measures(page, &read, il);
+}
+
+/// Ereignisse eines Takts mit ihren möglichen Lesarten für den Taktlöser.
+fn inputs(src: &MeasureMusic, len: f64, il: f64) -> (Vec<(usize, usize)>, Vec<crate::takt::In>) {
+    use crate::takt::{In, Q};
+    let _ = il;
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    let mut evs: Vec<In> = Vec::new();
+    for (j, ev) in src.staves.iter().enumerate() {
+        for (i, e) in ev.iter().enumerate() {
+            let d = (e.dur * Q as f64).round() as i32;
+            let rest = matches!(e.kind, EventKind::Rest);
+            let more = if rest { 0.3 } else { 0.0 };
+            let mut alt = vec![(d * 2, 1.0 + more), (d / 2, 1.0 + more)];
+            if d % 9 == 0 && (d / 9).count_ones() == 1 {
+                alt.push((d * 2 / 3, 1.2 + more));
+                alt.push((d / 3, 1.6 + more));
+            } else {
+                alt.push((d * 3 / 2, if e.dot_hint { 0.3 } else { 1.2 } + more));
+            }
+            // Ganztaktpause: so lang wie der Takt
+            if rest && d >= 4 * Q && src.staves[j].len() == 1 {
+                alt.push(((len * Q as f64).round() as i32, 0.0));
+            }
+            alt.retain(|a| a.0 >= 12);
+            // Zweiunddreißigstel und punktierte Sechzehntel sind selten
+            for a in alt.iter_mut().filter(|a| a.0 < 24 || a.0 == 36) {
+                a.1 += 0.6;
+            }
+            at.push((j, i));
+            // die Ganztaktpause steht in der Taktmitte
+            let x = if rest && src.staves[j].len() == 1 { f64::MIN / 4.0 } else { e.x };
+            evs.push(In { staff: j, x, dur: d, voice: e.voice.max(1), alt, tri_hint: e.tri, rest, fixed: e.fixed });
+        }
+    }
+    let first = evs.iter().map(|e| e.x).filter(|x| *x > f64::MIN / 8.0).fold(f64::MAX, f64::min);
+    for e in evs.iter_mut().filter(|e| e.x < f64::MIN / 8.0) {
+        e.x = first;
+    }
+    (at, evs)
+}
+
+/// Takte, die nach der einfachen Reparatur noch nicht aufgehen, als Ganzes lösen (`takt.rs`), ausgehend
+/// von den gelesenen Werten.
+fn solve_measures(page: &mut PageMusic, read: &PageMusic, il: f64) {
+    use crate::takt::{solve, Q};
+    if std::env::var("OMR_TAKT").as_deref() == Ok("0") {
+        return;
+    }
+    let dbg = std::env::var("OMR_TAKT").as_deref() == Ok("2");
+    let limit: f32 = std::env::var("OMR_TAKT_MAX").ok().and_then(|v| v.parse().ok()).unwrap_or(0.25);
+    let ends = |ev: &[Event], v: u8| -> f64 { ev.iter().filter(|e| e.voice.max(1) == v).map(|e| e.gap + e.dur).sum() };
+    // Taktlänge: häufigste Summe nach der Reparatur
+    let mut counts: HashMap<i64, usize> = HashMap::new();
+    for ev in page.systems.iter().flat_map(|s| &s.measures).flat_map(|m| &m.staves) {
+        let t = ends(ev, 1);
+        if t > 0.0 {
+            *counts.entry((t * 8.0).round() as i64).or_default() += 1;
+        }
+    }
+    let common = |k: i64| [32i64, 24, 16, 48, 64, 12, 40].contains(&k);
+    let all: usize = counts.values().sum();
+    let Some((&k0, &n0)) = counts.iter().max_by_key(|(k, n)| (**n, common(**k), -**k)) else { return };
+    let mut len = k0 as f64 / 8.0;
+    // keine klare Mehrheit: die Taktlänge nehmen, mit der alle Takte zusammen am besten aufgehen
+    if n0 * 10 < all * 6 {
+        let ms: Vec<&MeasureMusic> = read.systems.iter().flat_map(|s| &s.measures).filter(|m| m.staves.iter().any(|e| !e.is_empty())).take(12).collect();
+        let mut tryl: Vec<f64> = counts.iter().filter(|(_, n)| **n * 4 >= n0).map(|(k, _)| *k as f64 / 8.0).chain([2.0, 3.0, 4.0]).filter(|l| *l >= 1.5 && *l <= 8.0 && (*l * 2.0).fract() == 0.0).collect();
+        tryl.sort_by(f64::total_cmp);
+        tryl.dedup();
+        let score = |l: f64| -> f32 {
+            ms.iter()
+                .map(|m| {
+                    let (_, evs) = inputs(m, l, il);
+                    let cap = 1.0 + 0.45 * evs.len() as f32;
+                    solve(&evs, m.staves.len(), (l * Q as f64).round() as i32, 0.6 * il).map_or(cap, |r| r.0.min(cap))
+                })
+                .sum::<f32>()
+                + if common((l * 8.0) as i64) { 0.0 } else { 0.8 }
+        };
+        let mut best = (score(len), len);
+        for l in tryl {
+            let s = score(l);
+            if s < best.0 - 0.5 {
+                best = (s, l);
+            }
+        }
+        if dbg {
+            eprintln!("Taktlöser: Länge {len} → {} ({:.1})", best.1, best.0);
+        }
+        len = best.1;
+    }
+    // passt der Takt schon? Alle Stimmen gleich lang und Untereinanderstehendes gleichzeitig
+    let consistent = |m: &MeasureMusic, len: f64| -> bool {
+        let mut on: Vec<(f64, f64)> = Vec::new();
+        for ev in &m.staves {
+            if !ev.is_empty() && (ends(ev, 1) - len).abs() > 1e-6 {
+                return false;
+            }
+            for v in [1u8, 2] {
+                let mut t = 0.0;
+                for e in ev.iter().filter(|e| e.voice.max(1) == v) {
+                    t += e.gap;
+                    if !(matches!(e.kind, EventKind::Rest) && e.dur >= 0.99 * len) {
+                        on.push((e.x, t));
+                    }
+                    t += e.dur;
+                }
+            }
+        }
+        on.sort_by(|a, b| a.0.total_cmp(&b.0));
+        on.windows(2).all(|w| if w[1].0 - w[0].0 < 0.45 * il { (w[1].1 - w[0].1).abs() < 0.05 } else { w[1].0 - w[0].0 < 0.9 * il || w[1].1 > w[0].1 - 0.01 && (w[1].0 - w[0].0 < 2.0 * il || w[1].1 > w[0].1 + 0.01) })
+    };
+    let nsys = page.systems.len();
+    for si in 0..nsys {
+        let nm = page.systems[si].measures.len();
+        for mi in 0..nm {
+            let m = &page.systems[si].measures[mi];
+            let digits = src_has_digits(&read.systems[si].measures[mi]) && !m.staves.iter().flatten().any(|e| e.tuplet > 0);
+            if m.staves.iter().all(|e| e.is_empty()) || consistent(m, len) && !digits {
+                continue;
+            }
+            // steht Späteres nicht auf demselben Einsatz wie Früheres?
+            let ordered = m.staves.iter().all(|ev| {
+                let mut on: Vec<(f64, f64)> = Vec::new();
+                for v in [1u8, 2] {
+                    let mut t = 0.0;
+                    for e in ev.iter().filter(|e| e.voice.max(1) == v) {
+                        t += e.gap;
+                        on.push((e.x, t));
+                        t += e.dur;
+                    }
+                }
+                on.sort_by(|a, b| a.0.total_cmp(&b.0));
+                on.windows(2).all(|w| w[1].0 - w[0].0 < 2.0 * il || w[1].1 > w[0].1 + 0.01)
+            });
+            // jede Zeile für sich vollständig: so lassen
+            let full = m.staves.iter().filter(|e| !e.is_empty()).all(|e| (ends(e, 1) - len).abs() < 1e-6);
+            if full && !digits && ordered {
+                continue;
+            }
+            // Auftakt, Schlusstakt, Teiltakt am Zeilenrand: in sich stimmig genügt
+            let own = m.staves.iter().filter(|e| !e.is_empty()).map(|e| ends(e, 1)).fold(0.0, f64::max);
+            // Taktwechsel: mehrere Zeilen sind unabhängig voneinander gleich lang gelesen worden. (Genau
+            // anderthalbmal so lang sind meist Triolen ohne Ziffer.)
+            let many = m.staves.iter().filter(|e| e.len() > 1).count() >= 2 && (own / len - 1.5).abs() > 1e-6 && (own * 2.0).fract() == 0.0;
+            if (own < len || many) && consistent(m, own) && !digits {
+                continue;
+            }
+            let src = &read.systems[si].measures[mi];
+            let (at, evs) = inputs(src, len, il);
+            let target = (len * Q as f64).round() as i32;
+            let most = 1.0 + limit * evs.len() as f32;
+            let mut found = solve(&evs, src.staves.len(), target, 0.6 * il);
+            // am Zeilenrand darf der Takt kürzer sein (Auftakt, Schluss, Wiederholung, geteilter Takt)
+            if (mi == 0 || mi + 1 == nm) && found.as_ref().is_none_or(|f| f.0 > most) {
+                for t in (1..).map(|k| target - k * Q / 2).take_while(|t| *t >= Q / 2) {
+                    if let Some((c, o)) = solve(&evs, src.staves.len(), t, 0.6 * il) {
+                        let c = c + 0.8;
+                        if c <= most && found.as_ref().is_none_or(|f| c < f.0) {
+                            found = Some((c, o));
+                        }
+                    }
+                }
+            }
+            let Some((cost, out)) = found else {
+                if dbg {
+                    eprintln!("Taktlöser System {si} Takt {mi}: keine Lösung ({} Noten)", evs.len());
+                }
+                continue;
+            };
+            if dbg {
+                eprintln!("Taktlöser System {si} Takt {mi}: {} Noten, Kosten {cost:.2}", evs.len());
+            }
+            if cost > most {
+                continue;
+            }
+            let mut staves = src.staves.clone();
+            for (&(j, i), o) in at.iter().zip(&out) {
+                let e = &mut staves[j][i];
+                e.dur = if o.drop { -1.0 } else { o.dur as f64 / Q as f64 };
+                e.voice = o.voice;
+                e.tuplet = if o.tri { 2 } else { 0 };
+                e.gap = o.on as f64 / Q as f64; // zunächst der Einsatz
+            }
+            for ev in staves.iter_mut() {
+                ev.retain(|e| e.dur >= 0.0);
+                let two = ev.iter().any(|e| e.voice == 2);
+                ev.sort_by(|a, b| a.voice.cmp(&b.voice).then(a.gap.total_cmp(&b.gap)));
+                // gleicher Einsatz in derselben Stimme: ein Akkord
+                let mut i = 1;
+                while i < ev.len() {
+                    if ev[i].voice == ev[i - 1].voice && (ev[i].gap - ev[i - 1].gap).abs() < 1e-6 {
+                        let o = ev.remove(i);
+                        let e = &mut ev[i - 1];
+                        if let (EventKind::Note { pitches, conf }, EventKind::Note { pitches: p2, conf: c2 }) = (&mut e.kind, o.kind) {
+                            for p in p2 {
+                                if !pitches.iter().any(|q| q.diatonic == p.diatonic) {
+                                    pitches.push(p);
+                                }
+                            }
+                            pitches.sort_by_key(|p| p.diatonic);
+                            *conf = conf.min(c2);
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+                let (mut v, mut t, mut open) = (0u8, 0.0, false);
+                let n = ev.len();
+                for i in 0..n {
+                    if ev[i].voice != v {
+                        (v, t, open) = (ev[i].voice, 0.0, false);
+                    }
+                    let on = ev[i].gap;
+                    ev[i].gap = if on - t > 1e-6 { on - t } else { 0.0 };
+                    t = on + ev[i].dur;
+                    if ev[i].tuplet > 0 {
+                        // Gruppe endet, wenn die Zeit wieder auf dem geraden Raster liegt
+                        let ticks = (t * Q as f64).round() as i32;
+                        let end = ticks % 12 == 0 || i + 1 == n || ev[i + 1].tuplet == 0 || ev[i + 1].voice != v;
+                        ev[i].tuplet = if !open { 1 } else if end { 3 } else { 2 };
+                        open = !(open && end);
+                    }
+                }
+                if !two {
+                    ev.iter_mut().for_each(|e| e.voice = e.voice.max(1));
+                }
+            }
+            page.systems[si].measures[mi].staves = staves;
+        }
+    }
+}
+
+fn src_has_digits(m: &MeasureMusic) -> bool {
+    m.staves.iter().flatten().any(|e| e.tri)
+}
+
+fn repair_streams(page: &mut PageMusic, il: f64) {
     const VALID: [f64; 11] = [0.25, 0.375, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0];
     let valid = |d: f64| VALID.iter().any(|v| (v - d).abs() < 1e-6);
     let dotted = |d: f64| VALID.iter().any(|v| (v * 1.5 - d).abs() < 1e-6) && ![1.0, 2.0, 4.0, 8.0, 0.5, 0.25].contains(&d);
@@ -1268,7 +1696,7 @@ fn attach_arcs(page: &mut PageMusic, sym: &PageSymbols, il: f64) {
     };
     let diat = |page: &PageMusic, at: (usize, usize, usize, usize), h: usize| -> i32 {
         let sys = &page.systems[at.0];
-        bottom_line(sys.clef_at(at.2, sym.heads[h].x)) + sym.heads[h].steps
+        bottom_line(sys.clef_at(at.2, sym.heads[h].x)) + sys.shift_at(at.2, sym.heads[h].x) + sym.heads[h].steps
     };
     let mut counter: HashMap<usize, u8> = HashMap::new();
     for c in &sym.curves {
@@ -1448,6 +1876,7 @@ pub fn attach_navigation(page: &mut PageMusic, texts: &[crate::ocr::TextBox], st
 
 fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, clef: Clef, key: i32, il: f64) -> (Vec<Event>, Vec<Event>) {
     let changes = &sym.headers[k].changes;
+    let ottavas = ottavas_of(sym, k);
     let clef_at = |x: f64| changes.iter().rev().find(|c| c.x() < x).map_or(clef, |c| c.clef);
     let in_clef = |x: f64, y: f64| changes.iter().any(|c| x > c.bbox.0 && x < c.bbox.2 && y > c.bbox.1 && y < c.bbox.3);
     let mut events: Vec<Event> = Vec::new();
@@ -1536,7 +1965,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
         sorted.sort_by_key(|&j| sym.heads[j].steps);
         for &j in &sorted {
             let hh = &sym.heads[j];
-            let d = bottom_line(clef_at(hh.x)) + hh.steps;
+            let d = bottom_line(clef_at(hh.x)) + shift_in(&ottavas, hh.x) + hh.steps;
             let step = d.rem_euclid(7);
             let alter = match hh.acc {
                 Some(a) => {
@@ -1547,16 +1976,16 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
             };
             conf = conf.min(hh.conf);
             if !pitches.iter().any(|p: &Pitch| p.diatonic == d) {
-                pitches.push(Pitch { diatonic: d, alter });
+                pitches.push(Pitch { diatonic: d, alter, own: hh.acc.is_some() });
             }
         }
         if grace {
-            graces.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: true });
+            graces.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: true, tri: false });
             continue;
         }
         dirs.push((stem.map(|st| st.up), h.y));
         let dot_hint = !members.iter().any(|&j| sym.heads[j].dot) && members.iter().any(|&j| sym.heads[j].dot_maybe);
-        events.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint, fixed, notations: vec![], tuplet: 0, gap: 0.0, grace: false });
+        events.push(Event { x: h.x, dur, kind: EventKind::Note { pitches, conf }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint, fixed, notations: vec![], tuplet: 0, gap: 0.0, grace: false, tri: false });
     }
     // Doppelganze neben anderen Noten derselben Zeile gibt es nicht: Fehlfund (Text, Klammer)
     let breve = |e: &Event| e.dur >= 8.0 && !e.fixed && matches!(&e.kind, EventKind::Note { conf, .. } if *conf < 1.0);
@@ -1680,7 +2109,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
                     pitches.sort_by_key(|p| p.diatonic);
                     let top = pitches.pop().unwrap();
                     let rest = std::mem::take(pitches);
-                    extra.push(Event { x: e.x, dur: e.dur, kind: EventKind::Note { pitches: rest, conf: *conf }, lyrics: vec![], voice: 2, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false });
+                    extra.push(Event { x: e.x, dur: e.dur, kind: EventKind::Note { pitches: rest, conf: *conf }, lyrics: vec![], voice: 2, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false, tri: false });
                     *pitches = vec![top];
                     e.voice = 1;
                 }
@@ -1695,7 +2124,7 @@ fn staff_events(sym: &PageSymbols, staves: &[Staff], k: usize, l: f64, r: f64, c
         if events.iter().any(|e| matches!(e.kind, EventKind::Rest) && e.voice == voice && (e.x - rest.x).abs() < 0.5 * il) {
             continue;
         }
-        events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![], voice, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false });
+        events.push(Event { x: rest.x, dur: rest.dur, kind: EventKind::Rest, lyrics: vec![], voice, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false, tri: false });
     }
     events.sort_by(|a, b| a.voice.cmp(&b.voice).then(a.x.total_cmp(&b.x)));
     (events, graces)
@@ -2558,6 +2987,7 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
         let _ = writeln!(x, "  <part id=\"P{}\">", p + 1);
         let mut number = 0;
         let mut last_clef: Option<Clef> = None;
+        let mut last_shift = 0;
         let mut last_key: Option<i32> = None;
         for (pi, page) in pages.iter().enumerate() {
             // Takt auf der Seite (wie in der Notenansicht) für die Kennungen der Noten
@@ -2622,8 +3052,7 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                             let _ = writeln!(x, "        <time{time_attr}><beats>{}</beats><beat-type>{}</beat-type></time>", time.0, time.1);
                         }
                         if let Some(c) = clef.or(if number == 1 { Some(Clef::Treble) } else { None }) {
-                            let (sign, line) = clef_sign(c);
-                            let _ = writeln!(x, "        <clef><sign>{sign}</sign><line>{line}</line></clef>");
+                            let _ = writeln!(x, "        {}", clef_xml(c));
                             last_clef = Some(c);
                         }
                         x.push_str("      </attributes>\n");
@@ -2699,9 +3128,21 @@ pub fn to_musicxml(pages: &[PageMusic], meta: &ScoreMeta) -> String {
                                 if prev.is_none_or(|v| v == e.voice) && e.voice.max(1) == 1 {
                                     let c = sys.clef_at(p, e.x);
                                     if last_clef.is_some_and(|l| l != c) {
-                                        let (sign, line) = clef_sign(c);
-                                        let _ = writeln!(x, "      <attributes><clef><sign>{sign}</sign><line>{line}</line></clef></attributes>");
+                                        let _ = writeln!(x, "      <attributes>{}</attributes>", clef_xml(c));
                                         last_clef = Some(c);
+                                    }
+                                }
+                                if e.voice.max(1) == 1 {
+                                    let now = sys.shift_at(p, e.x);
+                                    if now != last_shift {
+                                        if last_shift != 0 {
+                                            x.push_str("      <direction><direction-type><octave-shift type=\"stop\" size=\"8\"/></direction-type></direction>\n");
+                                        }
+                                        if now != 0 {
+                                            let (place, ty) = if now > 0 { ("above", "down") } else { ("below", "up") };
+                                            let _ = writeln!(x, "      <direction placement=\"{place}\"><direction-type><octave-shift type=\"{ty}\" size=\"8\"/></direction-type></direction>");
+                                        }
+                                        last_shift = now;
                                     }
                                 }
                                 if prev.is_none_or(|v| v == 1) {
@@ -3086,7 +3527,7 @@ mod tests_verses {
     use super::*;
 
     fn note(x: f64, dur: f64, lyrics: Vec<Lyric>) -> Event {
-        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics, voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false }
+        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0, own: false }], conf: 1.0 }, lyrics, voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false, tri: false }
     }
     fn ly(verse: u8, syllabic: &'static str, text: &str) -> Lyric {
         Lyric { verse, syllabic, text: text.into() }
@@ -3094,7 +3535,7 @@ mod tests_verses {
     fn page(staves: Vec<Vec<Event>>) -> PageMusic {
         let n = staves.len();
         let m = MeasureMusic { left: 0.0, right: 100.0, staves, ..Default::default() };
-        PageMusic { systems: vec![SystemMusic { key_changes: vec![], clef_changes: vec![], staves: (0..n).collect(), groups: vec![], time_symbol: None, clefs: vec![Clef::Treble; n], keys: vec![0; n], measures: vec![m] }], verses_mapped: false }
+        PageMusic { systems: vec![SystemMusic { key_changes: vec![], clef_changes: vec![], ottavas: vec![], staves: (0..n).collect(), groups: vec![], time_symbol: None, clefs: vec![Clef::Treble; n], keys: vec![0; n], measures: vec![m] }], verses_mapped: false }
     }
 
     #[test]
@@ -3216,13 +3657,13 @@ mod tests_unbarred {
     use super::*;
 
     fn n(x: f64, dur: f64) -> Event {
-        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false }
+        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0, own: false }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false, tri: false }
     }
 
     fn page(staves: Vec<Vec<Event>>, symbol: Option<&'static str>) -> PageMusic {
         let k = staves.len();
         let m = MeasureMusic { left: 0.0, right: 200.0, staves, ..Default::default() };
-        PageMusic { systems: vec![SystemMusic { key_changes: vec![], clef_changes: vec![], staves: (0..k).collect(), groups: vec![], time_symbol: symbol, clefs: vec![Clef::Treble; k], keys: vec![0; k], measures: vec![m] }], verses_mapped: false }
+        PageMusic { systems: vec![SystemMusic { key_changes: vec![], clef_changes: vec![], ottavas: vec![], staves: (0..k).collect(), groups: vec![], time_symbol: symbol, clefs: vec![Clef::Treble; k], keys: vec![0; k], measures: vec![m] }], verses_mapped: false }
     }
 
     #[test]
@@ -3253,7 +3694,7 @@ mod tests_beams {
     use super::*;
 
     fn n(x: f64, dur: f64) -> Event {
-        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0 }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false }
+        Event { x, dur, kind: EventKind::Note { pitches: vec![Pitch { diatonic: 30, alter: 0, own: false }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false, tri: false }
     }
 
     #[test]
@@ -3297,7 +3738,7 @@ mod tests_accidentals {
     use super::*;
 
     fn n(x: f64, diatonic: i32, alter: i32) -> Event {
-        Event { x, dur: 1.0, kind: EventKind::Note { pitches: vec![Pitch { diatonic, alter }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false }
+        Event { x, dur: 1.0, kind: EventKind::Note { pitches: vec![Pitch { diatonic, alter, own: false }], conf: 1.0 }, lyrics: vec![], voice: 1, arcs: vec![], dot_hint: false, fixed: false, notations: vec![], tuplet: 0, gap: 0.0, grace: false, tri: false }
     }
 
     #[test]

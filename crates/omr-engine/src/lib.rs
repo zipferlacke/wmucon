@@ -28,6 +28,7 @@ pub mod scale;
 pub mod session;
 pub mod staves;
 pub mod symbols;
+mod takt;
 
 pub use page::{analyze_page, rebuild, recheck_region, Hint, PageAnalysis, Region};
 

@@ -119,4 +119,6 @@ tools/gen_score.py   Testseiten-Generator mit Lösung
 Lizenz: AGPL-3.0-or-later.
 
 Die eigenen Modelle sind unter anderem mit gescannten Drucken aus dem Datensatz
-[OLiMPiC](https://github.com/ufal/olimpic-icdar24) (Mayer, Straka, Hajič jr., Pecina; CC BY-SA 4.0) nachtrainiert.
+[OLiMPiC](https://github.com/ufal/olimpic-icdar24) (Mayer, Straka, Hajič jr., Pecina; CC BY-SA 4.0) und [OSSQ-OMR](https://github.com/MALerLab/ossq-omr) (Streichquartette; Lösungen CC0,
+Scans gemeinfreier Drucke von IMSLP) nachtrainiert, dazu mit Seiten, die aus Stücken des Datensatzes
+[PDMX](https://zenodo.org/records/15571083) (Long, Novack, Berg-Kirkpatrick, McAuley; CC BY 4.0) gesetzt wurden.

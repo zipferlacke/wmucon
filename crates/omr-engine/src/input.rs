@@ -28,7 +28,7 @@ impl PageSource {
                 } else {
                     let w = (img.width() as f32 * scale).round().max(1.0) as u32;
                     let h = (img.height() as f32 * scale).round().max(1.0) as u32;
-                    Ok(image::imageops::resize(&**img, w, h, image::imageops::FilterType::Lanczos3))
+                    Ok(crate::preprocess::resize(img, w, h, crate::preprocess::Filter::Lanczos3))
                 }
             }
             PageSource::Pdf { bytes, index } => render_pdf_page(bytes, *index, dpi),

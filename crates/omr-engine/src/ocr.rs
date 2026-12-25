@@ -270,7 +270,7 @@ impl Ocr {
         let s = (DET_MAX_SIDE as f64 / iw.max(ih) as f64).min(1.0);
         let w = (((iw as f64 * s) / 32.0).round() as u32).max(1) * 32;
         let h = (((ih as f64 * s) / 32.0).round() as u32).max(1) * 32;
-        let small = image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle);
+        let small = crate::preprocess::resize(img, w, h, crate::preprocess::Filter::Triangle);
         const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
         const STD: [f32; 3] = [0.229, 0.224, 0.225];
         let mut input = NdTensor::<f32, 4>::zeros([1, 3, h as usize, w as usize]);

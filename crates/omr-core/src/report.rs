@@ -139,6 +139,8 @@ pub struct StaffView {
     pub clef_changes: Vec<(f64, &'static str)>,
     /// Tonartwechsel in der Zeile (x, neue Tonart)
     pub key_changes: Vec<(f64, i32)>,
+    /// Oktavzeichen: x0, x1, Versatz in Stufen (±7), y
+    pub ottavas: Vec<(f64, f64, i32, f64)>,
 }
 
 /// „Bitte prüfen“: unvollständiger/überfüllter Takt, unbekanntes Zeichen oder automatisch ergänzt.

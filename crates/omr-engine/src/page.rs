@@ -116,6 +116,88 @@ fn analyze_levels(gray: GrayImage, all: bool) -> (PageAnalysis, bool) {
     (best, faint)
 }
 
+/// Notenzeilen ergänzen, deren Linien blasser sind als die Schwarz-Weiß-Schwelle: gesucht wird, was
+/// nur ein wenig dunkler ist als das Papier direkt darüber und darunter – und nur dort, wo zwischen den
+/// gefundenen Zeilen Platz für eine weitere ist.
+fn add_faint(image: &GrayImage, scale: &Scale, mut staves: Vec<Staff>) -> Vec<Staff> {
+    let il = scale.interline;
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    let free = |a: f64, b: f64, st: &[Staff]| st.iter().all(|s| b < s.top - 0.8 * il as f64 || a > s.bottom + 0.8 * il as f64);
+    // freie Bereiche
+    let mut rows = vec![true; h];
+    for s in &staves {
+        for r in rows.iter_mut().take(((s.bottom + 0.8 * il as f64).max(0.0) as usize).min(h)).skip((s.top - 0.8 * il as f64).max(0.0) as usize) {
+            *r = false;
+        }
+    }
+    let r = ((0.33 * il) as usize).max(2);
+    let px = image.as_raw();
+    let mut ridge = vec![false; w * h];
+    let delta = 7i32;
+    for y in r..h.saturating_sub(r) {
+        let (up, me, dn) = (&px[(y - r) * w..(y - r + 1) * w], &px[y * w..(y + 1) * w], &px[(y + r) * w..(y + r + 1) * w]);
+        for x in 0..w {
+            if up[x].min(dn[x]) as i32 - me[x] as i32 >= delta {
+                ridge[y * w + x] = true;
+            }
+        }
+    }
+    let mut bin = Binary { width: w as u32, height: h as u32, data: ridge };
+    // gefundene Zeilen, deren Linien am Rand verblassen, bis zum gemeinsamen Rand verlängern
+    for s in staves.iter_mut() {
+        crate::staves::extend_faint(s, &bin, il as f64);
+    }
+    crate::staves::extend_to_margin(&mut staves, &bin, il as f64);
+    for s in staves.iter_mut() {
+        for _ in 0..3 {
+            if !crate::staves::fix_shift(s, &bin, il as f64) {
+                break;
+            }
+        }
+    }
+    for (y, _) in rows.iter().enumerate().filter(|(_, free)| !**free) {
+        bin.data[y * w..(y + 1) * w].fill(false);
+    }
+    let mut widths: Vec<f64> = staves.iter().map(|s| s.right - s.left).collect();
+    widths.sort_by(f64::total_cmp);
+    let usual = widths[widths.len() / 2];
+    let (left, right) = (staves.iter().map(|s| s.left).fold(f64::MAX, f64::min), staves.iter().map(|s| s.right).fold(f64::MIN, f64::max));
+    let mut found = false;
+    for mut s in detect(&bin, scale, &Params::BROKEN) {
+        let gap = (s.bottom - s.top) / 4.0;
+        if s.right - s.left >= 0.7 * usual && s.left > left - 3.0 * il as f64 && s.right < right + 3.0 * il as f64 && (gap / il as f64 - 1.0).abs() < 0.25 && free(s.top, s.bottom, &staves) {
+            // Enden wie bei der nächsten Nachbarzeile
+            if let Some(o) = staves.iter().min_by(|a, b| (a.top - s.top).abs().total_cmp(&(b.top - s.top).abs())) {
+                let (l, r) = (o.left, o.right);
+                if (l - s.left).abs() < 8.0 * il as f64 {
+                    s.left = l;
+                }
+                if (r - s.right).abs() < 8.0 * il as f64 {
+                    s.right = r;
+                }
+                let (l, r) = (s.left, s.right);
+                for line in s.lines.iter_mut() {
+                    line.retain(|q| q[0] > l && q[0] < r);
+                    if let (Some(a), Some(b)) = (line.first().copied(), line.last().copied()) {
+                        line.insert(0, [l, a[1]]);
+                        line.push([r, b[1]]);
+                    }
+                }
+            }
+            staves.push(s);
+            found = true;
+        }
+    }
+    if found {
+        staves.sort_by(|a, b| a.top.total_cmp(&b.top));
+        for (i, s) in staves.iter_mut().enumerate() {
+            s.id = i as i64 + 1;
+            s.system_id = s.id;
+        }
+    }
+    staves
+}
+
 fn analyze_flat(flat: &GrayImage, level: usize) -> PageAnalysis {
     let win = (flat.width().min(flat.height()) / 40).clamp(15, 101);
     let a = analyze_win(flat, level, win);
@@ -149,6 +231,10 @@ fn analyze_win(flat: &GrayImage, level: usize, win: u32) -> PageAnalysis {
 
     let scale = timed("  maßstab", || measure(&bin));
     let staves = timed("  linien", || scale.map(|s| detect(&bin, &s, &Params::BROKEN)).unwrap_or_default());
+    let staves = match scale {
+        Some(s) if !staves.is_empty() => timed("  blasse linien", || add_faint(&image, &s, staves)),
+        _ => staves,
+    };
     PageAnalysis { image, binary: bin, scale, staves, skew, notes, level }
 }
 

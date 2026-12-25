@@ -81,7 +81,12 @@ pub fn detect(bin: &Binary, scale: &Scale, p: &Params) -> Vec<Staff> {
         .map(|c| build_staff(&c, &mask, bin.width, il))
         .collect();
     for s in staves.iter_mut() {
-        fix_shift(s, bin, il as f64);
+        // auch um mehr als zwei Linien daneben (Zeile über Bögen und Hilfslinien gefunden)
+        for _ in 0..3 {
+            if !fix_shift(s, bin, il as f64) {
+                break;
+            }
+        }
     }
     extend_to_margin(&mut staves, bin, il as f64);
 
@@ -273,7 +278,7 @@ fn join(mut chains: Vec<Vec<SliceHit>>, il: f32, min: usize) -> Vec<Vec<SliceHit
 
 /// Sitzt die Zeile um eine oder zwei Linien daneben (ein langer Bogen oder eine Klammer genau im
 /// Linienabstand zählte als Linie)? Dann die fünf Linien nehmen, die über die ganze Breite da sind.
-fn fix_shift(s: &mut Staff, bin: &Binary, il: f64) {
+pub fn fix_shift(s: &mut Staff, bin: &Binary, il: f64) -> bool {
     let at = |l: &[[f64; 2]], x: f64| -> f64 {
         let i = l.iter().position(|q| q[0] > x).unwrap_or(l.len() - 1).max(1);
         let (a, b) = (l[i - 1], l[i]);
@@ -298,12 +303,12 @@ fn fix_shift(s: &mut Staff, bin: &Binary, il: f64) {
         x += 2.0;
     }
     if n < 20.0 {
-        return;
+        return false;
     }
     let sum = |o: usize| sup[o..o + 5].iter().sum::<f64>() / n;
     let best = (0..5).max_by(|&a, &b| sum(a).total_cmp(&sum(b))).unwrap_or(2);
     if best == 2 || sum(best) < sum(2) + 0.2 {
-        return;
+        return false;
     }
     let o = best as f64 - 2.0;
     let (top, bot) = (s.lines[0].clone(), s.lines[4].clone());
@@ -314,11 +319,12 @@ fn fix_shift(s: &mut Staff, bin: &Binary, il: f64) {
     }
     s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
     s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
+    true
 }
 
 /// Zeilen, die kürzer sind als die anderen, bis zum gemeinsamen Rand verlängern, wenn dort in ihrer
 /// Verlängerung noch Linienreste liegen.
-fn extend_to_margin(staves: &mut [Staff], bin: &Binary, il: f64) {
+pub fn extend_to_margin(staves: &mut [Staff], bin: &Binary, il: f64) {
     let widest = staves.iter().map(|s| s.right - s.left).fold(0.0, f64::max);
     let median = |mut v: Vec<f64>| -> f64 {
         v.sort_by(f64::total_cmp);
@@ -366,6 +372,81 @@ fn extend_to_margin(staves: &mut [Staff], bin: &Binary, il: f64) {
             s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
             s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
         }
+    }
+}
+
+/// Linien über das gefundene Ende hinaus verfolgen, solange dort mindestens drei der fünf weitergehen
+/// (auch blass; über Schlüssel und Vorzeichen hinweg). `ridge`: was etwas dunkler ist als darüber und darunter.
+pub fn extend_faint(s: &mut Staff, ridge: &Binary, il: f64) {
+    for right in [false, true] {
+        let dir = if right { 1.0 } else { -1.0 };
+        let ends: Vec<[f64; 2]> = s.lines.iter().map(|l| if right { l[l.len() - 1] } else { l[0] }).collect();
+        let l = &s.lines[2];
+        let (a, z) = (l[0], l[l.len() - 1]);
+        let mut k = if z[0] - a[0] > 20.0 * il { (z[1] - a[1]) / (z[0] - a[0]) } else { 0.0 };
+        // Steigung am Rand, falls der Bogen dort anders verläuft
+        if l.len() > 6 {
+            let (p, q) = if right { (l[l.len() - 6], z) } else { (a, l[5]) };
+            if q[0] - p[0] > 10.0 * il {
+                k = (q[1] - p[1]) / (q[0] - p[0]);
+            }
+        }
+        let edge = ends[2][0];
+        let on = |x: f64, y: f64| (-2..=2).any(|d| {
+            let yy = y.round() as i64 + d;
+            x >= 0.0 && (x as u32) < ridge.width && yy >= 0 && (yy as u32) < ridge.height && ridge.get(x as u32, yy as u32)
+        });
+        let (mut far, mut miss, mut i, mut drift) = (0.0, 0, 0, 0.0);
+        let mut path: Vec<(f64, f64)> = Vec::new();
+        while miss < 5 && i < 200 {
+            // Fenster von einem Linienabstand; die Höhe darf langsam mitgehen
+            let share = |o: f64| -> Vec<f64> {
+                ends.iter()
+                    .map(|e| {
+                        let n = il as usize;
+                        (0..n).filter(|t| {
+                            let dx = dir * (i as f64 * il + *t as f64 + 1.0);
+                            on(edge + dx, e[1] + k * dx + drift + o)
+                        }).count() as f64 / n.max(1) as f64
+                    })
+                    .collect()
+            };
+            let good = |v: &[f64]| v.iter().filter(|c| **c >= 0.6).count();
+            let mut best = (share(0.0), 0.0);
+            // Höhe nachführen: genau auf die Mitte der Striche (±2 Pixel erlaubt, also beide Ränder prüfen)
+            let side = |o: f64| share(o).iter().sum::<f64>();
+            let (up, down) = (side(-0.1 * il - 1.0), side(0.1 * il + 1.0));
+            if (up - down).abs() > 0.5 {
+                let o = if up > down { -0.05 * il } else { 0.05 * il };
+                best = (share(o), o);
+            }
+            i += 1;
+            if good(&best.0) >= 3 {
+                far = i as f64 * il;
+                drift += best.1;
+                miss = 0;
+                path.push((far, drift));
+            } else {
+                miss += 1;
+            }
+        }
+        if far < 1.5 * il {
+            continue;
+        }
+        if std::env::var("OMR_EXT").is_ok() {
+            eprintln!("Zeile oben {:.0}: Rand {edge:.0} → {:.0}, Verschiebung {drift:.1}", s.top, edge + dir * far);
+        }
+        let x = (edge + dir * far).clamp(0.0, ridge.width as f64 - 1.0);
+        for (line, e) in s.lines.iter_mut().zip(&ends) {
+            for &(f, d) in path.iter().filter(|p| p.0 < far).step_by(4).chain([(far, drift)].iter()) {
+                let px = if f == far { x } else { edge + dir * f };
+                let q = [px, e[1] + k * (px - edge) + d];
+                if right { line.push(q) } else { line.insert(0, q) }
+            }
+        }
+        if right { s.right = x } else { s.left = x }
+        s.top = s.lines[0].iter().map(|q| q[1]).fold(f64::MAX, f64::min);
+        s.bottom = s.lines[4].iter().map(|q| q[1]).fold(f64::MIN, f64::max);
     }
 }
 
