@@ -12,6 +12,7 @@
 use crate::preprocess::Binary;
 use crate::{Error, Result};
 use image::GrayImage;
+use rayon::prelude::*;
 use omr_core::omr::Staff;
 use rten::Model;
 use rten_tensor::prelude::*;
@@ -34,6 +35,14 @@ pub struct TextBox {
     /// x-Mitte jedes Zeichens von `text` (gleiche Reihenfolge, Leerzeichen inklusive)
     pub char_x: Vec<f64>,
 }
+
+/// Text, Sicherheit, Lage je Zeichen (Anteil der Breite), Schrift
+type Reading = (String, f64, Vec<f64>, &'static str);
+
+/// Gefundene Textzeilen je Bild, gelesene Zeilen je Bild, Lage, Sprache und Zahl der Schriften
+type LineKey = (u64, (u32, u32, u32, u32), u8, usize);
+static FOUND: crate::memo::Memo<u64, Vec<(u32, u32, u32, u32)>> = crate::memo::Memo::new(16);
+static LINES: crate::memo::Memo<LineKey, Option<Reading>> = crate::memo::Memo::new(4000);
 
 struct Recognizer {
     model: Model,
@@ -141,24 +150,28 @@ impl Ocr {
     /// Wie [`Ocr::read_lang`], meldet den fertigen Anteil (0..1).
     pub fn read_lang_progress(&self, img: &GrayImage, staves: &[Staff], lang: TextLang, progress: &dyn Fn(f64)) -> Vec<TextBox> {
     crate::memo::timed("texterkennung", || {
-        let Ok(boxes) = self.detect(img) else { return vec![] };
-        let n = boxes.len().max(1) as f64;
-        let mut out = Vec::new();
-        for (i, (x0, y0, x1, y1)) in boxes.into_iter().enumerate() {
-            // Suchen der Zeilen und Lesen dauern grob DETECT_SHARE zu 1 − DETECT_SHARE
-            progress(DETECT_SHARE + (1.0 - DETECT_SHARE) * i as f64 / n);
-            let (w, h) = (x1 - x0, y1 - y0);
-            if w < 8 || h < 6 {
-                continue;
+        // Suche und Lesen hängen nur vom Bild ab: nach einer Korrektur (z. B. an den Notenzeilen) liegen
+        // die Antworten im Zwischenspeicher
+        let fp = crate::memo::fingerprint(img);
+        let boxes = match FOUND.get(&fp) {
+            Some(b) => b,
+            None => {
+                let Ok(b) = crate::memo::timed("  textsuche", || self.detect(img)) else { return vec![] };
+                FOUND.put(fp, b.clone());
+                b
             }
-            let (cx, cy) = (x0 as f64 + w as f64 / 2.0, y0 as f64 + h as f64 / 2.0);
-            // Boxen mitten in einer Notenzeile sind Noten, kein Text
-            if staves.iter().any(|s| cy > s.top && cy < s.bottom && cx > s.left && cx < s.right) {
-                continue;
-            }
-            let crop = image::imageops::crop_imm(img, x0, y0, w, h).to_image();
-            let best = self
-                .recs
+        };
+        // Zeilen, die gelesen werden: groß genug und nicht mitten in einer Notenzeile (das sind Noten)
+        let boxes: Vec<(u32, u32, u32, u32)> = boxes
+            .into_iter()
+            .filter(|&(x0, y0, x1, y1)| {
+                let (cx, cy) = ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
+                x1 - x0 >= 8 && y1 - y0 >= 6 && !staves.iter().any(|s| cy > s.top && cy < s.bottom && cx > s.left && cx < s.right)
+            })
+            .collect();
+        let read_line = |&(x0, y0, x1, y1): &(u32, u32, u32, u32)| -> Option<Reading> {
+            let crop = image::imageops::crop_imm(img, x0, y0, x1 - x0, y1 - y0).to_image();
+            self.recs
                 .iter()
                 .filter(|r| lang.allows_script(r.script))
                 .filter_map(|r| r.read(&crop, lang).ok().map(|(t, c, xs)| (t, c, xs, r.script)))
@@ -166,7 +179,35 @@ impl Ocr {
                     // Ukrainisch gewählt → kyrillische Lesart bevorzugen
                     let bonus = |s: &str| if lang == TextLang::Uk && s == "cyrillic" { 1.25 } else { 1.0 };
                     (score(&a.0, a.1) * bonus(a.3)).total_cmp(&(score(&b.0, b.1) * bonus(b.3)))
-                });
+                })
+        };
+        let read = |b: &(u32, u32, u32, u32)| -> Option<Reading> {
+            let key = (fp, *b, lang as u8, self.recs.len());
+            if let Some(r) = LINES.get(&key) {
+                return r;
+            }
+            let r = read_line(b);
+            LINES.put(key, r.clone());
+            r
+        };
+        // Mehrere Zeilen gleichzeitig (eine je Prozessorkern): Das lohnt viel mehr, als eine kurze
+        // Zeile auf alle Kerne zu verteilen. Das Ergebnis ist dasselbe.
+        let mut readings: Vec<Option<Reading>> = Vec::with_capacity(boxes.len());
+        crate::memo::timed("  textzeilen", || {
+            let chunk = if cfg!(target_arch = "wasm32") { 1 } else { 4 * rayon::current_num_threads() };
+            for part in boxes.chunks(chunk.max(1)) {
+                // Suchen der Zeilen und Lesen dauern grob DETECT_SHARE zu 1 − DETECT_SHARE
+                progress(DETECT_SHARE + (1.0 - DETECT_SHARE) * readings.len() as f64 / boxes.len() as f64);
+                if cfg!(target_arch = "wasm32") {
+                    readings.extend(part.iter().map(read));
+                } else {
+                    readings.par_extend(part.par_iter().with_max_len(1).map(read));
+                }
+            }
+        });
+        let mut out = Vec::new();
+        for ((x0, y0, x1, y1), best) in boxes.into_iter().zip(readings) {
+            let (w, h) = (x1 - x0, y1 - y0);
             let Some((text, conf, xs, script)) = best else { continue };
             // Leerzeichen am Rand entfernen, Positionen mitführen
             let chars: Vec<(char, f64)> = text.chars().zip(xs.iter().map(|&f| x0 as f64 + f * w as f64)).collect();
@@ -205,7 +246,7 @@ impl Ocr {
         // Titel = größte Schrift über der ersten Notenzeile (auch linksbündig); übrige Kopftexte
         // (Komponist, Dichter, Instrumentnamen) sind freie Texte, keine Spielanweisungen
         if let Some(first_top) = staves.iter().map(|s| s.top).reduce(f64::min) {
-            let il = (staves[0].bottom - staves[0].top) / 4.0;
+            let il = crate::raster::interline(&staves[0]);
             let head: Vec<usize> = (0..out.len()).filter(|&i| out[i].y + out[i].h < first_top - 1.5 * il && out[i].role != "Nav").collect();
             if let Some(&big) = head.iter().max_by(|&&a, &&b| out[a].h.total_cmp(&out[b].h)) {
                 if out[big].h > 1.1 * il && !out.iter().any(|t| t.role == "Title" && t.h > out[big].h) {
@@ -229,7 +270,7 @@ impl Ocr {
         let s = (DET_MAX_SIDE as f64 / iw.max(ih) as f64).min(1.0);
         let w = (((iw as f64 * s) / 32.0).round() as u32).max(1) * 32;
         let h = (((ih as f64 * s) / 32.0).round() as u32).max(1) * 32;
-        let small = image::imageops::resize(img, w, h, image::imageops::FilterType::Triangle);
+        let small = crate::preprocess::resize(img, w, h, crate::preprocess::Filter::Triangle);
         const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
         const STD: [f32; 3] = [0.229, 0.224, 0.225];
         let mut input = NdTensor::<f32, 4>::zeros([1, 3, h as usize, w as usize]);
@@ -484,7 +525,7 @@ impl Recognizer {
                 }
             }
         }
-        let out = self.model.run_one(input.view().into(), None).map_err(|e| Error::Format(format!("OCR: {e}")))?;
+        let out = self.model.run_one(input.view().into(), crate::memo::one_thread()).map_err(|e| Error::Format(format!("OCR: {e}")))?;
         let out: Tensor<f32> = out.try_into().map_err(|_| Error::Format("OCR: unerwartete Ausgabe".into()))?;
         let shape = out.shape().to_vec();
         let (t_len, n_cls) = (shape[1], shape[2]);
@@ -542,7 +583,7 @@ pub fn dynamic_of(t: &str) -> Option<&'static str> {
 }
 
 fn role_of(text: Option<&str>, x: f64, y: f64, w: f64, h: f64, page_w: f64, staves: &[Staff]) -> &'static str {
-    let il = staves.first().map(|s| (s.bottom - s.top) / 4.0).unwrap_or(20.0);
+    let il = staves.first().map(|s| crate::raster::interline(s)).unwrap_or(20.0);
     let first_top = staves.iter().map(|s| s.top).fold(f64::MAX, f64::min);
     // Sprungtexte (D.C., Fine …) und Volta-Zahlen gehören zu den Takten, nicht zum Liedtext
     if let Some(t) = text {

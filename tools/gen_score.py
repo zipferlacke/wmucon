@@ -296,7 +296,7 @@ def rhythm(beats, rnd):
         if left >= 2: opts += [("n", 2.0), ("n", 2.0)]
         if left >= 3: opts += [("n", 3.0)]
         if left >= 4: opts += [("n", 4.0), ("r", 4.0)]
-        if left >= 1.5: opts += [("dotq", 1.5)]
+        if left >= 2: opts += [("dotq", 2.0)]
         if left >= 2 and beats >= 2: opts += [("r", 2.0)]
         kind, d = rnd.choice(opts)
         if kind == "r" and d == 4.0 and beats != 4:

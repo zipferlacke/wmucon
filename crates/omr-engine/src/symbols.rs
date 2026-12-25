@@ -20,6 +20,69 @@ pub enum Clef {
     Treble,
     Bass,
     Alto,
+    /// C-Schlüssel auf der vierten Linie
+    Tenor,
+    /// C-Schlüssel auf der ersten Linie
+    Soprano,
+    /// Violinschlüssel mit 8 darunter (Tenor, Gitarre): klingt eine Oktave tiefer
+    Treble8,
+    /// Violinschlüssel mit 8 darüber
+    TrebleUp,
+    /// Bassschlüssel mit 8 darunter
+    Bass8,
+}
+
+impl Clef {
+    /// ohne die 8
+    pub fn base(self) -> Clef {
+        match self {
+            Clef::Treble8 | Clef::TrebleUp => Clef::Treble,
+            Clef::Bass8 => Clef::Bass,
+            c => c,
+        }
+    }
+
+    /// Oktavversatz der 8 am Schlüssel
+    pub fn octave(self) -> i32 {
+        match self {
+            Clef::Treble8 | Clef::Bass8 => -1,
+            Clef::TrebleUp => 1,
+            _ => 0,
+        }
+    }
+
+    /// Name der Form (Zeichen auf der Seite)
+    pub fn shape(self) -> &'static str {
+        match self.base() {
+            Clef::Treble => "G_CLEF",
+            Clef::Bass => "F_CLEF",
+            _ => "C_CLEF",
+        }
+    }
+
+    /// Stufen (über der untersten Linie), auf denen die Vorzeichen der Tonart stehen
+    pub fn key_places(self, flats: bool) -> [i32; 7] {
+        let list = if flats { [4, 7, 3, 6, 2, 5, 1] } else { [8, 5, 9, 6, 3, 7, 4] };
+        match (self.base(), flats) {
+            (Clef::Bass, _) => list.map(|s| s - 2),
+            (Clef::Alto, _) => list.map(|s| s - 1),
+            (Clef::Tenor, true) => list.map(|s| s + 1),
+            (Clef::Tenor, false) => [2, 6, 3, 7, 4, 8, 5],
+            (Clef::Soprano, true) => [6, 2, 5, 1, 4, 0, 3],
+            (Clef::Soprano, false) => [3, 7, 4, 8, 5, 2, 6],
+            _ => list,
+        }
+    }
+}
+
+/// Oktavzeichen über bzw. unter einer Notenzeile: Bereich x0..x1, Versatz in Stufen (±7)
+#[derive(Debug, Clone, Copy)]
+pub struct Ottava {
+    pub staff: usize,
+    pub x0: f64,
+    pub x1: f64,
+    pub y: f64,
+    pub shift: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +119,9 @@ pub struct Head {
     pub stem: Option<usize>,
     pub dot: bool,
     pub acc: Option<Acc>,
+    /// zweite Deutung des Vorzeichens (♯/♮ oder ♭/♮ schwer zu unterscheiden): zählt, wenn die erste an
+    /// dieser Stelle nichts ändern würde
+    pub acc_alt: Option<Acc>,
     /// Brevis (Doppelganze: hohler Kopf zwischen senkrechten Strichen)
     pub breve: bool,
     /// Kein sicherer Punkt gefunden, aber rechts neben dem Kopf liegt ein punktartiger Fleck
@@ -65,6 +131,8 @@ pub struct Head {
     pub forced: Option<f64>,
     /// vom Nutzer festgelegt: punktiert ja/nein
     pub forced_dot: Option<bool>,
+    /// deutlich kleiner als die übrigen Köpfe der Seite: Vorschlagsnote
+    pub small: bool,
     pub conf: f64,
 }
 
@@ -120,6 +188,8 @@ pub struct BarGroup {
 #[derive(Debug, Clone)]
 pub struct StaffHeader {
     pub clef: Clef,
+    /// Sicherheit des Erkennungsmodells für diesen Schlüssel (0: keine Angabe)
+    pub clef_prob: f32,
     /// Quintenzirkel: +n Kreuze, −n Be
     pub key: i32,
     /// Ende des Kopfbereichs (x)
@@ -127,9 +197,31 @@ pub struct StaffHeader {
     pub time_sig: bool,
     /// Taktzeichen statt Ziffern: `common` (C) oder `cut` (¢, Alla breve)
     pub time_symbol: Option<&'static str>,
+    /// Schlüsselwechsel mitten in der Zeile
+    pub changes: Vec<ClefChange>,
+    /// Tonartwechsel in der Zeile: x des Taktstrichs davor, Ende der Vorzeichen, neue Tonart
+    pub key_changes: Vec<(f64, f64, i32)>,
+}
+
+/// Kleiner Schlüssel mitten in der Zeile: gilt für alle Noten rechts davon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClefChange {
+    pub clef: Clef,
+    /// Kasten (x0, y0, x1, y1)
+    pub bbox: (f64, f64, f64, f64),
+}
+
+impl ClefChange {
+    pub fn x(&self) -> f64 {
+        (self.bbox.0 + self.bbox.2) / 2.0
+    }
 }
 
 pub struct PageSymbols {
+    /// Oktavzeichen („8va“)
+    pub ottavas: Vec<Ottava>,
+    /// Triolenziffern (x, y)
+    pub tuplets: Vec<(f64, f64)>,
     /// Klammern links (eckig/geschweift): verbinden Notenzeilen first..=last zu einem System
     /// Klammern links am System: erste/letzte Notenzeile, `bracket` | `brace`
     pub brackets: Vec<(usize, usize, &'static str)>,
@@ -147,6 +239,8 @@ pub struct PageSymbols {
     pub overlay: Vec<Symbol>,
     /// Halte- und Bindebögen
     pub curves: Vec<crate::curves::Curve>,
+    /// gedruckte Taktangaben
+    pub meters: Vec<crate::ziffern::Meter>,
     /// Artikulation, Verzierungen, Fermaten, Dynamik, Atemzeichen … (vom Zeichen-Klassifikator)
     pub marks: Vec<Mark>,
     /// Notenköpfe, die das Erkennungsmodell sieht, die aber fehlen (z. B. Akkordtöne): x, y,
@@ -256,6 +350,87 @@ fn sym(kind: &str, shape: &str, cat: &'static str, x: f64, y: f64, w: f64, h: f6
 }
 
 /// `raw` = Originalbild ohne Textmaske (für Volten, Segno, Coda über den Zeilen).
+/// Was nur von Bild und Notenlinien abhängt: gilt für alle Durchgänge und jede spätere Korrektur.
+struct Base {
+    /// ohne Notenlinien
+    clean: Binary,
+    blab: Vec<u32>,
+    bcomps: Vec<Comp>,
+    dist: Vec<f32>,
+    /// dickste Stellen (mögliche gefüllte Köpfe): x, y, Abstand zum Rand
+    peaks: Vec<(usize, usize, f32)>,
+    /// eingeschlossene Weißflächen im Bild mit Linien
+    wcomps: Vec<Comp>,
+}
+
+static BASE: crate::memo::Memo<u64, std::sync::Arc<Base>> = crate::memo::Memo::new(1);
+
+fn base_of(bin: &Binary, staves: &[Staff], line: f32, il: f64) -> std::sync::Arc<Base> {
+    let mut key: u64 = 0xcbf2_9ce4_8422_2325 ^ ((bin.width as u64) << 32 | bin.height as u64);
+    let mut mix = |v: u64| key = (key ^ v).wrapping_mul(0x0100_0000_01b3).rotate_left(23);
+    for c in bin.data.chunks(64) {
+        mix(c.iter().fold(0u64, |a, &b| a << 1 | b as u64));
+    }
+    mix(line.to_bits() as u64);
+    mix(il.to_bits());
+    for q in staves.iter().flat_map(|s| s.lines.iter()).flatten() {
+        mix(q[0].to_bits());
+        mix(q[1].to_bits());
+    }
+    if let Some(b) = BASE.get(&key) {
+        return b;
+    }
+    let clean = remove_staff_lines(bin, staves, line);
+    let ((blab, bcomps), ((dist, peaks), wcomps)) = rayon::join(
+        || components(&clean, true),
+        || {
+            rayon::join(
+                || {
+                    let dist = distance(&clean);
+                    let peaks = dist_peaks(&dist, clean.width as usize, clean.height as usize, il);
+                    (dist, peaks)
+                },
+                || components(bin, false).1,
+            )
+        },
+    );
+    let b = std::sync::Arc::new(Base { clean, blab, bcomps, dist, peaks, wcomps });
+    BASE.put(key, b.clone());
+    b
+}
+
+/// Lokale Höchstwerte des Randabstands ab Kopfdicke, in Lesereihenfolge.
+fn dist_peaks(dist: &[f32], w: usize, h: usize, il: f64) -> Vec<(usize, usize, f32)> {
+    use rayon::prelude::*;
+    let r_min = (il * 0.30) as f32;
+    let nms = (il * 0.45) as usize;
+    if h < 3 || w < 3 {
+        return vec![];
+    }
+    (1..h - 1)
+        .into_par_iter()
+        .flat_map_iter(|y| {
+            let row = &dist[y * w..(y + 1) * w];
+            (1..w - 1).filter_map(move |x| {
+                let d = row[x];
+                // schon der Nachbar ist größer: kein Höchstwert (spart fast alle Fensterprüfungen)
+                if d < r_min || row[x - 1] >= d || row[x + 1] > d || dist[(y - 1) * w + x] >= d || dist[(y + 1) * w + x] > d {
+                    return None;
+                }
+                for yy in y.saturating_sub(nms)..(y + nms + 1).min(h) {
+                    for xx in x.saturating_sub(nms)..(x + nms + 1).min(w) {
+                        let o = dist[yy * w + xx];
+                        if o > d || o == d && (yy, xx) < (y, x) {
+                            return None;
+                        }
+                    }
+                }
+                Some((x, y, d))
+            })
+        })
+        .collect()
+}
+
 pub fn detect(bin: &Binary, raw: &Binary, scale: &Scale, staves: &[Staff]) -> PageSymbols {
     detect_with(None, bin, raw, scale, staves, &[])
 }
@@ -274,8 +449,8 @@ pub fn detect_with(
     use crate::page::Hint;
     let inside = |r: &crate::page::Region, x: f64, y: f64| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     let il = scale.interline as f64;
-    let clean = remove_staff_lines(bin, staves, scale.line);
-    let (blab, bcomps) = components(&clean, true);
+    let base = base_of(bin, staves, scale.line, il);
+    let Base { clean, blab, bcomps, dist, peaks, wcomps } = &*base;
     let mut overlay: Vec<Symbol> = Vec::new();
     // Erkennungsmodell: alle Zeichen jeder Notenzeile auf einmal (sieht den Zusammenhang, z. B. ein
     // von der Linie zerteiltes ♯ oder ein ♭, dessen Strich wie ein Hals aussieht)
@@ -319,23 +494,18 @@ pub fn detect_with(
     // (die Formregel verwechselt auf Fotos Violin- und Bassschlüssel). OMR_DET_CLEF=0 schaltet ab.
     if std::env::var("OMR_DET_CLEF").as_deref() != Ok("0") {
         for (k, s) in staves.iter().enumerate() {
-            let best = dets
-                .iter()
-                .filter(|d| d.staff == k && d.class.starts_with("clef_") && d.prob >= 0.6 && d.x > s.left - 1.0 * il && d.x < s.left + 4.0 * il)
-                .max_by(|a, b| a.prob.total_cmp(&b.prob));
+            let first: Vec<&crate::detect::Det> = dets.iter().filter(|d| d.staff == k && matches!(d.class, "clef_g" | "clef_f" | "clef_c") && d.x > s.left - 1.0 * il && d.x < s.left + 4.0 * il).collect();
+            let top = first.iter().copied().max_by(|a, b| a.prob.total_cmp(&b.prob));
+            // C-Schlüssel (alte Formen) meldet das Modell oft unsicher und in zwei Hälften: zusammenzählen
+            let halves: f32 = first.iter().filter(|d| d.class == "clef_c").map(|d| d.prob).sum();
+            let best = top.filter(|d| d.prob >= 0.6 || d.class == "clef_c" && (d.prob >= 0.3 || halves >= 0.6));
             if let Some(d) = best {
-                let c = match d.class {
-                    "clef_g" => Clef::Treble,
-                    "clef_f" => Clef::Bass,
-                    _ => Clef::Alto,
-                };
+                let c = clef_of(d, s, &dets, il);
+                // mit einem C-Schlüssel verwechselt das Modell die anderen nicht
+                headers[k].clef_prob = if d.class == "clef_c" { d.prob.max(0.7) } else { d.prob };
                 if c != headers[k].clef {
                     headers[k].clef = c;
-                    let shape = match c {
-                        Clef::Treble => "G_CLEF",
-                        Clef::Bass => "F_CLEF",
-                        Clef::Alto => "C_CLEF",
-                    };
+                    let shape = c.shape();
                     if let Some(o) = overlay.iter_mut().find(|o| o.kind == "clef" && o.staff == Some(k as i64)) {
                         o.shape = shape.into();
                     }
@@ -343,17 +513,70 @@ pub fn detect_with(
             }
         }
     }
+    // Kein Schlüssel zu erkennen zwischen Violin- und Bassschlüssel (Streichquartett, alter Chorsatz):
+    // Einen Violinschlüssel übersieht das Modell kaum, ein altes C-Zeichen schon
+    for k in 1..staves.len().saturating_sub(1) {
+        let g = dets.iter().any(|d| d.staff == k && d.class == "clef_g" && d.prob >= 0.3 && d.x < staves[k].left + 5.0 * il);
+        let sure = |h: &StaffHeader, c: Clef| h.clef.base() == c && h.clef_prob >= 0.6;
+        if !g && headers[k].clef_prob == 0.0 && headers[k].clef == Clef::Treble && sure(&headers[k - 1], Clef::Treble) && sure(&headers[k + 1], Clef::Bass) {
+            headers[k].clef = Clef::Alto;
+        }
+    }
+    // Schlüsselwechsel mitten in der Zeile (Klaviernoten)
+    // Bei Klavier und Gesang sind auch halb verdeckte kleine Schlüssel meist echt; in Streichersätzen (C-Schlüssel am
+    // Zeilenanfang) sind unsichere Funde fast immer andere Zeichen
+    let change_min = if headers.iter().any(|h| matches!(h.clef.base(), Clef::Alto | Clef::Tenor | Clef::Soprano)) { 0.5 } else { 0.35 };
+    for (k, s) in staves.iter().enumerate() {
+        let mut cur = headers[k].clef;
+        let mut ds: Vec<&crate::detect::Det> = dets
+            .iter()
+            .filter(|d| d.staff == k && d.class.starts_with("clef_") && d.prob >= change_min && d.w > 1.2 * il && d.x > (s.left + 4.0 * il).max(headers[k].end + 0.5 * il) && d.h > 1.6 * il)
+            .collect();
+        ds.sort_by(|a, b| a.x.total_cmp(&b.x));
+        for d in ds {
+            let clef = clef_of(d, s, &dets, il);
+            if clef == cur || headers[k].changes.last().is_some_and(|c| d.x - c.x() < il) {
+                continue;
+            }
+            cur = clef;
+            let b = (d.x - d.w / 2.0, d.y - d.h / 2.0, d.x + d.w / 2.0, d.y + d.h / 2.0);
+            headers[k].changes.push(ClefChange { clef, bbox: b });
+            let shape = clef.shape();
+            overlay.push(sym("clef", shape, "clefs", b.0, b.1, d.w, d.h, d.prob as f64, k));
+        }
+    }
+    // Tonart aus dem Erkennungsmodell: Folge von ♯ oder ♭ hinter dem Schlüssel, jedes an seiner Stelle
+    if std::env::var("OMR_DET_KEY").as_deref() != Ok("0") {
+        for (k, st) in staves.iter().enumerate() {
+            if let Some((key, end, used)) = det_key(&dets, st, k, headers[k].clef, il) {
+                if key.abs() > headers[k].key.abs() || key.signum() != headers[k].key.signum() {
+                    headers[k].key = key;
+                    headers[k].end = headers[k].end.max(end);
+                    for d in used {
+                        overlay.push(sym("key-alter", if key > 0 { "SHARP" } else { "FLAT" }, "accidentals", d.x - d.w / 2.0, d.y - d.h / 2.0, d.w, d.h, d.prob as f64, k));
+                    }
+                }
+            }
+        }
+        // zwei Zeilen mit Violin- und Bassschlüssel direkt untereinander und bis auf die Zahl gleicher
+        // Tonart (Klavier, Chorsatz): in einer wurden Vorzeichen übersehen
+        for k in 1..staves.len() {
+            let pair = headers[k - 1].clef.base() == Clef::Treble && headers[k].clef.base() == Clef::Bass && staves[k].top - staves[k - 1].bottom < 12.0 * il;
+            let (a, b) = (headers[k - 1].key, headers[k].key);
+            if pair && a != b && a.signum() * b.signum() >= 0 {
+                let m = if a.abs() > b.abs() { a } else { b };
+                let end = headers[k - 1].end.max(headers[k].end);
+                for h in [k - 1, k] {
+                    headers[h].key = m;
+                    headers[h].end = end;
+                }
+            }
+        }
+    }
     // Tonart mit dem Erkennungsmodell vervollständigen: weitere ♭/♯ direkt hinter den
     // erkannten, wenn sie an der Stelle stehen, an der das nächste Tonart-Vorzeichen stehen muss
     if !dets.is_empty() {
-        const FLATS: [i32; 7] = [4, 7, 3, 6, 2, 5, 1];
-        const SHARPS: [i32; 7] = [8, 5, 9, 6, 3, 7, 4];
         for (k, st) in staves.iter().enumerate() {
-            let off = match headers[k].clef {
-                Clef::Treble => 0,
-                Clef::Bass => -2,
-                Clef::Alto => -1,
-            };
             // Senkrechte Striche hinter dem bisherigen Kopfbereich: ♭ hat einen, ♯ zwei. Jeder Kandidat
             // muss an der Höhe des nächsten Tonart-Vorzeichens stehen und vom Erkennungsmodell bestätigt werden.
             let bottom = line_y(st, 4, headers[k].end);
@@ -396,11 +619,11 @@ pub fn detect_with(
                 }
                 let Some((sx, mid)) = found else { break };
                 let mut accepted = false;
-                for (kind, list, dx, dy) in [("flat", &FLATS, 0.3, 0.7), ("sharp", &SHARPS, 0.2, 0.0)] {
+                for (kind, list, dx, dy) in [("flat", headers[k].clef.key_places(true), 0.3, 0.7), ("sharp", headers[k].clef.key_places(false), 0.2, 0.0)] {
                     if (kind == "flat" && headers[k].key > 0) || (kind == "sharp" && headers[k].key < 0) {
                         continue;
                     }
-                    let y_pitch = bottom - (list[n] + off) as f64 * half;
+                    let y_pitch = bottom - list[n] as f64 * half;
                     if (mid - (y_pitch - dy * il)).abs() > 0.7 * il {
                         continue;
                     }
@@ -442,9 +665,8 @@ pub fn detect_with(
     }
     // C / ¢ direkt nach Schlüssel und Vorzeichen (zerfällt nach dem Linienentfernen oft in Stücke)
     {
-        let dist0 = distance(&clean);
         for (k, st) in staves.iter().enumerate() {
-            if let Some((x1, cut, bbox)) = common_time(&clean, &dist0, st, headers[k].end, il) {
+            if let Some((x1, cut, bbox)) = common_time(clean, dist, st, headers[k].end, il) {
                 headers[k].end = x1;
                 headers[k].time_sig = true;
                 headers[k].time_symbol = Some(if cut { "cut" } else { "common" });
@@ -454,35 +676,9 @@ pub fn detect_with(
     }
 
     // ------------------------------------------------------------ 3. Notenköpfe
-    let dist = distance(&clean);
-    let w = clean.width as usize;
     let mut heads: Vec<Head> = Vec::new();
-    let r_min = (il * 0.30) as f32;
-    let nms = (il * 0.45) as i64;
-    for y in 1..clean.height as usize - 1 {
-        for x in 1..w - 1 {
-            let d = dist[y * w + x];
-            if d < r_min {
-                continue;
-            }
-            // lokales Maximum im Fenster
-            let mut is_max = true;
-            'win: for dy in -nms..=nms {
-                for dx in -nms..=nms {
-                    let (xx, yy) = (x as i64 + dx, y as i64 + dy);
-                    if xx < 0 || yy < 0 || xx >= w as i64 || yy >= clean.height as i64 {
-                        continue;
-                    }
-                    let o = dist[yy as usize * w + xx as usize];
-                    if o > d || (o == d && (dy < 0 || (dy == 0 && dx < 0))) {
-                        is_max = false;
-                        break 'win;
-                    }
-                }
-            }
-            if !is_max {
-                continue;
-            }
+    {
+        for &(x, y, d) in peaks {
             let (fx, fy) = (x as f64, y as f64);
             let Some(k) = staff_of(fx, fy) else { continue };
             if fx < headers[k].end + 0.3 * il {
@@ -503,13 +699,12 @@ pub fn detect_with(
                 continue;
             }
             let conf = (0.55 + (d as f64 / il - 0.3) * 1.5 + (fill - 0.85)).clamp(0.3, 0.99);
-            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf });
+            heads.push(Head { outer_w: 0.0, x: fx, y: fy, filled: true, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, acc_alt: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, small: false, conf });
         }
     }
 
     // hohle Köpfe: eingeschlossene Weißflächen im ORIGINALbild (mit Linien). Liegt der Kopf auf
     // einer Linie (oder Hilfslinie), teilt sie das Loch in zwei Hälften → wieder zusammenfügen.
-    let (_wlab, wcomps) = components(bin, false);
     let mut holes: Vec<(f64, f64, f64, f64)> = wcomps
         .iter()
         .filter(|c| c.x0 > 0 && c.y0 > 0 && c.x1 + 1 < bin.width && c.y1 + 1 < bin.height)
@@ -582,7 +777,7 @@ pub fn detect_with(
         while ox1 + 1.0 < bin.width as f64 && bin.get((ox1 + 1.0) as u32, fy as u32) && ox1 - x1 < 0.6 * il {
             ox1 += 1.0;
         }
-        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.75 });
+        heads.push(Head { outer_w: ox1 - ox0 + 1.0, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, acc_alt: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, small: false, conf: 0.75 });
     }
 
     // ------------------------------------------------------------ 4. Senkrechte Striche
@@ -644,12 +839,18 @@ pub fn detect_with(
     }
     for (fx, fy, k, _) in kept {
         // schmale Außenbreite: ohne Hals fällt der Kopf später wieder weg (keine ganze Note)
-        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.6 });
+        heads.push(Head { outer_w: 1.0 * il, x: fx, y: fy, filled: false, staff: k, steps: steps_of(k, fx, fy), stem: None, dot: false, acc: None, acc_alt: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, small: false, conf: 0.6 });
     }
     // Köpfe vom Erkennungsmodell: Lage auf Linie/Zwischenraum einrasten, Kopfart vom Modell
     if det_heads_mode {
+        // übliche Fläche eines gefüllten Kopfs auf dieser Seite (in Linienabständen²)
+        let mut areas: Vec<f64> = dets.iter().filter(|d| d.class == "head_filled" && d.prob >= 0.6).map(|d| d.w * d.h / staff_il(staves, d.staff, d.x).powi(2)).collect();
+        areas.sort_by(f64::total_cmp);
+        let head_area = if areas.len() >= 12 { areas[areas.len() / 2] } else { 1.3 };
         let mut dh: Vec<Head> = Vec::new();
-        for d in dets.iter().filter(|d| d.class.starts_with("head_") && d.prob >= 0.5) {
+        // Vorschlagsnoten sieht das Modell weniger sicher: kleine Köpfe schon ab 0,35
+        let is_small = |d: &crate::detect::Det| d.class == "head_filled" && d.w * d.h < 0.72 * head_area * staff_il(staves, d.staff, d.x).powi(2);
+        for d in dets.iter().filter(|d| d.class.starts_with("head_") && (d.prob >= 0.5 || d.prob >= 0.35 && is_small(d))) {
             let Some(k) = staff_of(d.x, d.y) else { continue };
             if d.x < headers[k].end + 0.2 * il {
                 continue;
@@ -658,7 +859,7 @@ pub fn detect_with(
             let bottom = line_y(&staves[k], 4, d.x);
             let fy = bottom - sp as f64 * (bottom - line_y(&staves[k], 0, d.x)) / 8.0;
             // gefüllt: Modell, bei Unsicherheit die Schwärzung innen
-            let filled = if d.prob >= 0.7 {
+            let filled = if d.prob >= 0.7 || is_small(d) {
                 d.class == "head_filled"
             } else {
                 [-0.12, 0.0, 0.12].iter().map(|dx| ring_score(bin, &clean, d.x + dx * il, fy, il).1).fold(1.0, f64::min) > 0.55
@@ -680,10 +881,12 @@ pub fn detect_with(
                 stem: None,
                 dot: false,
                 acc: None,
+                acc_alt: None,
                 breve: d.class == "head_breve",
                 dot_maybe: false,
                 forced: None,
                 forced_dot: None,
+                small: is_small(d),
                 conf: (0.6 + 0.4 * d.prob as f64).min(0.95),
             });
         }
@@ -695,7 +898,85 @@ pub fn detect_with(
                 }
             }
         }
+        // Gruppe von Vorschlagsnoten: ein Kopf dicht zwischen zwei kleinen, den nur die Formsuche hat,
+        // gehört dazu
+        for i in 0..dh.len() {
+            let h = &dh[i];
+            if h.small || !h.filled || h.conf >= 1.0 {
+                continue;
+            }
+            let sil = staff_il(staves, h.staff, h.x);
+            let sure = dets.iter().any(|d| d.class == "head_filled" && d.prob >= 0.35 && !is_small(d) && (d.x - h.x).abs() < 0.6 * sil && (d.y - h.y).abs() < 0.6 * sil);
+            let side = |s: f64| dh.iter().any(|o| o.small && o.staff == h.staff && (o.x - h.x) * s > 0.5 * sil && (o.x - h.x) * s < 2.0 * sil);
+            if !sure && side(1.0) && side(-1.0) {
+                dh[i].small = true;
+            }
+        }
         heads = dh;
+    }
+    // Köpfe zwischen zwei Zeilen: zu welcher gehören sie? Zu der, von der aus die Hilfslinien
+    // lückenlos bis zum Kopf führen
+    for h in heads.iter_mut().filter(|h| h.steps < -2 || h.steps > 10) {
+        let other = if h.steps < 0 { h.staff + 1 } else { h.staff.wrapping_sub(1) };
+        if other >= staves.len() {
+            continue;
+        }
+        let s = steps_of(other, h.x, h.y);
+        if (-1..=9).contains(&s) || s.signum() == h.steps.signum() && s.abs() > 24 {
+            continue;
+        }
+        let (a, b) = (ledger_share(bin, &staves[h.staff], h.x, h.steps, il), ledger_share(bin, &staves[other], h.x, s, il));
+        if b > a + 0.3 {
+            h.staff = other;
+            h.steps = s;
+        }
+    }
+    // Terz im Akkord: Zwei Köpfe berühren sich, das Modell meldet manchmal nur einen. Liegt genau eine
+    // Terz darüber oder darunter eine ebenso große, seitlich begrenzte schwarze Fläche, ist dort ein Kopf
+    if det_heads_mode && std::env::var("OMR_TERZ").as_deref() != Ok("0") {
+        let min: f64 = std::env::var("OMR_TERZ").ok().and_then(|v| v.parse().ok()).unwrap_or(0.93);
+        let mut add: Vec<Head> = Vec::new();
+        for h in heads.iter().filter(|h| h.filled && !h.small && h.conf < 1.0 && h.conf >= 0.8 && h.forced.is_none()) {
+            let sil = staff_il(staves, h.staff, h.x);
+            for dir in [-1.0, 1.0] {
+                let y = h.y + dir * sil;
+                let taken = |o: &Head| (o.x - h.x).abs() < 1.5 * sil && (o.y - y).abs() < 0.7 * sil;
+                if heads.iter().any(taken) || add.iter().any(taken) || dets.iter().any(|d| matches!(d.class, "beam") && d.prob >= 0.3 && d.contains(h.x, y, 0.2 * sil)) {
+                    continue;
+                }
+                let sign = dets.iter().any(|d| d.is_accidental() && d.prob >= 0.4 && h.x - d.x > 0.8 * sil && h.x - d.x < 2.8 * sil && (if d.class == "flat" { d.y + 0.22 * d.h } else { d.y } - y).abs() < 0.3 * sil);
+                if std::env::var("OMR_CHORDS").is_ok() {
+                    eprintln!("Terz? x {:.0} y {y:.0} {:.2} {sign}", h.x, head_blob(bin, h.x, y, sil));
+                }
+                if head_blob(bin, h.x, y, sil) >= if sign { min - 0.1 } else { min } {
+                    if std::env::var("OMR_CHORDS").is_ok() {
+                        eprintln!("Terz ergänzt: Zeile {} x {:.0} y {y:.0} Zeichen {sign}", h.staff, h.x);
+                    }
+                    let mut n = h.clone();
+                    n.y = y;
+                    n.steps = h.steps - (dir * 2.0) as i32;
+                    n.conf = 0.8;
+                    n.stem = None;
+                    n.acc = None;
+                    add.push(n);
+                }
+            }
+        }
+        heads.extend(add);
+    }
+    // Weit außerhalb der Zeile ohne eine einzige Hilfslinie: Kopf einer nicht erkannten oder
+    // angeschnittenen Zeile daneben, Text, Fleck
+    let ls: f64 = std::env::var("OMR_FERN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.2);
+    heads.retain(|h| h.conf >= 1.0 || h.forced.is_some() || (-4..=12).contains(&h.steps) || ledger_share(bin, &staves[h.staff], h.x, h.steps, il) >= ls);
+    // derselbe Kopf doppelt (aus zwei Quellen): einer reicht
+    {
+        let mut out: Vec<Head> = Vec::new();
+        for h in std::mem::take(&mut heads) {
+            if !out.iter().any(|u| u.staff == h.staff && u.steps == h.steps && (u.x - h.x).abs() < 0.8 * il) {
+                out.push(h);
+            }
+        }
+        heads = out;
     }
     if let Ok(rg) = std::env::var("OMR_SEGS") {
         let (a, b) = rg.split_once('-').unwrap_or(("0", "0"));
@@ -732,7 +1013,7 @@ pub fn detect_with(
                         let bottom = line_y(&staves[k], 4, cx);
                         let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
                         let fy = bottom - sp as f64 * half;
-                        heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: v < 2.0, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: false, dot_maybe: false, forced: Some(v), forced_dot: None, conf: 1.0 });
+                        heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: v < 2.0, staff: k, steps: sp, stem: None, dot: false, acc: None, acc_alt: None, breve: false, dot_maybe: false, forced: Some(v), forced_dot: None, small: false, conf: 1.0 });
                     }
                 } else {
                     for i in inner {
@@ -751,7 +1032,7 @@ pub fn detect_with(
                     let half = (bottom - line_y(&staves[k], 0, cx)) / 8.0;
                     let fy = bottom - sp as f64 * half;
                     heads.retain(|hd| !((hd.x - cx).abs() < 0.6 * il && (hd.y - fy).abs() < 0.4 * il));
-                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: *h == Hint::Breve, dot_maybe: false, forced: None, forced_dot: None, conf: 1.0 });
+                    heads.push(Head { outer_w: 1.3 * il, x: cx, y: fy, filled: *h == Hint::Head, staff: k, steps: sp, stem: None, dot: false, acc: None, acc_alt: None, breve: *h == Hint::Breve, dot_maybe: false, forced: None, forced_dot: None, small: false, conf: 1.0 });
                 }
             }
             _ => {}
@@ -760,7 +1041,57 @@ pub fn detect_with(
     let mut stems: Vec<Stem> = Vec::new();
     let mut barlines: Vec<Barline> = Vec::new();
     let mut loose: Vec<Seg> = Vec::new();
+    // Zerfaserte Taktstriche: Stücke, die zusammen von der obersten bis zur untersten Linie eines
+    // Systems reichen. Welche Zeilen zusammengehören, zeigt ein durchgehender Strich.
+    let mut broken = broken_bars(bin, &segs, staves, il);
+    // bei nur zwei Zeilen könnte es auch ein langer Hals sein: kein Kopf darf anliegen
+    broken.retain(|&(x, a, z, tilt)| {
+        let (t, b) = (line_y(&staves[a], 0, x), line_y(&staves[z], 4, x));
+        let near = heads.iter().filter(|h| h.y > t - il && h.y < b + il && (h.x - (x + tilt * ((h.y - t) / (b - t) - 0.5))).abs() < 0.95 * il).count();
+        near < z - a
+    });
+    for &(x, a, z, _) in &broken {
+        if x > (a..=z).map(|k| headers[k].end).fold(f64::MAX, f64::min) + 0.5 * il {
+            barlines.push(Barline { x, first: a, last: z, y0: line_y(&staves[a], 0, x), y1: line_y(&staves[z], 4, x), thick: false, width: 0.15 * il });
+        }
+    }
     for sg in segs {
+        let mid = (sg.y0 + sg.y1) / 2.0;
+        if broken.iter().any(|&(x, a, z, tilt)| {
+            let (t, b) = (line_y(&staves[a], 0, x), line_y(&staves[z], 4, x));
+            sg.y0 > t - 0.8 * il && sg.y1 < b + 0.8 * il && (x + tilt * ((mid - t) / (b - t) - 0.5) - sg.x).abs() < 0.25 * il
+        }) {
+            continue;
+        }
+        if std::env::var("OMR_SEG").is_ok() && sg.y1 - sg.y0 > 3.9 * il {
+            let f = |l: usize, y: f64| staves.iter().map(|s| (line_y(s, l, sg.x) - y) / il).min_by(|a, b| a.abs().total_cmp(&b.abs())).unwrap_or(9.0);
+            eprintln!("Strich x {:.0} y {:.0}-{:.0} Breite {:.2} oben {:.2} unten {:.2} IL, Kopfbereich {:?}", sg.x, sg.y0, sg.y1, sg.width / il, f(0, sg.y0), f(4, sg.y1), headers.iter().map(|h| h.end.round()).collect::<Vec<_>>());
+        }
+        // langer Strich über die ganze Lücke zwischen zwei Zeilen: Taktstrich, auch wenn ein Ende
+        // ausgefranst ist oder etwas übersteht (Hälse sind nie so lang)
+        if sg.y1 - sg.y0 >= 7.0 * il && sg.width <= 0.9 * il {
+            // alle Lücken, die der Strich ganz überbrückt (auch über mehr als zwei Zeilen)
+            let gaps: Vec<usize> = (1..staves.len())
+                .filter(|&b| {
+                    let (u, l) = (&staves[b - 1], &staves[b]);
+                    let (ub, lt) = (line_y(u, 4, sg.x), line_y(l, 0, sg.x));
+                    ub < lt && sg.x > u.left.max(l.left) && sg.x < u.right.min(l.right) + il && sg.y0 <= ub + 0.4 * il && sg.y1 >= lt - 0.4 * il
+                })
+                .collect();
+            let hit = gaps.first().zip(gaps.last()).map(|(&a, &z)| (a - 1, z)).filter(|&(a, z)| {
+                let (ut, ub) = (line_y(&staves[a], 0, sg.x), line_y(&staves[a], 4, sg.x));
+                let (lt, lb) = (line_y(&staves[z], 0, sg.x), line_y(&staves[z], 4, sg.x));
+                let ends = (sg.y0 - ut).abs() < 0.6 * il || (sg.y1 - lb).abs() < 0.6 * il || (sg.y0 < ub - 1.5 * il && sg.y1 > lt + 1.5 * il);
+                gaps.len() == z - a && sg.y0 >= ut - 1.2 * il && sg.y1 <= lb + 1.2 * il && ends && sg.x > (a..=z).map(|k| headers[k].end).fold(f64::MAX, f64::min) + 0.5 * il
+            });
+            if let Some((a, z)) = hit {
+                let (y0, y1) = (line_y(&staves[a], 0, sg.x), line_y(&staves[z], 4, sg.x));
+                if !barlines.iter().any(|q| (q.x - sg.x).abs() < 0.3 * il && q.first <= a && q.last >= z) {
+                    barlines.push(Barline { x: sg.x, first: a, last: z, y0, y1, thick: sg.width > 0.3 * il, width: sg.width });
+                }
+                continue;
+            }
+        }
         // gehört der Strich zu Köpfen (Hals)?
         let attached: Vec<usize> = heads
             .iter()
@@ -837,7 +1168,10 @@ pub fn detect_with(
         }
         // Hals ohne erkannten Kopf: Kopf am Ende per Ellipsen-Ring suchen (hohle Köpfe in Scans,
         // deren Loch durch Notenlinien „ausläuft“)
-        if !det_heads_mode && !bar_like && len >= 2.5 * il && len <= 6.0 * il {
+        // Sieht das Erkennungsmodell den Hals sicher, aber keinen Kopf daran (zwei Köpfe verschiedener
+        // Stimmen berühren sich), wird ebenso gesucht – dann aber nur nach einem gefüllten.
+        let seen_stem = det_heads_mode && dets.iter().any(|d| d.is_stem() && d.prob >= 0.5 && (d.x - sg.x).abs() < 0.3 * il && (d.y + d.h / 2.0).min(sg.y1) - (d.y - d.h / 2.0).max(sg.y0) > 0.6 * len);
+        if (!det_heads_mode || seen_stem) && !bar_like && len >= 2.5 * il && len <= 6.0 * il {
             let mut best: Option<(f64, f64, bool, bool, f64)> = None;
             for up in [true, false] {
                 if let Some((cx, cy, filled, score)) = head_at_stem_end(bin, &clean, sg.x, if up { sg.y1 } else { sg.y0 }, up, il) {
@@ -848,11 +1182,11 @@ pub fn detect_with(
             }
             // das Erkennungsmodell muss dort auch einen Kopf sehen (sonst sind es oft Balkenenden)
             let best = best.filter(|b| dets.is_empty() || std::env::var("OMR_STEMEND_DET").is_err() || dets.iter().any(|d| d.class.starts_with("head_") && d.prob >= 0.3 && (d.x - b.0).abs() < 0.7 * il && (d.y - b.1).abs() < 0.6 * il));
-            if let Some((cx, cy, filled, up, _)) = best {
+            if let Some((cx, cy, filled, up, _)) = best.filter(|b| !det_heads_mode || b.2) {
                 if let Some(k) = staff_of(cx, cy) {
                     if cx > headers[k].end + 0.3 * il && !heads.iter().any(|h| (h.x - cx).abs() < 0.6 * il && (h.y - cy).abs() < 0.4 * il) {
                         let idx = stems.len();
-                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.6 });
+                        heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(idx), dot: false, acc: None, acc_alt: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, small: false, conf: 0.6 });
                         stems.push(Stem { x: sg.x, y0: sg.y0, y1: sg.y1, up, heads: vec![heads.len() - 1], flags: 0, beamed: false });
                         continue;
                     }
@@ -860,6 +1194,25 @@ pub fn detect_with(
             }
         }
         loose.push(sg);
+    }
+    // Hals, den nur das Erkennungsmodell sieht (stößt an ein Zeichen), ohne Kopf: dort ebenso suchen
+    for d in dets.iter().filter(|d| det_heads_mode && d.is_stem() && d.prob >= 0.5 && d.h >= 2.2 * il && d.h <= 6.0 * il) {
+        let (y0, y1) = (d.y - d.h / 2.0, d.y + d.h / 2.0);
+        if stems.iter().any(|s| (s.x - d.x).abs() < 0.35 * il && s.y1.min(y1) - s.y0.max(y0) > 0.3 * d.h)
+            || heads.iter().any(|h| (h.x - d.x).abs() < 0.95 * il && ((h.y - y0).abs() < 0.6 * il || (h.y - y1).abs() < 0.6 * il))
+            || barlines.iter().any(|b| (b.x - d.x).abs() < 0.5 * il && b.y0 < y1 && b.y1 > y0)
+        {
+            continue;
+        }
+        let best = [true, false].into_iter().filter_map(|up| head_at_stem_end(bin, &clean, d.x, if up { y1 } else { y0 }, up, il).map(|h| (h, up))).filter(|(h, _)| h.2).max_by(|a, b| a.0 .3.total_cmp(&b.0 .3));
+        if let Some(((cx, cy, filled, _), up)) = best {
+            if let Some(k) = staff_of(cx, cy).filter(|&k| cx > headers[k].end + 0.3 * il) {
+                if !heads.iter().any(|h| (h.x - cx).abs() < 0.6 * il && (h.y - cy).abs() < 0.4 * il) {
+                    heads.push(Head { outer_w: 1.2 * il, x: cx, y: cy, filled, staff: k, steps: steps_of(k, cx, cy), stem: Some(stems.len()), dot: false, acc: None, acc_alt: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, small: false, conf: 0.6 });
+                    stems.push(Stem { x: d.x, y0, y1, up, heads: vec![heads.len() - 1], flags: 0, beamed: false });
+                }
+            }
+        }
     }
     // Akkorde: weitere (v. a. hohle) Köpfe am Hals übereinander suchen
     for si in 0..if det_heads_mode { 0 } else { stems.len() } {
@@ -885,7 +1238,7 @@ pub fn detect_with(
                     || std::env::var("OMR_CHORD_FREE").is_ok()
                     || dets.iter().any(|d| d.class.starts_with("head_") && d.prob >= 0.3 && (d.x - hx).abs() < 0.7 * il && (d.y - hy).abs() < 0.6 * il);
                 if det_ok && f == filled && !heads.iter().any(|h| (h.x - hx).abs() < 0.6 * il && (h.y - hy).abs() < 0.4 * il) {
-                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.55 });
+                    heads.push(Head { outer_w: 1.2 * il, x: hx, y: hy, filled: f, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, acc_alt: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, small: false, conf: 0.55 });
                     stems[si].heads.push(heads.len() - 1);
                 }
             }
@@ -934,6 +1287,41 @@ pub fn detect_with(
             barlines.push(Barline { x, first: a, last: a + 1, y0: ty, y1: by, thick: width > 0.3 * il, width });
         }
     }
+    // Taktstriche, die nur das Erkennungsmodell sieht (ausgefranst, mit Hals oder Text verbunden):
+    // in zwei verbundenen Zeilen an derselben Stelle, in einzelnen Zeilen nur sehr sichere
+    {
+        let seen = |k: usize, min: f32| dets.iter().filter(move |d| d.class == "barline" && d.staff == k && d.prob >= min && d.h >= 3.2 * il && d.h <= 14.0 * il);
+        let mut add: Vec<Barline> = Vec::new();
+        for k in 0..staves.len() {
+            let single = !barlines.iter().any(|b| b.last > b.first && b.first <= k && b.last >= k);
+            for d in seen(k, 0.4) {
+                let pair = k + 1 < staves.len() && seen(k + 1, 0.4).any(|e| (e.x - d.x).abs() < 0.5 * il && e.prob + d.prob >= 1.0) && (barlines.iter().any(|b| b.first <= k && b.last > k)
+                        // oder der Strich läuft sichtbar unter der Zeile weiter und kommt oben in der nächsten an
+                        || d.y + d.h / 2.0 > line_y(&staves[k], 4, d.x) + 3.0 * il
+                            && seen(k + 1, 0.4).any(|e| (e.x - d.x).abs() < 0.5 * il && e.y + e.h / 2.0 > line_y(&staves[k + 1], 4, e.x) - 1.0 * il));
+                if !pair && !(single && d.prob >= 0.75) {
+                    continue;
+                }
+                if std::env::var("OMR_BARS").is_ok() {
+                    eprintln!("Taktstrich vom Modell: Zeile {k} x {:.0} p {:.2} Paar {pair}, vorhanden {:?}", d.x, d.prob, barlines.iter().filter(|b| (b.x - d.x).abs() < 1.5 * il).map(|b| (b.first, b.last, b.x)).collect::<Vec<_>>());
+                }
+                let last = if pair { k + 1 } else { k };
+                // in beiden Zeilen sicher gesehen: ein Kopf darf dicht daneben stehen
+                let near = if pair { 0.45 } else { 0.9 };
+                // (ein Teilstück in nur einer der beiden Zeilen zählt nicht als vorhandener Taktstrich)
+                let free = |b: &Barline| (b.x - d.x).abs() > 1.5 * il || b.last < k || b.first > last || pair && b.first == b.last && (b.x - d.x).abs() < 0.6 * il;
+                let (y0, y1) = (line_y(&staves[k], 0, d.x), line_y(&staves[last], 4, d.x));
+                if d.x > headers[k].end + 1.0 * il
+                    && d.x < staves[k].right + 0.5 * il
+                    && barlines.iter().chain(add.iter()).all(free)
+                    && !heads.iter().any(|h| (h.x - d.x).abs() < near * il && h.y > y0 - il && h.y < y1 + il)
+                {
+                    add.push(Barline { x: d.x, first: k, last, y0, y1, thick: false, width: 0.15 * il });
+                }
+            }
+        }
+        barlines.extend(add);
+    }
     // Dick nur im Vergleich zu den übrigen Taktstrichen der Seite: kräftiger Druck oder Scans machen
     // alle Striche breiter, ein Schlussstrich ist aber deutlich (≥ 1,8×) breiter als ein normaler.
     if barlines.len() >= 3 {
@@ -948,7 +1336,7 @@ pub fn detect_with(
     // – außer bei sehr hoher Konfidenz behalten wir nur hohle (ganze Noten).
     let mut keep = vec![true; heads.len()];
     for (i, h) in heads.iter().enumerate() {
-        if h.filled && h.stem.is_none() && h.conf < 0.9 {
+        if h.filled && h.stem.is_none() && h.conf < if h.small { 0.8 } else { 0.9 } {
             keep[i] = false;
         }
         // ganze Note ohne Hals: breit (≥ 1,3 Linienabstände) – sonst eher Buchstabe/Ziffer
@@ -972,7 +1360,7 @@ pub fn detect_with(
             }
         }
     }
-    // Akkord mit hohen und „gefüllten“ Köpfen, die innen hell sind: alle hohl
+    // Akkord mit hohlen und „gefüllten“ Köpfen, die innen hell sind: alle hohl
     for si in 0..stems.len() {
         let hs = stems[si].heads.clone();
         if hs.iter().any(|&j| !heads[j].filled && keep[j] && heads[j].conf >= 0.85) && hollow_chord(bin, &clean, &heads, &stems[si], il) {
@@ -1098,129 +1486,6 @@ pub fn detect_with(
             overlay.push(sym("augmentation-dot", "AUGMENTATION_DOT", "dots", c.x0 as f64, c.y0 as f64, cw, ch, 0.7, h.staff));
         }
     }
-    // Notenmodell: je Kopf ein größerer Ausschnitt mit Hals, Balken/Fähnchen und Punkt. Wo es sich
-    // sicher ist, gilt seine Antwort (Kopfart, Hals vorhanden, Anzahl Fähnchen/Balken, Punkt).
-    // Köpfe, die die Kopfsuche übersehen hat (Akkorde mit eng liegenden Köpfen, Köpfe an Hilfslinien
-    // neben Liedtext): entlang jedes Halses am Kopfende auf dem Raster der Notenzeile nachsehen, ob
-    // das Notenmodell dort sicher einen Kopf sieht – passend zur Halsrichtung.
-    if let Some(g) = gray.filter(|_| std::env::var("OMR_NO_CAND").is_err()) {
-        let mut cand: Vec<(f64, f64, usize, usize)> = Vec::new(); // x, y, Hals, Zeile
-        for (si, st) in stems.iter().enumerate() {
-            let k = match st.heads.first() {
-                Some(&h) => heads[h].staff,
-                None => match staves.iter().enumerate().min_by(|a, b| {
-                    let d = |s: &Staff| ((line_y(s, 0, st.x) + line_y(s, 4, st.x)) / 2.0 - (st.y0 + st.y1) / 2.0).abs();
-                    d(a.1).total_cmp(&d(b.1))
-                }) {
-                    Some((k, _)) => k,
-                    None => continue,
-                },
-            };
-            let bottom = line_y(&staves[k], 4, st.x);
-            let half = (bottom - line_y(&staves[k], 0, st.x)) / 8.0;
-            let il = 2.0 * half; // Linienabstand dieser Zeile
-            let end = if st.up { st.y1 } else { st.y0 };
-            let inward = if st.up { -1.0 } else { 1.0 };
-            for side in [if st.up { -0.6 } else { 0.6 }] {
-                let hx = st.x + side * il;
-                let s_end = ((bottom - end) / half).round() as i32;
-                for ds in -3..=6 {
-                    let sp = s_end - (ds as f64 * inward) as i32;
-                    let hy = bottom - sp as f64 * half;
-                    // nur am Hals entlang (nicht darüber hinaus)
-                    if hy < st.y0 - 1.6 * il || hy > st.y1 + 1.6 * il {
-                        continue;
-                    }
-                    // Abstand zu vorhandenen Köpfen: mindestens eine Terz (sonst sieht das Modell den
-                    // Nachbarkopf im Ausschnitt)
-                    if heads.iter().any(|h| (h.x - hx).abs() < 1.3 * il && (h.y - hy).abs() < 0.9 * il) {
-                        continue;
-                    }
-                    // Tinte im Kopfbereich (hohle Köpfe: Rand) – leere Stellen gar nicht erst prüfen
-                    if fill_ratio(bin, hx - 0.55 * il, hy - 0.4 * il, hx + 0.55 * il, hy + 0.4 * il) < 0.18 {
-                        continue;
-                    }
-                    cand.push((hx, hy, si, k));
-                }
-            }
-        }
-        if !cand.is_empty() {
-            let pos: Vec<(f64, f64, f64)> = cand.iter().map(|c| (c.0, c.1, staff_il(staves, c.3, c.0))).collect();
-            let res = crate::notes::classify(g, &pos);
-            let mut added: Vec<(f64, f64)> = Vec::new();
-            // beste Kandidaten zuerst
-            let mut order: Vec<usize> = (0..res.len()).collect();
-            order.sort_by(|&a, &b| res[b].head_class().1.total_cmp(&res[a].head_class().1));
-            for i in order {
-                let (kc, kp) = res[i].head_class();
-                let (sc, sp) = res[i].stem_class();
-                let (hx, hy, si, k) = cand[i];
-                let up = stems[si].up;
-                if std::env::var("OMR_CAND").is_ok() {
-                    eprintln!("Kandidat {hx:.0},{hy:.0} Hals {:.0} oben {up}: Kopf {kc} {kp:.2} Hals {sc} {sp:.2}", stems[si].x);
-                }
-                // gleiche Halsrichtung: Akkordton; andere Richtung (sicher): zweite Stimme mit eigenem Hals
-                let same = (sc == 1) == up;
-                if !(1..=2).contains(&kc) || sc == 0 || (same && (kp < 0.9 || sp < 0.8)) || (!same && (kp < 0.7 || sp < 0.95)) {
-                    continue;
-                }
-                if added.iter().any(|&(x, y)| (x - hx).abs() < 1.3 * il && (y - hy).abs() < 0.9 * il) {
-                    continue;
-                }
-                added.push((hx, hy));
-                let hi = heads.len();
-                let si = if same {
-                    si
-                } else {
-                    let nup = sc == 1;
-                    let x = if nup { hx + 0.55 * il } else { hx - 0.55 * il };
-                    let (y0, y1) = if nup { (hy - 3.3 * il, hy) } else { (hy, hy + 3.3 * il) };
-                    stems.push(Stem { x, y0, y1, up: nup, heads: vec![], flags: 0, beamed: false });
-                    overlay.push(sym("stem", "STEM_MODEL", "stems", x - 0.1 * il, y0, 0.2 * il, y1 - y0, sp as f64, k));
-                    stems.len() - 1
-                };
-                heads.push(Head { outer_w: if kc == 2 { 1.2 * il } else { 0.0 }, x: hx, y: hy, filled: kc == 1, staff: k, steps: steps_of(k, hx, hy), stem: Some(si), dot: false, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.8 });
-                stems[si].heads.push(hi);
-                if std::env::var("OMR_NOTES").is_ok() {
-                    eprintln!("  Kopf ergänzt bei {hx:.0},{hy:.0} ({kc}, {kp:.2})");
-                }
-            }
-        }
-    }
-    // Kopfhöhe mit dem Notenmodell nachprüfen: eine Stufe höher/tiefer probieren und die Lage nehmen,
-    // an der das Modell am sichersten einen Kopf sieht (verschmierte Köpfe auf Linien in Scans)
-    if let Some(g) = gray.filter(|_| std::env::var("OMR_NO_REFINE").is_err()) {
-        let mut pos = Vec::with_capacity(heads.len() * 3);
-        let mut halves = Vec::with_capacity(heads.len());
-        for h in heads.iter() {
-            let k = h.staff;
-            let half = (line_y(&staves[k], 4, h.x) - line_y(&staves[k], 0, h.x)) / 8.0;
-            halves.push(half);
-            for d in [-1.0, 0.0, 1.0] {
-                pos.push((h.x, h.y + d * half, 2.0 * half));
-            }
-        }
-        let res = crate::notes::classify(g, &pos);
-        if res.len() == pos.len() {
-            let score = |r: &crate::notes::NoteGuess| r.head[1] + r.head[2] + r.head[3] + r.head[4];
-            for (i, h) in heads.iter_mut().enumerate() {
-                if h.conf >= 1.0 || h.forced.is_some() {
-                    continue;
-                }
-                let sc: Vec<f32> = (0..3).map(|j| score(&res[i * 3 + j])).collect();
-                let best = if sc[0] > sc[2] { 0 } else { 2 };
-                if sc[best] > sc[1] + 0.25 && sc[best] > 0.8 {
-                    let d = if best == 0 { -1.0 } else { 1.0 };
-                    let k = h.staff;
-                    h.y += d * halves[i];
-                    h.steps = steps_of(k, h.x, h.y);
-                    if std::env::var("OMR_NOTES").is_ok() {
-                        eprintln!("  Kopf {:.0} verschoben um {d} Stufe ({:.2} → {:.2})", h.x, sc[1], sc[best]);
-                    }
-                }
-            }
-        }
-    }
     // doppelt gefundene Köpfe (gleiche Stelle, z. B. hohler Kopf als Ring und als Fläche): einen behalten
     {
         let mut keep = vec![true; heads.len()];
@@ -1278,11 +1543,13 @@ pub fn detect_with(
         }
     }
     snap_to_det(&mut heads, &dets, staves, il);
+    snap_to_ledgers(&mut heads, bin, staves);
     if let Ok(z) = std::env::var("OMR_HEADS") {
         for h in heads.iter().filter(|h| z.is_empty() || z.parse::<usize>().ok() == Some(h.staff)) {
             eprintln!("Kopf Zeile {} {:.0},{:.0} Stufe {} gefüllt {} Sicherheit {:.2} Hals {:?}", h.staff, h.x, h.y, h.steps, h.filled, h.conf, h.stem);
         }
     }
+    let meters = gray.map_or(vec![], |g| crate::ziffern::meters(g, staves, &dets));
     if let Some(g) = gray {
         let pos: Vec<(f64, f64, f64)> = heads.iter().map(|h| (h.x, h.y, staff_il(staves, h.staff, h.x))).collect();
         // Antworten je Kopf: Notenmodell und/oder Erkennungsmodell (OMR_NOTE_SRC = notes | det | beide)
@@ -1296,7 +1563,10 @@ pub fn detect_with(
             _ => vec![],
         };
         if guess.len() == heads.len() {
+            let rule: Vec<(f64, f64, u8)> = stems.iter().map(|s| (s.x, s.y0, s.flags)).collect();
+            let flags: Vec<Option<(usize, f32)>> = stems.iter().map(|s| mean_flags(s, &guess)).collect();
             apply_note_model(&mut heads, &mut stems, &guess, il, &mut overlay);
+            vote_flags(&mut stems, &heads, &rule, &flags, &dets, il);
         }
     }
     // Hohl oder gefüllt: Schwärzung innen nachmessen (Regel) – deutlich hell innen ist ein hohler
@@ -1313,6 +1583,15 @@ pub fn detect_with(
             let inner = [-0.12, 0.0, 0.12].iter().map(|dx| ring_score(bin, &clean, h.x + dx * il, h.y, il).1).fold(1.0, f64::min);
             if std::env::var("OMR_FILL_DBG").is_ok() {
                 eprintln!("Kopf {:.0},{:.0} gefüllt {} innen {inner:.2}", h.x, h.y, h.filled);
+            }
+            let det = dets
+                .iter()
+                .filter(|d| d.class.starts_with("head_") && d.prob >= 0.5 && (d.x - h.x).abs() < 0.6 * il && (d.y - h.y).abs() < 0.45 * il)
+                .max_by(|a, b| a.prob.total_cmp(&b.prob));
+            // beide Modelle einig: gilt (alter Druck mit rauen Köpfen täuscht die Messung)
+            let agree: f32 = std::env::var("OMR_FILL_AGREE").ok().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+            if det.is_some_and(|d| (d.class == "head_filled") == h.filled && d.prob >= agree) {
+                continue;
             }
             if h.filled && inner < lo {
                 h.filled = false;
@@ -1557,7 +1836,10 @@ pub fn detect_with(
             if heads.iter().any(|h| h.staff == k && (h.filled || h.stem.is_some()) && h.x > l.0 - 0.6 * il && h.x < r.1 + 0.6 * il && h.y > y0 - 0.5 * il && h.y < y1 + 0.5 * il) {
                 continue;
             }
-            if rests.iter().any(|re| re.staff == k && re.bbox.0 < r.1 + 0.2 * il && re.bbox.0 + re.bbox.2 > l.0 - 0.2 * il) {
+            // eine Pause an der Stelle zählt nur, wenn auch das Erkennungsmodell sie sieht
+            let there = |re: &Rest| re.staff == k && re.bbox.0 < r.1 + 0.2 * il && re.bbox.0 + re.bbox.2 > l.0 - 0.2 * il;
+            let sure = |re: &Rest| !det_heads_mode || re.conf >= 1.0 || dets.iter().any(|d| d.class.starts_with("rest_") && d.prob >= 0.4 && d.staff == k && (d.x - re.x).abs() < 1.0 * il);
+            if rests.iter().any(|re| there(re) && sure(re)) {
                 continue;
             }
             if barlines.iter().any(|b| (b.x - l.0).abs() < 0.5 * il || (b.x - r.1).abs() < 0.5 * il) {
@@ -1568,6 +1850,7 @@ pub fn detect_with(
         }
     }
     for (k, bx0, bx1, by0, by1) in breves {
+        rests.retain(|re| !(re.staff == k && re.bbox.0 < bx1 + 0.2 * il && re.bbox.0 + re.bbox.2 > bx0 - 0.2 * il));
         let (cx, cw) = ((bx0 + bx1) / 2.0, bx1 - bx0);
         // Kopf in der Mitte der Striche (die Striche stehen symmetrisch um den Kopf)
         let bottom = line_y(&staves[k], 4, cx);
@@ -1596,7 +1879,7 @@ pub fn detect_with(
             if have.iter().any(|&s| (s - sp).abs() < 2) {
                 continue;
             }
-            heads.push(Head { outer_w: cw, x: cx, y, filled: false, staff: k, steps: sp, stem: None, dot: false, acc: None, breve: true, dot_maybe: false, forced: None, forced_dot: None, conf: 0.7 });
+            heads.push(Head { outer_w: cw, x: cx, y, filled: false, staff: k, steps: sp, stem: None, dot: false, acc: None, acc_alt: None, breve: true, dot_maybe: false, forced: None, forced_dot: None, small: false, conf: 0.7 });
         }
     }
 
@@ -1809,14 +2092,9 @@ pub fn detect_with(
             unknown.push((x0, y0, w, h, k, g));
         }
     }
-    // Unbekannte Flecken: steckt ein Notenkopf darin (z. B. hohler Kopf mit aufgebrochenem Ring, an
-    // Hals und Linie geklebt)? Dann als Note übernehmen statt „unbekannt“.
     let mut unknown = unknown;
     // was jetzt ein Kopf ist, ist nicht mehr unbekannt
     unknown.retain(|&(x, y, w, h, k, _)| !heads.iter().any(|hd| hd.staff == k && hd.x >= x - 1.0 && hd.x <= x + w + 1.0 && hd.y >= y - 1.0 && hd.y <= y + h + 1.0));
-    if let Some(g) = gray {
-        unknown.retain(|&(x, y, w, h, k, _)| recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) == 0);
-    }
     // Unbekannte Flecken genau ansehen: sicheres ♭/♯/♮ mit einer Note rechts daneben wird zu deren
     // Vorzeichen (oft ein ♭, dessen Strich als Hals erkannt wurde – übrig bleibt nur der Bauch)
     if !dets.is_empty() {
@@ -2063,10 +2341,7 @@ pub fn detect_with(
             if w <= 0.45 * il && h >= 1.2 * il && heads.iter().any(|hd| hd.staff == k && ((hd.x - 0.6 * il - x).abs() < 0.5 * il || (hd.x + 0.6 * il - x).abs() < 0.5 * il) && hd.y >= y - 1.0 * il && hd.y <= y + h + 1.0 * il) {
                 continue;
             }
-            if let Some(g) = gray {
-                if recover_heads(g, (x, y, w, h), k, staves, &mut heads, &mut stems, &mut overlay) > 0 {
-                    continue;
-                }
+            if gray.is_some() {
                 if joins_accidental(&mut overlay, staves, (x, y, w, h), k) || accidental_from_blob(&dets, staves, &mut heads, &mut overlay, (x, y, w, h), k) {
                     continue;
                 }
@@ -2089,7 +2364,7 @@ pub fn detect_with(
     // eingebaut werden sie als Korrektur, wenn dadurch kein Takt schlechter wird (Sitzung)
     let det_heads: Vec<(f64, f64, usize, bool)> = dets
         .iter()
-        .filter(|d| matches!(d.class, "head_filled" | "head_half" | "head_whole") && d.prob >= 0.5 && d.x > headers[d.staff].end + 0.3 * il)
+        .filter(|d| matches!(d.class, "head_filled" | "head_half" | "head_whole") && d.prob >= 0.5 && d.w * d.h > 0.9 * staff_il(staves, d.staff, d.x).powi(2) && d.x > headers[d.staff].end + 0.3 * il)
         .filter(|d| {
             let sil = staff_il(staves, d.staff, d.x);
             !heads.iter().any(|hd| hd.staff == d.staff && (hd.x - d.x).abs() < 0.8 * sil && (hd.y - d.y).abs() < 0.45 * sil)
@@ -2099,7 +2374,19 @@ pub fn detect_with(
         .map(|d| (d.x, d.y, d.staff, d.class != "head_filled"))
         .collect();
     snap_to_det(&mut heads, &dets, staves, il);
-    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, marks, det_heads }
+    snap_to_ledgers(&mut heads, bin, staves);
+    // Triolenziffern: beide Nachbarzeilen sehen dieselbe
+    let mut tuplets: Vec<(f64, f64)> = Vec::new();
+    for d in dets.iter().filter(|d| d.class == "tuplet" && d.prob >= 0.35) {
+        if !tuplets.iter().any(|t| (t.0 - d.x).abs() < il && (t.1 - d.y).abs() < il) {
+            tuplets.push((d.x, d.y));
+            overlay.push(sym("tuplet", "TUPLET_THREE", "expression", d.x - d.w / 2.0, d.y - d.h / 2.0, d.w, d.h, d.prob as f64, d.staff));
+        }
+    }
+    let ottavas = find_ottavas(&dets, bin, &bcomps, staves, &headers, &mut overlay);
+    find_key_changes(&mut headers, &dets, &heads, &barlines, staves, &mut overlay);
+    assign_accidentals(&mut heads, &dets, &headers, staves, il);
+    PageSymbols { brackets, headers, heads, stems, rests, barlines, bar_groups, similes, nav, overlay, curves, meters, marks, det_heads, ottavas, tuplets }
     })
 }
 
@@ -2220,11 +2507,778 @@ fn figure_like(clean: &Binary, heads: &[Head], (x, y, w, h): (f64, f64, f64, f64
     })
 }
 
+/// Fähnchenzahl nach dem Notenmodell, über die Köpfe am Hals gemittelt.
+fn mean_flags(st: &Stem, guess: &[crate::notes::NoteGuess]) -> Option<(usize, f32)> {
+    let mut avg = [0f32; 4];
+    for &j in &st.heads {
+        for (k, v) in guess.get(j)?.flags.iter().enumerate() {
+            avg[k] += v / st.heads.len() as f32;
+        }
+    }
+    avg.iter().copied().enumerate().max_by(|a, b| a.1.total_cmp(&b.1)).filter(|b| b.1 > 0.0)
+}
+
+/// Balken-/Fähnchenzahl je Hals abstimmen: Zählregel, Notenmodell und Erkennungsmodell, die beiden
+/// Modelle nach ihrer Sicherheit gewichtet (auf echten Scans verzählt sich die Regel oft).
+fn vote_flags(stems: &mut [Stem], heads: &[Head], rule: &[(f64, f64, u8)], notes: &[Option<(usize, f32)>], dets: &[crate::detect::Det], il: f64) {
+    let w: Vec<f32> = std::env::var("OMR_VOTE").unwrap_or("0.6,1.0,0.7".into()).split(',').filter_map(|v| v.parse().ok()).collect();
+    if w.len() != 3 {
+        return;
+    }
+    for st in stems.iter_mut() {
+        if st.heads.is_empty() || st.heads.iter().any(|&j| !heads[j].filled || heads[j].forced.is_some()) {
+            continue;
+        }
+        let Some(i) = rule.iter().position(|r| r.0 == st.x && r.1 == st.y0) else { continue };
+        let mut v = [0f32; 4];
+        v[rule[i].2.min(3) as usize] += w[0];
+        if let Some((n, p)) = notes[i] {
+            v[n] += w[1] * p;
+        }
+        let d = dets
+            .iter()
+            .filter(|d| (d.x - st.x).abs() < 0.4 * il && (d.y + d.h / 2.0).min(st.y1) - (d.y - d.h / 2.0).max(st.y0) > 0.5 * (st.y1 - st.y0))
+            .filter_map(|d| d.stem_beams().map(|n| (n, d.prob)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        // Hals ohne Balken: Fähnchen meldet das Modell als eigenes Zeichen am Halsende
+        let tip = if st.up { st.y0 } else { st.y1 };
+        let flag = dets
+            .iter()
+            .filter(|f| f.class.starts_with("flag") && f.prob >= 0.35 && f.x - st.x > -0.3 * il && f.x - st.x < 1.3 * il && (f.y - tip).abs() < 0.5 * f.h + 0.8 * il)
+            .max_by(|a, b| a.prob.total_cmp(&b.prob))
+            .map(|f| (match f.class { "flag8" => 1, "flag16" => 2, _ => 3 }, f.prob));
+        let d = match (d, flag) {
+            (Some((0, _)) | None, Some(f)) => Some(f),
+            _ => d,
+        };
+        if let Some((n, p)) = d {
+            v[n] += w[2] * p;
+        }
+        // weniger als gezählt nur bei großer Einigkeit: den Balkenstummel (Achtel + Sechzehntel)
+        // übersehen beide Modelle leicht
+        let r = rule[i].2.min(3) as usize;
+        let low = std::env::var("OMR_VOTE_LOW").ok().and_then(|x| x.parse().ok()).unwrap_or(0.6f32);
+        let best = (0..4).max_by(|&a, &b| (v[a] - if a < r && a > 0 { low } else { 0.0 }).total_cmp(&(v[b] - if b < r && b > 0 { low } else { 0.0 }))).unwrap_or(0);
+        st.flags = if best == 3 && rule[i].2 > 3 { rule[i].2 } else { best as u8 };
+    }
+}
+
+/// Taktstriche aus Bruchstücken → (x in der Mitte, erste, letzte Zeile, Neigung in Pixeln über die Höhe).
+fn broken_bars(bin: &Binary, segs: &[Seg], staves: &[Staff], il: f64) -> Vec<(f64, usize, usize, f64)> {
+    // Zeilenbereiche, die irgendwo ein durchgehender Strich verbindet
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for sg in segs.iter().filter(|g| g.y1 - g.y0 >= 7.0 * il) {
+        let at = |l: usize, y: f64| (0..staves.len()).find(|&k| (line_y(&staves[k], l, sg.x) - y).abs() < 0.6 * il && sg.x > staves[k].left - 1.5 * il && sg.x < staves[k].right + 1.5 * il);
+        if let (Some(a), Some(z)) = (at(0, sg.y0), at(4, sg.y1)) {
+            if z > a && !spans.contains(&(a, z)) {
+                spans.push((a, z));
+            }
+        }
+    }
+    let all = spans.clone();
+    spans.retain(|s| !all.iter().any(|o| o != s && o.0 <= s.0 && o.1 >= s.1));
+    let ink = |x: f64, y: f64| {
+        let r = (0.08 * il).ceil() as i32;
+        y >= 0.0 && (y as u32) < bin.height && (-r..=r).any(|d| x + d as f64 >= 0.0 && ((x + d as f64) as u32) < bin.width && bin.get((x + d as f64) as u32, y as u32))
+    };
+    let mut out: Vec<(f64, usize, usize, f64, f64)> = Vec::new();
+    for &(a, z) in &spans {
+        let (left, right) = ((a..=z).map(|k| staves[k].left).fold(f64::MIN, f64::max), (a..=z).map(|k| staves[k].right).fold(f64::MAX, f64::min));
+        for sg in segs {
+            let (t, b) = (line_y(&staves[a], 0, sg.x), line_y(&staves[z], 4, sg.x));
+            // Anfang: ein Stück durch eine ganze Zeile hindurch
+            let through = (a..=z).any(|k| sg.y0 < line_y(&staves[k], 0, sg.x) + 0.4 * il && sg.y1 > line_y(&staves[k], 4, sg.x) - 0.4 * il);
+            if !through || sg.x < left + il || sg.x > right + 0.5 * il || sg.y0 < t - 0.8 * il || sg.y1 > b + 0.8 * il || sg.width > 0.6 * il || (sg.y0 - t).abs() < 0.6 * il && (sg.y1 - b).abs() < 0.6 * il {
+                continue;
+            }
+            let mid = (sg.y0 + sg.y1) / 2.0;
+            let mut best: Option<(f64, f64, f64)> = None;
+            for ti in -4..=4 {
+                let tilt = ti as f64 * 0.12 * il;
+                let x0 = sg.x - tilt * ((mid - t) / (b - t) - 0.5);
+                let share = |y0: f64, y1: f64| -> f64 {
+                    let (mut n, mut h, mut y) = (0, 0, y0);
+                    while y < y1 {
+                        n += 1;
+                        h += ink(x0 + tilt * ((y - t) / (b - t) - 0.5), y) as usize;
+                        y += 1.0;
+                    }
+                    h as f64 / n.max(1) as f64
+                };
+                let whole = share(t, b);
+                if whole < 0.8 || best.is_some_and(|q| q.2 >= whole) {
+                    continue;
+                }
+                let ok = (a..=z).all(|k| share(line_y(&staves[k], 0, x0), line_y(&staves[k], 4, x0)) >= 0.65) && (a..z).all(|k| share(line_y(&staves[k], 4, x0), line_y(&staves[k + 1], 0, x0)) >= 0.5);
+                if ok {
+                    best = Some((x0, tilt, whole));
+                }
+            }
+            if let Some((x, tilt, w)) = best {
+                match out.iter_mut().find(|o| (o.0 - x).abs() < 0.8 * il && o.1 == a && o.2 == z) {
+                    Some(o) if o.4 < w => *o = (x, a, z, tilt, w),
+                    Some(_) => {}
+                    None => out.push((x, a, z, tilt, w)),
+                }
+            }
+        }
+    }
+    // ein ganzer Strich an derselben Stelle: nichts zu tun
+    out.retain(|o| !segs.iter().any(|g| (g.x - o.0).abs() < 0.8 * il && (g.y0 - line_y(&staves[o.1], 0, g.x)).abs() < 0.6 * il && (g.y1 - line_y(&staves[o.2], 4, g.x)).abs() < 0.6 * il));
+    out.into_iter().map(|o| (o.0, o.1, o.2, o.3)).collect()
+}
+
+/// Köpfe außerhalb der Notenzeile: Die Stufe zählt sich an den Hilfslinien ab, nicht am Abstand – alte
+/// Stiche setzen die Hilfslinien weiter auseinander als die Notenlinien.
+fn snap_to_ledgers(heads: &mut [Head], bin: &Binary, staves: &[Staff]) {
+    if std::env::var("OMR_LEDGER").as_deref() == Ok("0") {
+        return;
+    }
+    // Lage der Hilfslinien auf dieser Seite, in Linienabständen vom Rand: erste, weitere Abstände
+    let (mut firsts, mut steps): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+    let mut open: Vec<(usize, f64)> = Vec::new();
+    // mehrmals: im Akkord macht erst der eine Kopf dem anderen Platz
+    for i in (0..3).flat_map(|_| 0..heads.len()).collect::<Vec<_>>() {
+        let h = &heads[i];
+        if h.conf >= 1.0 || h.forced.is_some() || (-1..=9).contains(&h.steps) || h.steps.abs() > 20 {
+            continue;
+        }
+        let st = &staves[h.staff];
+        let il = staff_il(staves, h.staff, h.x);
+        let above = h.steps > 4;
+        let (edge, dir) = if above { (line_y(st, 0, h.x), -1.0) } else { (line_y(st, 4, h.x), 1.0) };
+        let far = (h.y - edge) * dir;
+        // Zeilen vom Rand der Notenzeile nach außen: Tinte links oder rechts neben dem Kopf
+        let half = if h.small { 0.45 } else { 0.62 };
+        let n = ((far + 0.45 * il).max(0.0)) as usize;
+        let mut row = vec![false; n + 1];
+        for (r, v) in row.iter_mut().enumerate() {
+            let y = edge + dir * r as f64;
+            *v = [-1.0, 1.0].iter().any(|sd| {
+                let (mut on, mut all) = (0, 0);
+                let mut dx = (half + 0.08) * il;
+                while dx <= (half + 0.32) * il {
+                    let (px, py) = (h.x + sd * dx, y);
+                    all += 1;
+                    on += (px >= 0.0 && py >= 0.0 && bin.get(px as u32, py as u32)) as i32;
+                    dx += 1.0;
+                }
+                on * 10 >= all * 7
+            });
+        }
+        // dünne Striche herausgreifen, der Reihe nach im Abstand von etwa einem Linienabstand
+        let mut marks: Vec<f64> = Vec::new();
+        let mut r = (0.3 * il) as usize;
+        let mut last = 0.0;
+        let mut fine = true;
+        while r <= n {
+            if !row[r] {
+                r += 1;
+                continue;
+            }
+            let a = r;
+            while r <= n && row[r] {
+                r += 1;
+            }
+            let (c, w) = ((a + r - 1) as f64 / 2.0, (r - a) as f64);
+            if w > 0.6 * il || c - last < 0.7 * il || c - last > 1.5 * il {
+                fine = false;
+                break;
+            }
+            marks.push(c);
+            last = c;
+        }
+        if std::env::var("OMR_LEDGER").as_deref() == Ok("2") {
+            eprintln!("Hilfslinien x {:.0} y {:.0} Stufe {} Abstand {:.2} Striche {:?} {fine}", h.x, h.y, h.steps, far / il, marks.iter().map(|m| (m / il * 100.0).round() / 100.0).collect::<Vec<_>>());
+        }
+        if !fine || marks.is_empty() {
+            open.push((i, far / il));
+            continue;
+        }
+        firsts.push(marks[0] / il);
+        steps.extend(marks.windows(2).map(|w| (w[1] - w[0]) / il));
+        let d = (far - last) / il;
+        let k = 2 * marks.len() as i32 + if d.abs() < 0.3 { 0 } else if (0.3..0.95).contains(&d) { 1 } else { continue };
+        let s = if above { 8 + k } else { -k };
+        if (s - h.steps).abs() != 1 {
+            continue;
+        }
+        let taken = heads.iter().enumerate().any(|(j, o)| j != i && o.staff == h.staff && o.steps == s && (o.x - h.x).abs() < 1.2 * il);
+        if !taken {
+            heads[i].steps = s;
+        }
+    }
+    // Wo die Hilfslinien nicht einzeln zu erkennen sind: nach ihrer üblichen Lage auf der Seite
+    if firsts.len() < 9 {
+        return;
+    }
+    firsts.sort_by(f64::total_cmp);
+    steps.sort_by(f64::total_cmp);
+    let first = firsts[firsts.len() / 2];
+    let next = if steps.len() >= 6 { steps[steps.len() / 2] } else { 1.03 };
+    if first < 1.08 {
+        return;
+    }
+    open.sort_by(|a, b| a.0.cmp(&b.0));
+    open.dedup_by_key(|o| o.0);
+    for (i, far) in open.into_iter() {
+        let h = &heads[i];
+        // Stufe über der Randlinie → erwarteter Abstand
+        let at = |k: i32| -> f64 {
+            let line = |n: i32| if n == 0 { 0.0 } else { first + (n - 1) as f64 * next };
+            if k % 2 == 0 { line(k / 2) } else { (line(k / 2) + line(k / 2 + 1)) / 2.0 }
+        };
+        let Some(k) = (0..24).min_by(|&a, &b| (at(a) - far).abs().total_cmp(&(at(b) - far).abs())) else { continue };
+        let s = if h.steps > 4 { 8 + k } else { -k };
+        if (s - h.steps).abs() == 1 && !heads.iter().enumerate().any(|(j, o)| j != i && o.staff == h.staff && o.steps == s && (o.x - h.x).abs() < 1.2 * staff_il(staves, h.staff, h.x)) {
+            if std::env::var("OMR_LEDGER").as_deref() == Ok("2") {
+                eprintln!("Hilfslinien üblich {first:.2}+{next:.2}: x {:.0} y {:.0} {} → {s}", h.x, h.y, h.steps);
+            }
+            heads[i].steps = s;
+        }
+    }
+}
+
+/// Anteil der Hilfslinien, die zwischen Notenzeile und Kopf (Stufe `steps`) wirklich da sind.
+fn ledger_share(bin: &Binary, st: &Staff, x: f64, steps: i32, il: f64) -> f64 {
+    let (b, t) = (line_y(st, 4, x), line_y(st, 0, x));
+    let half = (b - t) / 8.0;
+    let lines: Vec<i32> = if steps < 0 { (steps..0).filter(|v| v % 2 == 0).collect() } else { (9..=steps).filter(|v| v % 2 == 0).collect() };
+    if lines.is_empty() {
+        return 1.0;
+    }
+    let ok = lines
+        .iter()
+        .filter(|&&l| {
+            let y = b - l as f64 * half;
+            // auf Höhe des Kopfes selbst ragt die Hilfslinie links und rechts heraus
+            let xs: Vec<f64> = if (l - steps).abs() <= 1 { vec![-0.8, -0.75, 0.75, 0.8] } else { vec![-0.5, -0.3, -0.15, 0.15, 0.3, 0.5] };
+            let n = xs
+                .iter()
+                .filter(|&&dx| {
+                    let r = (0.16 * il).ceil() as i32;
+                    (-r..=r).any(|d| {
+                        let (px, py) = (x + dx * il, y + d as f64);
+                        px >= 0.0 && py >= 0.0 && (px as u32) < bin.width && (py as u32) < bin.height && bin.get(px as u32, py as u32)
+                    })
+                })
+                .count();
+            n * 2 >= xs.len()
+        })
+        .count();
+    ok as f64 / lines.len() as f64
+}
+
+/// Vorzeichenfolgen, die beim Wechsel von Tonart `old` nach `new` hinter dem Taktstrich stehen können:
+/// (Zeichen, Stufe über der untersten Linie).
+fn key_change_signs(old: i32, new: i32, clef: Clef) -> Vec<Vec<(char, i32)>> {
+    let signs = |k: i32| -> Vec<(char, i32)> { clef.key_places(k < 0)[..(k.unsigned_abs() as usize).min(7)].iter().map(|&p| (if k < 0 { 'b' } else { '#' }, p)).collect() };
+    let nat = |v: &[(char, i32)]| -> Vec<(char, i32)> { v.iter().map(|s| ('n', s.1)).collect() };
+    let (o, n) = (signs(old), signs(new));
+    let mut out = vec![[nat(&o), n.clone()].concat()];
+    if !n.is_empty() {
+        out.push(n.clone());
+    }
+    if old * new > 0 && n.len() < o.len() {
+        // nur die weggefallenen auflösen, vor oder hinter den bleibenden
+        let gone = nat(&o[n.len()..]);
+        out.push([gone.clone(), n.clone()].concat());
+        out.push([n, gone.clone()].concat());
+        out.push(gone);
+    }
+    out
+}
+
+/// Wie weit weicht die gelesene Folge von der erwarteten ab? (Zeichen, Stufe) – die Stufe zählt mehr als
+/// die Art, denn ♮ und ♯ werden in alten Drucken leicht verwechselt.
+fn sign_distance(seen: &[(char, f64)], want: &[(char, i32)]) -> f64 {
+    let (n, m) = (seen.len(), want.len());
+    let mut dp = vec![vec![0.0f64; m + 1]; n + 1];
+    for i in 0..=n {
+        for j in 0..=m {
+            if i == 0 && j == 0 {
+                continue;
+            }
+            let mut v = f64::MAX;
+            if i > 0 {
+                v = v.min(dp[i - 1][j] + 1.0);
+            }
+            if j > 0 {
+                v = v.min(dp[i][j - 1] + 1.0);
+            }
+            if i > 0 && j > 0 {
+                let dy = (seen[i - 1].1 - want[j - 1].1 as f64).abs();
+                let kind = match (seen[i - 1].0, want[j - 1].0) {
+                    (a, b) if a == b => 0.0,
+                    ('b', '#') | ('#', 'b') => 0.6,
+                    _ => 0.35,
+                };
+                v = v.min(dp[i - 1][j - 1] + kind + ((dy - 0.7).max(0.0) * 1.2).min(1.4));
+            }
+            dp[i][j] = v;
+        }
+    }
+    dp[n][m]
+}
+
+/// Tonartwechsel mitten in der Zeile: Direkt hinter einem Taktstrich steht in allen Zeilen des Systems
+/// eine Vorzeichenfolge, die zu einem Wechsel passt (♮ für die alte, ♯/♭ für die neue Tonart). Alle Zeilen
+/// entscheiden gemeinsam; ein einzelnes Vorzeichen vor einer Note zählt nicht.
+fn find_key_changes(headers: &mut [StaffHeader], dets: &[crate::detect::Det], heads: &[Head], barlines: &[Barline], staves: &[Staff], overlay: &mut Vec<Symbol>) {
+    let dbg = std::env::var("OMR_KEY").is_ok();
+    // Vorzeichen, die wirklich vor einer Note stehen, und Köpfe, die in Wahrheit Teil eines Vorzeichens sind
+    let real_head = |h: &&Head| !dets.iter().any(|d| d.is_accidental() && d.prob >= 0.4 && d.contains(h.x, h.y, 0.0));
+    let run_at = |k: usize, bx: f64| -> Vec<&crate::detect::Det> {
+        let sil = staff_il(staves, k, bx);
+        let mut ds: Vec<&crate::detect::Det> = dets.iter().filter(|d| d.staff == k && matches!(d.class, "flat" | "sharp" | "natural") && d.x > bx && d.x < bx + 16.0 * sil && d.y > line_y(&staves[k], 0, d.x) - 1.5 * sil && d.y < line_y(&staves[k], 4, d.x) + 1.0 * sil).collect();
+        ds.sort_by(|a, b| b.prob.total_cmp(&a.prob));
+        let mut keep: Vec<&crate::detect::Det> = Vec::new();
+        for d in ds {
+            if !keep.iter().any(|p| (p.x - d.x).abs() < 0.45 * sil) {
+                keep.push(d);
+            }
+        }
+        keep.sort_by(|a, b| a.x.total_cmp(&b.x));
+        // erste Note dahinter (sicherer Kopf, der nicht auf einem Vorzeichen sitzt)
+        let stop = dets.iter().filter(|h| h.staff == k && h.x > bx && h.class.starts_with("head_") && h.prob >= 0.6 && !keep.iter().any(|a| a.contains(h.x, h.y, 0.1 * sil))).map(|h| h.x).fold(f64::MAX, f64::min);
+        let mut run: Vec<&crate::detect::Det> = Vec::new();
+        let mut last = bx;
+        for d in keep {
+            if d.x - last > if run.is_empty() { 3.2 } else { 2.0 } * sil || d.x > stop - 0.5 * sil {
+                break;
+            }
+            run.push(d);
+            last = d.x;
+        }
+        // das letzte steht dicht vor einer Note auf seiner Höhe: gehört zu ihr
+        while let Some(l) = run.last().filter(|_| run.len() < 4) {
+            let y = if l.class == "flat" { l.y + 0.22 * l.h } else { l.y };
+            if heads.iter().filter(real_head).any(|h| h.staff == k && h.x > l.x && h.x < l.x + 2.4 * sil && (h.y - y).abs() < 0.7 * sil) {
+                run.pop();
+            } else {
+                break;
+            }
+        }
+        run
+    };
+    // Gruppen untereinanderliegender Taktstriche: Zeilen a..=b
+    let mut spots: Vec<(f64, Vec<usize>)> = Vec::new();
+    let mut xs: Vec<(f64, usize)> = barlines.iter().flat_map(|b| (b.first..=b.last).map(move |k| (b.x, k))).filter(|&(x, k)| x > headers[k].end + 0.5 * staff_il(staves, k, x)).collect();
+    xs.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.total_cmp(&a.0)));
+    for (x, k) in xs {
+        let sil = staff_il(staves, k, x);
+        // Doppelstrich: nur der letzte Strich (Reihenfolge von rechts)
+        if spots.iter().any(|s| s.1.contains(&k) && s.0 > x - 0.1 && s.0 - x < 1.6 * sil) {
+            continue;
+        }
+        match spots.iter_mut().find(|s| (s.0 - x).abs() < 1.2 * sil && s.1.last().is_some_and(|&l| l + 1 == k && staves[k].top - staves[l].bottom < 14.0 * sil)) {
+            Some(s) => s.1.push(k),
+            None => spots.push((x, vec![k])),
+        }
+    }
+    spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut now: Vec<i32> = headers.iter().map(|h| h.key).collect();
+    for (bx, ks) in spots {
+        let runs: Vec<(usize, Vec<&crate::detect::Det>)> = ks.iter().map(|&k| (k, run_at(k, bx))).collect();
+        // ungerade Zahl gemeinsamer Zeilen (z. B. zwei Systeme zusammen) ist unschädlich: Zeilen ohne Folge zählen als Fehler
+        let total: usize = runs.iter().map(|r| r.1.len()).sum();
+        let filled = runs.iter().filter(|r| !r.1.is_empty()).count();
+        if std::env::var("OMR_KEY").as_deref() == Ok("2") {
+            eprintln!("  Strich {bx:.0} {:?}", runs.iter().map(|r| (r.0, r.1.iter().map(|d| d.class).collect::<Vec<_>>())).collect::<Vec<_>>());
+        }
+        if total < 2 || filled * 3 < runs.len() * 2 {
+            continue;
+        }
+        let mut best: Vec<(f64, i32)> = Vec::new();
+        for new in -7..=7 {
+            let mut cost = 0.0;
+            let mut len = 0.0;
+            for (k, run) in &runs {
+                if new == now[*k] {
+                    cost += 99.0;
+                }
+                let clef = headers[*k].changes.iter().rev().find(|c| c.x() < bx + 3.0 * staff_il(staves, *k, bx)).map_or(headers[*k].clef, |c| c.clef);
+                let seen: Vec<(char, f64)> = run
+                    .iter()
+                    .map(|d| {
+                        let y = if d.class == "flat" { d.y + 0.22 * d.h } else { d.y };
+                        let (b, t) = (line_y(&staves[*k], 4, d.x), line_y(&staves[*k], 0, d.x));
+                        (match d.class { "flat" => 'b', "sharp" => '#', _ => 'n' }, (b - y) / ((b - t) / 8.0))
+                    })
+                    .collect();
+                let opt = key_change_signs(now[*k], new, clef).into_iter().map(|w| (sign_distance(&seen, &w), w.len())).min_by(|a, b| a.0.total_cmp(&b.0));
+                if let Some((c, l)) = opt {
+                    cost += c;
+                    len += l.max(seen.len()) as f64;
+                }
+            }
+            best.push((cost / f64::max(len, 1.0), new));
+        }
+        best.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if dbg {
+            eprintln!("Tonartwechsel? x {bx:.0} Zeilen {ks:?} Zeichen {:?} beste {:?}", runs.iter().map(|r| r.1.len()).collect::<Vec<_>>(), &best[..3]);
+        }
+        let (c, key) = best[0];
+        // wenige Zeichen müssen genau passen
+        if c > if total >= 6 { 0.42 } else if total >= 4 { 0.3 } else { 0.1 } || best[1].0 - c < 0.02 {
+            continue;
+        }
+        if dbg {
+            eprintln!("Tonartwechsel übernommen: x {bx:.0} Zeilen {ks:?} → {key}");
+        }
+        for (k, run) in runs {
+            now[k] = key;
+            let end = run.last().map_or(bx, |l| l.x + 0.5 * l.w);
+            headers[k].key_changes.push((bx, end, key));
+            for d in run {
+                overlay.push(sym("key-alter", &d.class.to_uppercase(), "accidentals", d.x - d.w / 2.0, d.y - d.h / 2.0, d.w, d.h, d.prob as f64, k));
+            }
+        }
+    }
+}
+
+/// Vorzeichen eins zu eins zuordnen: jedes vom Erkennungsmodell gesehene ♯/♭/♮ gehört genau dem Kopf
+/// rechts daneben auf seiner Höhe. Hat ein Kopf nach der Formregel ein Zeichen, das in Wahrheit
+/// einem anderen Ton des Akkords gehört, verliert er es.
+fn assign_accidentals(heads: &mut [Head], dets: &[crate::detect::Det], headers: &[StaffHeader], staves: &[Staff], il: f64) {
+    let min: f32 = std::env::var("OMR_ACC_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(0.33);
+    let class = |c: &str| match c {
+        "flat" => Some(Acc::Flat),
+        "sharp" => Some(Acc::Sharp),
+        "natural" => Some(Acc::Natural),
+        "double_sharp" => Some(Acc::DoubleSharp),
+        "double_flat" => Some(Acc::DoubleFlat),
+        _ => None,
+    };
+    let mut ds: Vec<(&crate::detect::Det, Acc)> = dets.iter().filter(|d| d.prob >= min && d.staff < headers.len() && d.x > headers[d.staff].end + 0.2 * il && !headers[d.staff].key_changes.iter().any(|c| d.x > c.0 && d.x <= c.1)).filter_map(|d| class(d.class).map(|a| (d, a))).collect();
+    ds.sort_by(|a, b| b.0.prob.total_cmp(&a.0.prob));
+    // dieselbe Stelle nur einmal (die sicherste Deutung, auch wenn zwei Zeilen sie sehen)
+    let mut marks: Vec<(&crate::detect::Det, Acc)> = Vec::new();
+    for (d, a) in ds {
+        if !marks.iter().any(|(m, _)| (m.x - d.x).abs() < 0.6 * il && (m.y - d.y).abs() < 0.6 * il) {
+            marks.push((d, a));
+        }
+    }
+    let gap: f32 = std::env::var("OMR_ALT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.35);
+    let second = |m: &crate::detect::Det, a: Acc| -> Option<Acc> {
+        dets.iter()
+            .filter(|d| d.prob >= m.prob - gap && (m.x - d.x).abs() < 0.6 * il && (m.y - d.y).abs() < 0.6 * il)
+            .filter_map(|d| class(d.class).map(|b| (d.prob, b)))
+            .filter(|(_, b)| *b != a)
+            .max_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|x| x.1)
+    };
+    let height = |d: &crate::detect::Det| if matches!(d.class, "flat" | "double_flat") { d.y + 0.22 * d.h } else { d.y };
+    let mut got: Vec<Option<Acc>> = vec![None; heads.len()];
+    let mut alt: Vec<Option<Acc>> = vec![None; heads.len()];
+    // vergebene Zeichen (x, y)
+    let mut given: Vec<(f64, f64)> = Vec::new();
+    for (d, a) in &marks {
+        let y = height(d);
+        let best = (0..heads.len())
+            .filter(|&i| {
+                let h = &heads[i];
+                let dx = h.x - d.x;
+                got[i].is_none() && dx > 0.5 * il && dx < 3.6 * il && (h.y - y).abs() < 0.5 * il && (h.staff == d.staff || (h.y < staves[h.staff].top) || (h.y > staves[h.staff].bottom))
+            })
+            .min_by(|&i, &j| {
+                let f = |h: &Head| (h.x - d.x) + 2.5 * (h.y - y).abs();
+                f(&heads[i]).total_cmp(&f(&heads[j]))
+            });
+        if let Some(i) = best {
+            got[i] = Some(*a);
+            alt[i] = second(d, *a);
+            given.push((d.x, y));
+            continue;
+        }
+        // Kleines Vorzeichen über oder unter der Note (Zusatz des Herausgebers): gilt für die äußerste
+        // Note darunter bzw. darüber. Unter einer Basszeile ist es Generalbass und gehört zu keiner Note.
+        let st = &staves[d.staff];
+        let above = d.y < line_y(st, 0, d.x);
+        let below = d.y > line_y(st, 4, d.x);
+        if d.h > 2.4 * il || !above && !below || below && headers[d.staff].clef.base() == Clef::Bass {
+            continue;
+        }
+        let col: Vec<usize> = (0..heads.len()).filter(|&i| heads[i].staff == d.staff && (heads[i].x - d.x).abs() < 0.75 * il).collect();
+        let outer = if above { col.iter().min_by(|&&i, &&j| heads[i].y.total_cmp(&heads[j].y)) } else { col.iter().max_by(|&&i, &&j| heads[i].y.total_cmp(&heads[j].y)) };
+        if let Some(&i) = outer {
+            let dist = if above { heads[i].y - d.y } else { d.y - heads[i].y };
+            if got[i].is_none() && dist > 1.0 * il && dist < 7.0 * il {
+                got[i] = Some(*a);
+            }
+        }
+    }
+    for ((h, g), alt) in heads.iter_mut().zip(&got).zip(&alt) {
+        if h.conf >= 1.0 || h.forced.is_some() {
+            continue;
+        }
+        match g {
+            Some(a) => {
+                h.acc = Some(*a);
+                h.acc_alt = *alt;
+            }
+            // was nur die Formregel sieht, zählt nicht (Schnörkel, Triller, Vorzeichen der Tonart)
+            None => h.acc = None,
+        }
+    }
+}
+
 /// Sind die gefüllten Köpfe am Hals innen eher hell (Schwärzung innen unter 0,6)? Dann ist es ein
 /// Akkord aus hohlen Köpfen, den das Erkennungsmodell teils als gefüllt gelesen hat.
 fn hollow_chord(bin: &Binary, clean: &Binary, heads: &[Head], st: &Stem, il: f64) -> bool {
     let filled: Vec<&Head> = st.heads.iter().map(|&j| &heads[j]).filter(|h| h.filled).collect();
     !filled.is_empty() && filled.iter().all(|h| ring_score(bin, clean, h.x, h.y, il).1 < 0.6)
+}
+
+/// Schlüssel zu einem Fund: beim C-Schlüssel entscheidet die Linie, auf der er sitzt, und eine kleine 8
+/// darunter oder darüber versetzt um eine Oktave.
+fn clef_of(d: &crate::detect::Det, st: &Staff, dets: &[crate::detect::Det], il: f64) -> Clef {
+    let step = (line_y(st, 4, d.x) - d.y) / ((line_y(st, 4, d.x) - line_y(st, 0, d.x)) / 8.0);
+    // das eingerollte Ende des Violinschlüssels sieht auf Scans wie eine 8 aus: nur, wenn die Seite
+    // wenigstens eine sichere zeigt
+    // echte 8en liegen auf einer Seite im Mittel bei 0,7; Schnörkel des Schlüssels streuen bis dahin, im Mittel darunter
+    let eights: Vec<f32> = dets.iter().filter(|e| e.class == "clef_8" && e.prob >= 0.4).map(|e| e.prob).collect();
+    let sure = eights.iter().any(|&p| p >= 0.66) && eights.iter().sum::<f32>() >= 0.6 * eights.len() as f32;
+    let eight = |below: bool| sure && dets.iter().any(|e| e.class == "clef_8" && e.staff == d.staff && e.prob >= 0.4 && (e.x - d.x).abs() < 1.5 * il && if below { e.y > d.y + 1.5 * il } else { e.y < d.y - 1.5 * il });
+    match d.class {
+        "clef_g" if eight(true) => Clef::Treble8,
+        "clef_g" if eight(false) => Clef::TrebleUp,
+        "clef_g" => Clef::Treble,
+        "clef_f" if eight(true) => Clef::Bass8,
+        "clef_f" => Clef::Bass,
+        _ if step > 5.0 => Clef::Tenor,
+        _ if step < 1.2 => Clef::Soprano,
+        _ => Clef::Alto,
+    }
+}
+
+/// Schwarzanteil in der Fläche eines gefüllten Kopfes – 0, wenn die Fläche seitlich weitergeht (Balken)
+/// oder darüber/darunter kein Rand kommt.
+fn head_blob(bin: &Binary, x: f64, y: f64, il: f64) -> f64 {
+    let ink = |px: f64, py: f64| px >= 0.0 && py >= 0.0 && bin.get(px as u32, py as u32);
+    let (rx, ry) = (0.46 * il, 0.34 * il);
+    let (mut n, mut on) = (0, 0);
+    let mut py = -ry;
+    while py <= ry {
+        let mut px = -rx;
+        while px <= rx {
+            if (px / rx).powi(2) + (py / ry).powi(2) <= 1.0 {
+                n += 1;
+                on += ink(x + px, y + py) as i32;
+            }
+            px += 1.0;
+        }
+        py += 1.0;
+    }
+    // links und rechts neben dem Kopf hell (bis auf Notenlinie und Hals)
+    for sd in [-1.0, 1.0] {
+        let (mut a, mut b) = (0, 0);
+        let mut py = -0.35 * il;
+        while py <= 0.35 * il {
+            let mut dx = 0.95 * il;
+            while dx <= 1.25 * il {
+                a += 1;
+                b += ink(x + sd * dx, y + py) as i32;
+                dx += 1.0;
+            }
+            py += 1.0;
+        }
+        if b * 10 > a * 6 {
+            return 0.0;
+        }
+    }
+    on as f64 / n.max(1) as f64
+}
+
+/// Hat die Form genau zwei Löcher übereinander, wie eine 8?
+fn two_holes(bin: &Binary, c: &Comp) -> bool {
+    let (w, h) = (c.w() as usize + 2, c.h() as usize + 2);
+    let ink = |x: usize, y: usize| x > 0 && y > 0 && x + 1 < w && y + 1 < h && bin.get(c.x0 + x as u32 - 1, c.y0 + y as u32 - 1);
+    let mut seen = vec![false; w * h];
+    let mut holes: Vec<(f64, usize)> = Vec::new();
+    for s in 0..w * h {
+        if seen[s] || ink(s % w, s / w) {
+            continue;
+        }
+        let (mut stack, mut n, mut sy) = (vec![s], 0usize, 0usize);
+        seen[s] = true;
+        while let Some(p) = stack.pop() {
+            let (x, y) = (p % w, p / w);
+            n += 1;
+            sy += y;
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx < w && ny < h && !seen[ny * w + nx] && !ink(nx, ny) {
+                    seen[ny * w + nx] = true;
+                    stack.push(ny * w + nx);
+                }
+            }
+        }
+        // das erste Stück ist der Rand
+        if s > 0 && n >= 3 {
+            holes.push((sy as f64 / n as f64, n));
+        }
+    }
+    holes.len() == 2 && (holes[0].0 - holes[1].0).abs() > 0.25 * h as f64
+}
+
+/// Oktavzeichen („8“, „8va“) mit gestrichelter Linie: gilt, so weit die Striche reichen. Ohne Linie
+/// (Fingersatz, Taktzahl) zählt es nicht.
+fn find_ottavas(dets: &[crate::detect::Det], bin: &Binary, comps: &[Comp], staves: &[Staff], headers: &[StaffHeader], overlay: &mut Vec<Symbol>) -> Vec<Ottava> {
+    let mut out: Vec<Ottava> = Vec::new();
+    let mut ds: Vec<&crate::detect::Det> = dets.iter().filter(|d| d.class == "ottava" && d.prob >= 0.35).collect();
+    // dazu jede Form mit zwei Löchern übereinander (eine 8) außerhalb der Notenzeilen: Für sie muss die
+    // gestrichelte Linie dahinter deutlich länger sein
+    let eights: Vec<crate::detect::Det> = comps
+        .iter()
+        .filter_map(|c| {
+            let (x, y) = ((c.x0 + c.x1) as f64 / 2.0, (c.y0 + c.y1) as f64 / 2.0);
+            let k = (0..staves.len()).filter(|&k| y < line_y(&staves[k], 0, x)).min_by(|&a, &b| staves[a].top.total_cmp(&staves[b].top))?;
+            let il = staff_il(staves, k, x);
+            let (w, h) = (c.w() as f64 / il, c.h() as f64 / il);
+            let far = line_y(&staves[k], 0, x) - y;
+            if !(0.45..=1.5).contains(&w) || !(0.8..=2.2).contains(&h) || h < w || far < 1.2 * il || far > 9.0 * il || x < headers[k].end - 2.0 * il || k > 0 && y < line_y(&staves[k - 1], 4, x) + il || !two_holes(bin, c) {
+                return None;
+            }
+            Some(crate::detect::Det { class: "ottava", prob: 0.0, x, y, w: c.w() as f64, h: c.h() as f64, staff: k })
+        })
+        .collect();
+    ds.extend(eights.iter());
+    ds.sort_by(|a, b| b.prob.total_cmp(&a.prob));
+    for d in ds {
+        let k = d.staff;
+        let il = staff_il(staves, k, d.x);
+        if out.iter().any(|o| (o.x0 - (d.x - d.w / 2.0)).abs() < 1.5 * il && (o.y - d.y).abs() < 1.5 * il) {
+            continue;
+        }
+        // Zwischen zwei Zeilen steht es fast immer über der unteren
+        let (above, k) = if d.y < line_y(&staves[k], 0, d.x) {
+            (true, k)
+        } else if k + 1 < staves.len() && staves[k + 1].top - d.y < d.y - staves[k].bottom {
+            (true, k + 1)
+        } else {
+            (false, k)
+        };
+        // unter der Zeile stehen oft Texte mit Strichen dahinter: dort nur, wenn das Modell sicherer ist
+        if !above && d.prob < 0.5 {
+            continue;
+        }
+        if d.y > line_y(&staves[k], 0, d.x) - 0.3 * il && d.y < line_y(&staves[k], 4, d.x) + 0.3 * il {
+            continue;
+        }
+        // Linie: Zeilenband mit den meisten kurzen Strichen, Lücken höchstens 2 Linienabstände
+        let right = staves[k].right + il;
+        let mut best: (usize, f64, f64) = (0, 0.0, 9.0);
+        let start = d.x + d.w / 2.0 + 0.1 * il;
+        let mut dy = -0.8 * il;
+        while dy <= 0.8 * il {
+            let (mut n, mut last, mut run, mut x) = (0usize, start, 0.0f64, start);
+            let mut at: Vec<f64> = Vec::new();
+            while x < right {
+                // die Zeile darf leicht schief sein: mit der Notenlinie mitgehen
+                let y = d.y + dy + line_y(&staves[k], 0, x) - line_y(&staves[k], 0, d.x);
+                let ink = (-1..=1).any(|o| {
+                    let yy = y.round() as i64 + o;
+                    yy >= 0 && yy < bin.height as i64 && (x as u32) < bin.width && bin.get(x as u32, yy as u32)
+                });
+                // dünn: ein Stück darüber und darunter ist frei
+                let thin = [-0.45 * il, 0.45 * il].iter().all(|o| {
+                    let yy = y + o;
+                    yy < 0.0 || yy as u32 >= bin.height || x as u32 >= bin.width || !bin.get(x as u32, yy as u32)
+                });
+                if ink && thin {
+                    run += 1.0;
+                    last = x;
+                } else {
+                    if run >= 0.15 * il && run < 3.0 * il {
+                        n += 1;
+                        at.push(x);
+                    }
+                    run = 0.0;
+                    if x - last > 2.0 * il {
+                        break;
+                    }
+                }
+                x += 1.0;
+            }
+            if n > best.0 || n == best.0 && last > best.1 {
+                // wie gleichmäßig die Striche aufeinander folgen (Text ist es nicht)
+                let mut p: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+                p.sort_by(f64::total_cmp);
+                let even = if p.len() < 5 { 9.0 } else { (p[p.len() * 85 / 100] - p[p.len() * 15 / 100]) / p[p.len() / 2] };
+                best = (n, last, even);
+            }
+            dy += (0.12 * il).max(1.0);
+        }
+        let (n, end, even) = best;
+        if std::env::var("OMR_OTT").is_ok() {
+            eprintln!("Oktavzeichen Zeile {k} x {:.0} y {:.0} p {:.2} Striche {n} ungleich {even:.2} bis {end:.0} über {above}", d.x, d.y, d.prob);
+        }
+        if n < 3 || end - start < 1.5 * il || d.prob < 0.3 && (n < 7 || end - start < 5.0 * il || even > if n >= 25 { 1.0 } else { 0.6 }) {
+            continue;
+        }
+        // Unsicherer Fund mit ungleichen Strichen dahinter (oft Text): Dort muss wirklich eine 8 stehen
+        if d.prob < 0.5 && even > 1.5 {
+            let eight = comps.iter().any(|c| {
+                let (x, y) = ((c.x0 + c.x1) as f64 / 2.0, (c.y0 + c.y1) as f64 / 2.0);
+                (x - d.x).abs() < d.w / 2.0 + 0.3 * il && (y - d.y).abs() < 0.8 * il && c.h() as f64 >= 0.8 * il && two_holes(bin, c)
+            });
+            if std::env::var("OMR_OTT").is_ok() {
+                eprintln!("  Oktavzeichen {:.0} unsicher, 8 zu sehen: {eight}", d.x);
+            }
+            if !eight {
+                continue;
+            }
+        }
+        // unter der Zeile im Violinschlüssel ist es fast nie eine Oktave tiefer, sondern gehört zur nächsten
+        if !above && headers[k].clef.base() == Clef::Treble && k + 1 < staves.len() && staves[k + 1].top - staves[k].bottom < 14.0 * il {
+            continue;
+        }
+        overlay.push(sym("ottava", "OTTAVA", "expression", d.x - d.w / 2.0, d.y - d.h / 2.0, d.w, d.h, d.prob as f64, k));
+        out.push(Ottava { staff: k, x0: d.x - d.w / 2.0 - 0.6 * il, x1: end + 0.4 * il, y: d.y, shift: if above { 7 } else { -7 } });
+    }
+    out
+}
+
+/// Tonart aus den Funden des Erkennungsmodells: hinter dem Schlüssel stehen ♯ bzw. ♭ dicht
+/// nebeneinander, das n-te immer auf derselben Höhe. Ein übersehenes Zeichen in der Mitte wird
+/// ergänzt. Liefert (Quintenzirkel, rechtes Ende, Zeichen).
+fn det_key<'a>(dets: &'a [crate::detect::Det], st: &Staff, k: usize, clef: Clef, il: f64) -> Option<(i32, f64, Vec<&'a crate::detect::Det>)> {
+    let c = dets.iter().filter(|d| d.staff == k && d.class.starts_with("clef") && d.prob >= 0.4 && d.x < st.left + 5.0 * il).min_by(|a, b| a.x.total_cmp(&b.x))?;
+    let start = c.x + c.w / 2.0;
+    let mut best: Option<(i32, f64, Vec<&crate::detect::Det>, f32)> = None;
+    for (class, list, sign) in [("flat", clef.key_places(true), -1), ("sharp", clef.key_places(false), 1)] {
+        let mut ds: Vec<&crate::detect::Det> = dets.iter().filter(|d| d.staff == k && d.class == class && d.x > start && d.x < start + 11.0 * il).collect();
+        ds.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let (mut n, mut last, mut used) = (0usize, start, Vec::new());
+        for d in ds {
+            // Höhe des Zeichens als Stufe über der untersten Linie (beim ♭ zählt der Bauch)
+            let y = if sign < 0 { d.y + 0.22 * d.h } else { d.y };
+            let (b, t) = (line_y(st, 4, d.x), line_y(st, 0, d.x));
+            let step = (b - y) / ((b - t) / 8.0);
+            let gap = (d.x - last) / il;
+            // alte Drucke setzen einzelne Vorzeichen eine Oktave höher oder tiefer
+            let fits = |i: usize| i < 7 && [0.0, 7.0, -7.0].iter().any(|o| (step - list[i] as f64 - o).abs() < 1.0 && (*o == 0.0 || i == 4 && n == 4 && (-1.0..=9.5).contains(&step)));
+            let lim = if n == 0 { 3.2 } else { 1.9 };
+            if gap > lim + 1.2 {
+                break;
+            }
+            if gap <= lim && fits(n) {
+                n += 1;
+            } else if n > 0 && gap > 1.3 && fits(n + 1) {
+                n += 2;
+            } else {
+                continue;
+            }
+            last = d.x;
+            used.push(d);
+        }
+        let p: f32 = used.iter().map(|d| d.prob).sum();
+        if n > 0 && best.as_ref().is_none_or(|b| p > b.3) {
+            let end = used.last().map_or(last, |d| d.x + d.w / 2.0);
+            best = Some((sign * n as i32, end, used, p));
+        }
+    }
+    best.map(|b| (b.0, b.1, b.2))
 }
 
 /// Wie gut passt ein Kopf rechts neben einem Vorzeichen des Erkennungsmodells? Kleiner ist besser:
@@ -2271,89 +3325,6 @@ fn snap_to_det(heads: &mut [Head], dets: &[crate::detect::Det], staves: &[Staff]
 }
 
 /// Köpfe filtern und Hals-Verweise anpassen.
-/// Sucht im Bereich mit dem Notenmodell nach Notenköpfen und übernimmt sichere Treffer (mit Hals,
-/// Fähnchen und Punkt nach dem Modell). Liefert die Zahl der übernommenen Köpfe.
-#[allow(clippy::too_many_arguments)]
-fn recover_heads(g: &image::GrayImage, area: (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>) -> usize {
-    recover_heads_min(g, area, k, staves, heads, stems, overlay, 0.92)
-}
-
-/// Wie [`recover_heads`], mit eigener Mindestsicherheit des Notenmodells (niedriger, wenn das
-/// Erkennungsmodell den Kopf schon gesehen hat).
-#[allow(clippy::too_many_arguments)]
-fn recover_heads_min(g: &image::GrayImage, (x, y, w, h): (f64, f64, f64, f64), k: usize, staves: &[Staff], heads: &mut Vec<Head>, stems: &mut Vec<Stem>, overlay: &mut Vec<Symbol>, min_p: f32) -> usize {
-    let il = staff_il(staves, k, x + w / 2.0);
-    if w < 0.5 * il || h < 0.5 * il || w > 8.0 * il || h > 8.0 * il {
-        return 0;
-    }
-    let bottom = line_y(&staves[k], 4, x + w / 2.0);
-    let half = il / 2.0;
-    let mut cand = Vec::new();
-    let mut cx = x + 0.45 * il;
-    loop {
-        let s_lo = ((bottom - (y + h - 0.3 * il)) / half).ceil() as i32;
-        let s_hi = ((bottom - (y + 0.3 * il)) / half).floor() as i32;
-        for sp in s_lo..=s_hi.max(s_lo) {
-            cand.push((cx.min(x + w - 0.45 * il).max(x + 0.3 * il), bottom - sp as f64 * half, il));
-        }
-        if cx >= x + w - 0.45 * il {
-            break;
-        }
-        cx += 0.35 * il;
-    }
-    if cand.is_empty() || cand.len() > 400 {
-        return 0;
-    }
-    let res = crate::notes::classify(g, &cand);
-    if res.len() != cand.len() {
-        return 0;
-    }
-    let mut order: Vec<usize> = (0..res.len()).collect();
-    order.sort_by(|&a, &b| res[b].head_class().1.total_cmp(&res[a].head_class().1));
-    let mut added: Vec<(f64, f64)> = Vec::new();
-    for i in order {
-        let (kc, kp) = res[i].head_class();
-        let (sc, sp) = res[i].stem_class();
-        if !(1..=3).contains(&kc) || kp < min_p {
-            continue;
-        }
-        let (hx, hy, _) = cand[i];
-        if added.iter().any(|&(ax, ay)| (ax - hx).abs() < 1.1 * il && (ay - hy).abs() < 0.9 * il)
-            || heads.iter().any(|hd| (hd.x - hx).abs() < 0.9 * il && (hd.y - hy).abs() < 0.45 * il)
-        {
-            continue;
-        }
-        added.push((hx, hy));
-        let hi = heads.len();
-        let (dc, dp) = res[i].dot_count();
-        let mut head = Head { outer_w: if kc >= 2 { 1.2 * il } else { 0.0 }, x: hx, y: hy, filled: kc == 1, staff: k, steps: ((bottom - hy) / half).round() as i32, stem: None, dot: dp >= 0.5 && dc >= 1, acc: None, breve: false, dot_maybe: false, forced: None, forced_dot: None, conf: 0.8 };
-        if kc != 3 && sc > 0 && sp >= 0.8 {
-            let up = sc == 1;
-            // vorhandenen Hals daneben nutzen, sonst einen ergänzen
-            let near = stems.iter().position(|st| st.up == up && (st.x - (if up { hx + 0.55 * il } else { hx - 0.55 * il })).abs() < 0.5 * il && hy >= st.y0 - 0.8 * il && hy <= st.y1 + 0.8 * il);
-            let si = match near {
-                Some(si) => si,
-                None => {
-                    let sx = if up { hx + 0.55 * il } else { hx - 0.55 * il };
-                    let (y0, y1) = if up { (hy - 3.3 * il, hy) } else { (hy, hy + 3.3 * il) };
-                    let (fc, fp) = res[i].flag_count();
-                    stems.push(Stem { x: sx, y0, y1, up, heads: vec![], flags: if fp >= 0.6 { fc as u8 } else { 0 }, beamed: false });
-                    overlay.push(sym("stem", "STEM_MODEL", "stems", sx - 0.1 * il, y0, 0.2 * il, y1 - y0, sp as f64, k));
-                    stems.len() - 1
-                }
-            };
-            head.stem = Some(si);
-            stems[si].heads.push(hi);
-        }
-        overlay.push(sym("head", if kc == 1 { "NOTEHEAD_BLACK" } else { "NOTEHEAD_VOID" }, "heads", hx - 0.6 * il, hy - 0.5 * il, 1.2 * il, il, kp as f64, k));
-        if std::env::var("OMR_NOTES").is_ok() {
-            eprintln!("  Kopf im Fleck gefunden bei {hx:.0},{hy:.0} ({kc}, {kp:.2})");
-        }
-        heads.push(head);
-    }
-    added.len()
-}
-
 /// Linienabstand einer Notenzeile an der Stelle x (Zeilen einer Seite können verschieden groß sein).
 fn staff_il(staves: &[Staff], k: usize, x: f64) -> f64 {
     (line_y(&staves[k], 4, x) - line_y(&staves[k], 0, x)) / 4.0
@@ -2381,6 +3352,10 @@ fn apply_note_model(heads: &mut Vec<Head>, stems: &mut Vec<Stem>, guess: &[crate
         }
         // Doppelganze (Schlussnoten alter Drucke, |o|) kennt das Modell kaum – nicht verwerfen
         let off = |n: &str| std::env::var(n).is_ok();
+        // Vorschlagsnoten kennt das Notenmodell nicht: da zählt das Erkennungsmodell
+        if h.small && h.conf >= 0.8 {
+            continue;
+        }
         if kc == 0 && kp >= 0.8 && !h.breve && !off("OMR_NA_DROP") {
             keep[i] = false;
             continue;
@@ -2586,11 +3561,7 @@ fn header(clean: &Binary, comps: &[Comp], s: &Staff, il: f64, k: usize, overlay:
             } else {
                 Clef::Treble
             };
-            let shape = match clef {
-                Clef::Treble => "G_CLEF",
-                Clef::Bass => "F_CLEF",
-                Clef::Alto => "C_CLEF",
-            };
+            let shape = clef.shape();
             overlay.push(sym("clef", shape, "clefs", x0, y0, x1 - x0, h, 0.8, k));
             (clef, x1)
         }
@@ -2691,7 +3662,7 @@ fn header(clean: &Binary, comps: &[Comp], s: &Staff, il: f64, k: usize, overlay:
         }
         break;
     }
-    StaffHeader { clef, key, end, time_sig, time_symbol: None }
+    StaffHeader { clef, clef_prob: 0.0, key, end, time_sig, time_symbol: None, changes: vec![], key_changes: vec![] }
 }
 
 /// Vorzeichen links neben einem Kopf (Abstand 0,8–3 Linienabstände).
@@ -3323,5 +4294,25 @@ fn ledgers(bin: &Binary, staves: &[Staff], heads: &[Head], il: f64, _line: f64, 
             }
             overlay.push(sym("ledger", "LEDGER", "ledgers", h.x - 1.0 * il, y - 0.1 * il, 2.0 * il, 0.2 * il, 0.7, h.staff));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests_key {
+    use super::*;
+
+    fn best(old: i32, seen: &[(char, f64)]) -> i32 {
+        let cost = |new: i32| key_change_signs(old, new, Clef::Treble).iter().map(|w| sign_distance(seen, w) / seen.len().max(w.len()) as f64).fold(f64::MAX, f64::min);
+        (-7..=7).filter(|&n| n != old).min_by(|&a, &b| cost(a).total_cmp(&cost(b))).unwrap()
+    }
+
+    #[test]
+    fn tonartwechsel_aus_vorzeichen() {
+        // 1 ♯ → 4 ♯ ohne Auflösung
+        assert_eq!(best(1, &[('#', 8.0), ('#', 5.1), ('#', 8.9), ('#', 6.0)]), 4);
+        // 4 ♭ → 1 ♭: drei Auflösungszeichen, eins davon als ♯ gelesen
+        assert_eq!(best(-4, &[('n', 7.1), ('#', 3.2), ('n', 6.0), ('b', 4.2)]), -1);
+        // 2 ♯ → keine Vorzeichen
+        assert_eq!(best(2, &[('n', 8.0), ('n', 5.0)]), 0);
     }
 }

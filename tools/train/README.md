@@ -88,6 +88,62 @@ python3 page_crops.py seite.png koepfe.json seite.npz 24
 OMR_LR=6e-4 python3 train_notes.py seite.npz,seite.npz,teil_klavier.npz,teil_sonst.npz notes.onnx 2 notes.pt
 ```
 
+## Echte Scans: messen und nachtrainieren
+
+Gerenderte Seiten, auch künstlich verschlechtert, täuschen: Dort lagen die Modelle bei 98 %, auf
+echten alten Klavierdrucken nur bei rund 45 %. Deshalb wird an echten Scans mit MusicXML-Lösung gemessen:
+
+```bash
+cargo build --release -p omr-engine --example noten
+python3 echte_scans.py liste.txt ergebnis.jsonl   # je Zeile ein Bild, Lösung daneben (.musicxml)
+```
+
+Verwendet wurden [OLiMPiC](https://github.com/ufal/olimpic-icdar24) (gescannt, CC BY-SA 4.0; Prüfstücke
+nie im Training) und `btrkeks/polish-scores` von Hugging Face (**nur zum Messen**, Training laut
+Beschreibung nicht erlaubt).
+
+Nachtrainieren mit echten Scans, ohne von Hand zu beschriften: Das vorhandene Modell schlägt Zeichen
+vor, die MusicXML-Lösung entscheidet, was stimmt. Takte, die nicht sicher passen, zählen nicht.
+
+```bash
+mkdir st; STREIFEN=st ../../target/release/examples/noten bild1.png bild2.png … > st.jsonl
+python3 echte_streifen.py st.jsonl st echt det.pt          # → echt/ wie von det_data.py
+DET_LR=6e-4 python3 train_det.py echt:2,klavier,stuecke det.onnx 4 start.pt
+python3 echte_koepfe.py echt echt_koepfe.npz               # dasselbe fürs Notenmodell
+OMR_LR=8e-4 python3 train_notes.py echt_koepfe.npz,ausschnitte.npz notes.onnx 5 start.pt
+```
+
+Vorschlagsnoten sind in den Scans selten; `train_det.py` zeichnet deshalb beim Laden selbst welche ein
+(`add_graces`). Solche aus der Lösung, die das Modell nicht vorschlägt, bekommen kein Gewicht.
+
+**Streichquartette** (OSSQ-OMR, Lösungen CC0, Scans von IMSLP): `quartett.py` ordnet die erkannten Systeme
+einer Seite den Systemen der Lösung zu; danach geht es mit `echte_streifen.py` weiter wie oben. Ein Teil der
+Werke bleibt zum Messen übrig und kommt nie ins Training.
+
+**Zeilenanfänge:** Schlüssel, Tonart und Taktart werden auf echten Scans aus der Lösung mit beschriftet. Was sich
+dort nicht sicher sagen lässt, steht je Streifen als Klassenliste in `unsicher` und zählt beim Training nicht.
+
+**Oktavzeichen, 8 am Schlüssel, Triolenziffern** (Klassen `ottava`, `clef_8`, `tuplet`) sind in den Datensätzen
+selten; `add_octaves` zeichnet sie beim Laden ein. Seiten mit Tenorschlüssel kommen aus PDMX (CC BY 4.0).
+
+**Größeres Netz:** `DET_GROSS=1` (4,4 statt 1,9 Mio. Gewichte). Es beginnt mit den Gewichten des kleinen; die
+zusätzlichen Schichten starten bei null, das Ergebnis ist am Anfang also dasselbe.
+
+**Taktangaben:** Das Erkennungsmodell findet nur die Stelle; welche Zahl dort steht, liest `ziffern.onnx` (15 000
+Gewichte). Geübt wird mit gerenderten Taktangaben in fünf Notenschriften und mit den Fundstellen echter Scans:
+
+```bash
+npm install verovio; mkdir svg; node ziffern_svg.cjs
+python3 ziffern_ausschnitte.py olimpic-1.0-scanned/samples echt      # → syn.npz, echt.npz
+python3 train_ziffern.py syn.npz echt.npz ziffern.onnx 7
+```
+
+**Maßstab:** Auf schiefen Seiten zählt der wahre Linienabstand (`raster::interline`), nicht der Höhenunterschied
+zwischen oberster und unterster Linie. Streifen, die vor dem 25.12.2026 entstanden sind, passen nicht mehr dazu und
+müssen neu geholt werden. Vorzeichen zählen beim Training dreifach, Köpfe von Sekunden und Terzen doppelt.
+
+Ein neues Modell ohne neuen Bau ausprobieren: `OMR_DET_FILE=det.onnx OMR_NOTES_FILE=notes.onnx`.
+
 ## Mac (Apple Silicon) und Asahi Linux
 
 * **Gerät:** `train.py`, `train_notes.py` und `train_det.py` nehmen automatisch die NVIDIA-GPU (CUDA), unter macOS

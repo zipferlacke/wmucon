@@ -83,6 +83,21 @@ pub(crate) fn hash_debug<T: std::fmt::Debug>(v: &T) -> u64 {
     h.finish()
 }
 
+/// Einstellungen für einen Modellaufruf, von dem mehrere gleichzeitig laufen: ein Rechenfaden je
+/// Aufruf. Viele kleine Aufrufe nebeneinander nutzen die Prozessorkerne viel besser aus, als jeden
+/// einzelnen auf alle Kerne zu verteilen; das Ergebnis ist dasselbe.
+pub(crate) fn one_thread() -> Option<rten::RunOptions> {
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
+    thread_local! {
+        static POOL: std::sync::Arc<rten::ThreadPool> = std::sync::Arc::new(rten::ThreadPool::with_num_threads(1));
+    }
+    let mut opts = rten::RunOptions::default();
+    opts.thread_pool = Some(POOL.with(|p| p.clone()));
+    Some(opts)
+}
+
 /// Laufzeit eines Bausteins messen: mit `OMR_TIME=1` je Aufruf eine Zeile „Zeit <name> <ms>“
 /// auf stderr (zum Aufsummieren). Ohne die Variable kostet es nichts – und im Browser, wo es keine
 /// Uhr für `Instant` gibt, wird nie gemessen.

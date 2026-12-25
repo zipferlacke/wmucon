@@ -19,6 +19,68 @@
   <launchable type="desktop-id">de.wuefl.wmucon.desktop</launchable>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.0" date="2026-12-25">
+      <description>
+        <ul>
+          <li>New: scans and photos of printed music are recognised much more reliably. The models were trained further with real scans of old prints; about twice as many note values and more than twice as many note positions are now right there.</li>
+          <li>New: triplets are recognised and exported as triplets.</li>
+          <li>New: when the clef changes in the middle of a line, the notes after it are read correctly and the new clef is shown.</li>
+          <li>New: recognising a page is much faster. After adding or removing a staff the texts are not read again.</li>
+          <li>New: grace notes are recognised as such, shown small and no longer count towards the measure.</li>
+          <li>New: key changes in the middle of a line are recognised, shown and exported.</li>
+          <li>Bug fix: notes printed above each other are placed at the same time instead of one after the other; a second voice starts at the right place in the measure.</li>
+          <li>Bug fix: single eighths and sixteenths with flags are less often read as quarters on scans.</li>
+          <li>Bug fix: key signatures, accidentals and barlines are recognised correctly more often on scans, and pale or broken staff lines are found.</li>
+          <li>Bug fix: staves that belong together but have separately printed barlines count as one system again.</li>
+          <li>New: octave signs (8 or 8va with a dashed line) are read, shown and exported; the notes below them sound at the right pitch.</li>
+          <li>New: the treble clef with a small 8 (tenor part) as well as tenor, soprano and other clefs are recognised.</li>
+          <li>New: when a measure does not add up, it is read again with all its staves together, so that notes printed above each other start at the same time.</li>
+          <li>New: on wide screens the result is open on the right from the start.</li>
+          <li>Bug fix: pale staves and pale line beginnings on scans are found, and staves that belong together are joined more reliably.</li>
+          <li>Bug fix: notes far above or below the staff are read at the right pitch.</li>
+          <li>Bug fix: an accidental only applies up to the next barline, also with barlines printed between the staves, and no longer carries over to the neighbouring note.</li>
+          <li>Bug fix: breath marks are placed after the note they follow.</li>
+          <li>Bug fix: broken barlines in old prints are recognised.</li>
+          <li>Bug fix: pages with staves cut off at the edge no longer stop the recognition.</li>
+          <li>New: printed time signatures (3/4, 6/8, C …) are read, also in the middle of a piece. Measures are checked against them and read again if needed, and changes of time appear in the result.</li>
+          <li>New: a note with two stems counts for both voices.</li>
+          <li>New: when two choir voices start a measure together and split later, the shared notes are written into both voices.</li>
+          <li>Bug fix: notes on tilted or wavy staves are read at the right pitch.</li>
+          <li>Bug fix: notes on ledger lines are counted more precisely, and missing notes in chords are found more often.</li>
+          <li>Bug fix: accidentals of the key signature are no longer attached to the first note, and single misread key signatures follow the other staves.</li>
+          <li>Bug fix: a note tied across a barline keeps its accidental.</li>
+          <li>Bug fix: texts and ornaments are less often read as octave signs or as an 8 at the clef.</li>
+          <li xml:lang="de">Neu: Scans und Fotos von gedruckten Noten werden viel zuverlässiger erkannt. Die Modelle wurden mit echten Scans alter Drucke nachtrainiert; dort stimmen jetzt etwa doppelt so viele Notenwerte und mehr als doppelt so viele Einsätze wie bisher.</li>
+          <li xml:lang="de">Neu: Triolen werden erkannt und als solche ausgegeben.</li>
+          <li xml:lang="de">Neu: Wechselt der Schlüssel mitten in der Zeile, werden die Noten danach richtig gelesen und der neue Schlüssel wird angezeigt.</li>
+          <li xml:lang="de">Neu: Die Erkennung einer Seite ist deutlich schneller. Nach dem Ergänzen oder Entfernen einer Notenzeile werden die Texte nicht noch einmal gelesen.</li>
+          <li xml:lang="de">Neu: Vorschlagsnoten werden als solche erkannt, klein dargestellt und zählen nicht mehr im Takt.</li>
+          <li xml:lang="de">Neu: Tonartwechsel mitten in der Zeile werden erkannt, angezeigt und ausgegeben.</li>
+          <li xml:lang="de">Bugfix: Töne, die untereinander stehen, werden gleichzeitig gesetzt statt nacheinander; eine zweite Stimme beginnt an der richtigen Stelle im Takt.</li>
+          <li xml:lang="de">Bugfix: Einzelne Achtel und Sechzehntel mit Fähnchen werden auf Scans seltener als Viertel gelesen.</li>
+          <li xml:lang="de">Bugfix: Tonarten, Vorzeichen und Taktstriche werden auf Scans öfter richtig erkannt, und blasse oder unterbrochene Notenlinien werden gefunden.</li>
+          <li xml:lang="de">Bugfix: Zusammengehörige Notenzeilen mit einzeln gedruckten Taktstrichen gelten wieder als ein System.</li>
+          <li xml:lang="de">Neu: Oktavzeichen (8 oder 8va mit gestrichelter Linie) werden gelesen, angezeigt und ausgegeben; die Töne darunter klingen in der richtigen Lage.</li>
+          <li xml:lang="de">Neu: Der Violinschlüssel mit kleiner 8 (Tenorstimme) sowie Tenor-, Sopran- und weitere Schlüssel werden erkannt.</li>
+          <li xml:lang="de">Neu: Geht ein Takt nicht auf, wird er mit allen Zeilen zusammen neu gelesen, sodass untereinanderstehende Töne gleichzeitig beginnen.</li>
+          <li xml:lang="de">Neu: Das Ergebnis ist auf breiten Bildschirmen von Anfang an rechts geöffnet.</li>
+          <li xml:lang="de">Bugfix: Blasse Notenzeilen und blasse Zeilenanfänge auf Scans werden gefunden, zusammengehörige Zeilen werden zuverlässiger verbunden.</li>
+          <li xml:lang="de">Bugfix: Töne weit über oder unter der Notenzeile werden auf der richtigen Höhe gelesen.</li>
+          <li xml:lang="de">Bugfix: Ein Vorzeichen gilt nur noch bis zum nächsten Taktstrich, auch bei Mensurstrichen, und geht nicht mehr auf die Nachbarnote über.</li>
+          <li xml:lang="de">Bugfix: Atemzeichen stehen hinter der Note, nach der geatmet wird.</li>
+          <li xml:lang="de">Bugfix: Unterbrochene Taktstriche in alten Drucken werden erkannt.</li>
+          <li xml:lang="de">Bugfix: Seiten mit angeschnittenen Notenzeilen am Rand führen nicht mehr zum Abbruch der Erkennung.</li>
+          <li xml:lang="de">Neu: Gedruckte Taktangaben (3/4, 6/8, C …) werden gelesen, auch mitten im Stück. Takte werden danach geprüft und bei Bedarf neu gelesen, und Taktwechsel stehen im Ergebnis.</li>
+          <li xml:lang="de">Neu: Eine Note mit zwei Hälsen gilt für beide Stimmen.</li>
+          <li xml:lang="de">Neu: Singen im Chorsatz zwei Stimmen zuerst gemeinsam und teilen sich erst im Takt, stehen die gemeinsamen Noten in beiden Stimmen.</li>
+          <li xml:lang="de">Bugfix: Töne auf schiefen oder gewellten Notenzeilen werden auf der richtigen Höhe gelesen.</li>
+          <li xml:lang="de">Bugfix: Töne auf Hilfslinien werden genauer gezählt, und fehlende Töne in Akkorden werden öfter gefunden.</li>
+          <li xml:lang="de">Bugfix: Vorzeichen der Tonart werden nicht mehr der ersten Note zugeordnet, und einzelne falsch gelesene Tonarten richten sich nach den übrigen Zeilen.</li>
+          <li xml:lang="de">Bugfix: Eine über den Taktstrich gebundene Note behält ihr Vorzeichen.</li>
+          <li xml:lang="de">Bugfix: Texte und Verzierungen werden seltener als Oktavzeichen oder als 8 am Schlüssel gelesen.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.0.16" date="2026-12-21">
       <description>
         <ul>

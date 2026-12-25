@@ -109,9 +109,6 @@ function setResultView(on) {
   $('#splitter').hidden = !on;
   $('#panes').classList.toggle('is-split', on);
   $('#btn-result').setAttribute('aria-pressed', String(on));
-  try {
-    localStorage.setItem('wmucon.result', on ? '1' : '0');
-  } catch {}
   if (on && state.result) showResultPage();
 }
 
@@ -360,9 +357,8 @@ async function init() {
   try {
     if (localStorage.getItem('wmucon.sidebar') === '0') setSidebar(false);
   } catch {}
-  try {
-    if (localStorage.getItem('wmucon.result') === '1') setResultView(true);
-  } catch {}
+  // Ergebnis rechts ist beim Start immer offen (auf schmalen Bildschirmen wäre kein Platz für beides)
+  setResultView(matchMedia('(min-width: 48rem)').matches);
   // Klick außerhalb schließt das Notenmenü
   document.addEventListener('pointerdown', (e) => {
     if (!$('#note-menu').hidden && !e.target.closest('#note-menu, .canvas')) hideNoteMenu();

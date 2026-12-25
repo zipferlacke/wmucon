@@ -190,8 +190,12 @@ pub fn evaluate_paths(img: &Path, json: &Path) -> Score {
                 }
             }
         }
-        let t: Vec<Tok> = tmeas.iter().flatten().cloned().collect();
-        let d: Vec<Tok> = dmeas.iter().flatten().cloned().collect();
+        // Die ersten Testseiten enthalten einzelne Takte, die länger sind als ihre Taktangabe (Fehler des damaligen
+        // Erzeugers). Dafür gibt es keine richtige Lesart: solche Takte zählen nicht.
+        let sound = |mi: usize| tmeas[mi].iter().map(|x| x.1 as i64).sum::<i64>() <= beats * 4;
+        let same = dmeas.len() == tmeas.len();
+        let t: Vec<Tok> = tmeas.iter().enumerate().filter(|(i, _)| !same || sound(*i)).flat_map(|(_, m)| m.clone()).collect();
+        let d: Vec<Tok> = dmeas.iter().enumerate().filter(|(i, _)| !same || sound(*i)).flat_map(|(_, m)| m.clone()).collect();
         sc.truth += t.len();
         sc.found += d.len();
         sc.full += lcs(&t, &d);

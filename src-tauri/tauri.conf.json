@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "WMucon",
-  "version": "0.0.16",
+  "version": "1.0.0",
   "identifier": "de.wuefl.wmucon",
   "build": {
     "frontendDist": "../src"

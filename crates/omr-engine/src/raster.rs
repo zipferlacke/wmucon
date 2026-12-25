@@ -3,6 +3,13 @@
 use crate::preprocess::Binary;
 use omr_core::omr::Staff;
 
+/// Linienabstand einer Notenzeile (Mittel über die Breite; `bottom − top` wäre bei schiefen Zeilen zu groß).
+pub fn interline(s: &Staff) -> f64 {
+    let (a, b) = (s.left, s.right);
+    let v: f64 = (0..9).map(|i| a + (b - a) * (i as f64 + 0.5) / 9.0).map(|x| line_y(s, 4, x) - line_y(s, 0, x)).sum();
+    v / 36.0
+}
+
 /// y einer Notenlinie (0 = oberste, 4 = unterste) an Position x – entlang der Polylinie interpoliert.
 pub fn line_y(staff: &Staff, line: usize, x: f64) -> f64 {
     let pts = &staff.lines[line.min(staff.lines.len().saturating_sub(1))];
@@ -46,7 +53,7 @@ pub fn remove_staff_lines(bin: &Binary, staves: &[Staff], line_thick: f32) -> Bi
 /// Abstand ganzer Linienabstände. Notenköpfe darauf bleiben (dickerer senkrechter Lauf).
 fn remove_ledgers(b: &mut Binary, staves: &[Staff], max_run: i64) {
     for st in staves {
-        let il = (st.bottom - st.top) / 4.0;
+        let il = interline(st);
         let x0 = st.left.max(0.0) as i64;
         let x1 = (st.right as i64).min(b.width as i64 - 1);
         for k in 1..=5 {

@@ -54,14 +54,44 @@ if platform.system() == "Linux":
     RUN_ENV["QT_QPA_PLATFORM"] = "offscreen"  # ohne Bildschirm rendern
 files = sorted(src.glob("*.musicxml"))
 todo = [f for f in files if not (dst / f"{f.stem}-1.json").exists()]
+# Stil (z. B. andere Notenschrift): beim MusicXML-Import ignoriert MuseScore „-S“, also erst nach
+# .mscx wandeln und den Stil dort eintragen
+style_xml = ""
+if style:
+    m = re.search(r"<Style>(.*)</Style>", Path(style[1]).read_text(), re.S)
+    style_xml = m.group(1).strip() if m else ""
+
+
+def with_style(batch):
+    if not style_xml:
+        return [(f, f) for f in batch]
+    tmp = dst / "mscx"
+    tmp.mkdir(exist_ok=True)
+    jf = dst / "job.json"
+    jf.write_text(json.dumps([{"in": str(f), "out": str(tmp / f"{f.stem}.mscx")} for f in batch]))
+    subprocess.run([*MSCORE, "-j", str(jf)], env=RUN_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800)
+    out = []
+    for f in batch:
+        m = tmp / f"{f.stem}.mscx"
+        if not m.exists():
+            continue
+        t = m.read_text()
+        # eigene Einträge vorn, damit sie gelten (spätere gleichnamige werden entfernt)
+        for tag in re.findall(r"<(\w+)>", style_xml):
+            t = re.sub(rf"\s*<{tag}>.*?</{tag}>", "", t)
+        m.write_text(t.replace("<Style>", "<Style>\n      " + style_xml, 1))
+        out.append((m, f))
+    return out
+
+
 # MuseScore im Stapel (ein Start für viele Dateien)
 for chunk in range(0, len(todo), 10):
     job = []
-    for f in todo[chunk : chunk + 10]:
-        job.append({"in": str(f), "out": [str(dst / f"{f.stem}.svg"), str(dst / f"{f.stem}.png")]})
+    for m, f in with_style(todo[chunk : chunk + 10]):
+        job.append({"in": str(m), "out": [str(dst / f"{f.stem}.svg"), str(dst / f"{f.stem}.png")]})
     jf = dst / "job.json"
     jf.write_text(json.dumps(job))
-    subprocess.run([*MSCORE, *style, "-r", str(DPI), "-j", str(jf)], env=RUN_ENV,
+    subprocess.run([*MSCORE, "-r", str(DPI), "-j", str(jf)], env=RUN_ENV,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1800)
     print("gerendert", chunk + len(job), "/", len(todo), flush=True)
 
